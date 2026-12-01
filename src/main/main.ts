@@ -23,7 +23,7 @@ import { BUDDY_RULES, ensureWorkspace } from "./workspace";
 const ROOT = path.join(__dirname, "..", "..");
 const ICON = path.join(ROOT, "assets", "fadou-superhero.png");
 const PRELOAD = path.join(__dirname, "preload.js");
-const BUDDY_SIZE = { width: 340, height: 300 };
+const BUDDY_SIZE = { width: 340, height: 260 };
 
 let buddyWindow: BrowserWindow | null = null;
 let settingsWindow: BrowserWindow | null = null;
