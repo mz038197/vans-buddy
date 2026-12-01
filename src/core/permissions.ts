@@ -63,13 +63,16 @@ export function switchForTool(tool: string): PermissionSwitch | null {
   return null;
 }
 
+/** The kind of an answer option in an ACP permission request. */
+export type PermissionOptionKind = "allow_once" | "allow_always" | "reject_once" | "reject_always";
+
 /** A permission request from Claude Code: a tool that a switched-off 權限開關 covers. */
 export interface PermissionAsk {
   /** The tool name, for example `PowerShell` or `mcp__agent-desktop__desktop_click`. */
   tool?: string;
   /** The title that Claude Code shows for the tool call. */
   title?: string;
-  options: { optionId: string; kind: "allow_once" | "allow_always" | "reject_once" | "reject_always" }[];
+  options: { optionId: string; kind: PermissionOptionKind }[];
   /** Aborts when Claude Code cancels the request. */
   signal?: AbortSignal;
 }

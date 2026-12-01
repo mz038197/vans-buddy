@@ -2,6 +2,7 @@
 // JSON-RPC 2.0, one JSON object per line on the adapter's stdin/stdout. See ADR-0001.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
+import type { PermissionOptionKind } from "../core/permissions";
 import type { AgentPort, AgentStep } from "../core/ports";
 
 /** An MCP server for session/new, in the ACP shape. */
@@ -10,7 +11,7 @@ export type McpServer =
   | { name: string; command: string; args: string[]; env: { name: string; value: string }[] };
 
 /** One choice in a session/request_permission. */
-export interface PermissionOption { optionId: string; name: string; kind: "allow_once" | "allow_always" | "reject_once" | "reject_always" }
+export interface PermissionOption { optionId: string; name: string; kind: PermissionOptionKind }
 export interface PermissionRequest { sessionId: string; toolCall: { toolCallId: string; title?: string; _meta?: { claudeCode?: { toolName?: string } } }; options: PermissionOption[] }
 /** The optionId to select, or null to answer "cancelled". */
 export type PermissionHandler = (req: PermissionRequest) => Promise<string | null>;

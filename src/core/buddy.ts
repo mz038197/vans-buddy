@@ -156,14 +156,13 @@ export class Buddy {
     if (this.state !== "processing") return;
     if (this.answering) return this.recordedAnswer(recording);
     if (this.interrupting) return this.recordedInterrupt(recording);
-    if (this.listenMs < MIN_RECORDING_MS || recording.data.byteLength === 0) {
+    if (this.tooShort(recording)) {
       this.setState("idle");
       return;
     }
     let text: string;
     try {
-      const prompt = transcriptionPrompt(await this.windowsDuringListen);
-      text = (await this.ports.transcriber.transcribe({ audio: recording.data, mime: recording.mime, prompt })).trim();
+      text = await this.transcribe(recording);
     } catch (err) {
       this.showError(`轉錄失敗：${reason(err)}`);
       return;
@@ -425,13 +424,19 @@ export class Buddy {
 
   /** The text of a short answer. A short recording or a failed transcription gives "": not understood. */
   private async heardText(recording: Recording): Promise<string> {
-    if (this.listenMs < MIN_RECORDING_MS || recording.data.byteLength === 0) return "";
-    try {
-      const prompt = transcriptionPrompt(await this.windowsDuringListen);
-      return (await this.ports.transcriber.transcribe({ audio: recording.data, mime: recording.mime, prompt })).trim();
-    } catch {
-      return "";
-    }
+    if (this.tooShort(recording)) return "";
+    return this.transcribe(recording).catch(() => "");
+  }
+
+  /** An accidental click or no microphone: nothing to transcribe. */
+  private tooShort(recording: Recording): boolean {
+    return this.listenMs < MIN_RECORDING_MS || recording.data.byteLength === 0;
+  }
+
+  /** The words of the last listening. The open window names help the transcription. Rejects when it fails. */
+  private async transcribe(recording: Recording): Promise<string> {
+    const prompt = transcriptionPrompt(await this.windowsDuringListen);
+    return (await this.ports.transcriber.transcribe({ audio: recording.data, mime: recording.mime, prompt })).trim();
   }
 
   private endQuestion(answer: TeacherAnswer) {

@@ -1,5 +1,6 @@
 // What the teacher says to the 夥伴 itself, not to Claude Code:
 // the answer after the 喚醒鍵 while a 指令 runs, and 開新對話.
+import { stripSpoken as strip } from "./spoken";
 
 /**
  * - `stop`: cancel the running 指令.
@@ -8,7 +9,6 @@
  */
 export type InterruptVerdict = "stop" | "continue" | "command";
 
-const strip = (s: string) => s.replace(/[\s\p{P}\p{S}]/gu, "").toLowerCase();
 // Only the whole sentence counts. 「停止播放音樂」 is a new 指令, not 「停」.
 const STOP = /^(請|先)?(停|停止|停下|停下來|停一下|停掉|中止|取消|算了|不要做了|別做了|不用做了|stop)(吧|了)?$/;
 const CONTINUE = /^(請)?(繼續|繼續做|繼續吧|你繼續|沒事|沒事了|沒事繼續|不用停)(吧|了)?$/;

@@ -1,4 +1,5 @@
 // 確認點 and 反問: what Claude Code asks the teacher through ask_teacher, and how a spoken answer is read.
+import { stripSpoken as strip } from "./spoken";
 
 /**
  * - `confirm`: a 確認點. The answer is 同意 or 不同意.
@@ -25,7 +26,6 @@ export const NOT_CLEAR = "我沒聽清楚。";
 
 export type Verdict = "agree" | "disagree" | "unclear";
 
-const strip = (s: string) => s.replace(/[\s\p{P}\p{S}]/gu, "").toLowerCase();
 // Check 不同意 first: 「不要」 contains 「要」, 「不好」 contains 「好」. A mixed answer is 不同意.
 const DISAGREE = /不要|不行|不可以|不用|不好|不對|不是|不同意|不送|先不|別|取消|算了|停|^不$|^no|^nope/;
 const AGREE = /好|可以|^對|^是|同意|確定|沒問題|^行|^要|送出|^ok|^okay|^yes/; // not 「嗯」: it is often a pause, not a yes

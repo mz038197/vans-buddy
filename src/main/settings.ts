@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { Shortcut } from "../core/shortcuts";
 import { cleanSwitches, DEFAULT_PERMISSION_SWITCHES, type PermissionSwitch, type PermissionSwitches } from "../core/permissions";
 
 /** General settings, saved as JSON in the user data folder. Never put a key here. */
@@ -29,11 +30,7 @@ export const PICTURE_STATES = ["idle", "listening", "processing", "confirming", 
 export type PictureState = (typeof PICTURE_STATES)[number];
 export type StatePictures = Partial<Record<PictureState, string>>;
 
-/** One entry of the 捷徑清單: a name the teacher says, and a URL or a file path. */
-export interface Shortcut {
-  name: string;
-  target: string;
-}
+export type { Shortcut };
 
 export const DEFAULT_SETTINGS: Settings = {
   position: null,
