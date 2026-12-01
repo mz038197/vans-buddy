@@ -5,9 +5,11 @@ import path from "node:path";
 export interface Settings {
   /** Top-left corner of the 夥伴 window, or null for the default place. */
   position: { x: number; y: number } | null;
+  /** Windows virtual-key code of the 喚醒鍵, or null when the teacher has not set one. */
+  wakeKey: number | null;
 }
 
-export const DEFAULT_SETTINGS: Settings = { position: null };
+export const DEFAULT_SETTINGS: Settings = { position: null, wakeKey: null };
 
 export class SettingsStore {
   private readonly file: string;

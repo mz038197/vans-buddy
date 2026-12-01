@@ -10,6 +10,10 @@ export const MIN_RECORDING_MS = 500;
 export const BUBBLE_MS = 5000;
 /** An error stays on screen for this time, then the 夥伴 goes back to idle. */
 export const ERROR_MS = 8000;
+/** A 喚醒鍵 press held longer than this is push-to-talk: the release ends the listening. */
+export const HOLD_TO_TALK_MS = 400;
+/** A listening ends by itself after this time. */
+export const MAX_LISTEN_MS = 15_000;
 
 /**
  * 夥伴核心: the state machine that holds all the behaviour of the 夥伴.
@@ -21,6 +25,10 @@ export class Buddy {
   private listenMs = 0;
   private windowsDuringListen: Promise<OpenWindow[]> = Promise.resolve([]);
   private bubbleTimer: unknown = null;
+  private listenLimitTimer: unknown = null;
+  private wakeKeyHeld = false;
+  private pressAt = 0;
+  private pressStartedListening = false;
 
   constructor(private readonly ports: BuddyPorts) {}
 
@@ -28,6 +36,28 @@ export class Buddy {
   click(): void {
     if (this.state === "idle" || this.state === "error") this.startListening();
     else if (this.state === "listening") this.stopListening();
+  }
+
+  /** The teacher pressed the 喚醒鍵. */
+  wakeKeyDown(): void {
+    if (this.wakeKeyHeld) return; // auto-repeat while the key is held
+    this.wakeKeyHeld = true;
+    this.pressAt = this.ports.clock.now();
+    this.pressStartedListening = false;
+    if (this.state === "idle" || this.state === "error") {
+      this.startListening();
+      this.pressStartedListening = true;
+    } else if (this.state === "listening") {
+      this.stopListening();
+    }
+  }
+
+  /** The teacher released the 喚醒鍵. */
+  wakeKeyUp(): void {
+    this.wakeKeyHeld = false;
+    const held = this.ports.clock.now() - this.pressAt;
+    if (this.state === "listening" && this.pressStartedListening && held > HOLD_TO_TALK_MS) this.stopListening();
+    this.pressStartedListening = false;
   }
 
   /** The recorder delivered the audio of the last listening. */
@@ -56,9 +86,15 @@ export class Buddy {
     this.windowsDuringListen = this.ports.windows.list().catch(() => []);
     this.ports.recorder.start();
     this.ports.view.playCue("start");
+    this.listenLimitTimer = this.ports.clock.setTimeout(() => {
+      this.listenLimitTimer = null;
+      if (this.state === "listening") this.stopListening();
+    }, MAX_LISTEN_MS);
   }
 
   private stopListening() {
+    if (this.listenLimitTimer !== null) this.ports.clock.clearTimeout(this.listenLimitTimer);
+    this.listenLimitTimer = null;
     this.listenMs = this.ports.clock.now() - this.listenStartedAt;
     this.ports.recorder.stop();
     this.ports.view.playCue("stop");

@@ -6,6 +6,7 @@ import { Buddy } from "../core/buddy";
 import type { BuddyPorts, Clock } from "../core/ports";
 import { ApiKeyStore, SettingsStore } from "./settings";
 import { RouterTranscriber } from "./transcriber";
+import { wireWakeKey } from "./wake-key-ipc";
 import { listOpenWindows } from "./windows";
 
 const ROOT = path.join(__dirname, "..", "..");
@@ -46,6 +47,7 @@ function start() {
     },
   };
   const buddy = new Buddy(ports);
+  wireWakeKey(ROOT, buddy, settings);
 
   ipcMain.on("buddy:click", () => buddy.click());
   ipcMain.on("buddy:recorded", (_e, data: ArrayBuffer, mime: string) => {
@@ -132,7 +134,7 @@ function openSettings() {
   if (settingsWindow) return settingsWindow.focus();
   settingsWindow = new BrowserWindow({
     width: 460,
-    height: 320,
+    height: 480,
     title: "夥伴設定",
     icon: ICON,
     autoHideMenuBar: true,

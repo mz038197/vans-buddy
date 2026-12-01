@@ -10,6 +10,7 @@
   label { display: block; margin-bottom: 6px; }
   input { width: 100%; box-sizing: border-box; padding: 6px 8px; font-size: 14px; }
   button { margin-top: 10px; padding: 6px 16px; font-size: 14px; }
+  h1 + p, #seen { margin: 8px 0; font-size: 13px; color: #555; }
   #source, #result { margin: 8px 0; font-size: 13px; color: #555; }
   #result.error { color: #a40000; }
 </style>
@@ -21,6 +22,12 @@
   <input id="key" type="password" autocomplete="off" spellcheck="false">
   <button id="save">儲存</button>
   <p id="result"></p>
+  <h1>喚醒鍵</h1>
+  <p id="wakeKey">讀取中…</p>
+  <button id="detect">偵測按鍵</button>
+  <button id="useKey" disabled>設成喚醒鍵</button>
+  <button id="clearKey">取消喚醒鍵</button>
+  <p id="seen"></p>
   <script src="settings.js"></script>
 </body>
 </html>
