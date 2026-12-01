@@ -1,0 +1,155 @@
+// The agent connection (ACP client), tested against a fake ACP agent process. Never the real adapter.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { AcpAgent, type AcpAgentOptions } from "../main/acp";
+
+const FAKE = path.join(__dirname, "fake-acp-agent.js");
+
+function makeAgent(mode = "ok", extra: Partial<AcpAgentOptions> = {}) {
+  const dir = mkdtempSync(path.join(tmpdir(), "acp-test-"));
+  const log = path.join(dir, "sent.jsonl");
+  const agent = new AcpAgent({
+    command: process.execPath,
+    args: [FAKE],
+    env: { ...process.env, FAKE_ACP_MODE: mode, FAKE_ACP_LOG: log, VCR_API_KEY: "must-not-leak" },
+    cwd: dir,
+    systemPrompt: () => "夥伴的規則",
+    ...extra,
+  });
+  const sent = () => readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  return { agent, dir, sent };
+}
+
+test("start 建立新的 session：cwd 是工作資料夾，附上夥伴規則，只讀專案設定，權限全開", async (t) => {
+  const { agent, dir, sent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+
+  const newSession = sent().find((m) => m.method === "session/new");
+  assert.equal(newSession.params.cwd, dir);
+  assert.deepEqual(newSession.params.mcpServers, []);
+  assert.deepEqual(newSession.params.systemPrompt, { mode: "append", content: [{ type: "text", text: "夥伴的規則" }] });
+  assert.deepEqual(newSession.params._meta.claudeCode.options.settingSources, ["project", "local"]);
+  const setMode = sent().find((m) => m.method === "session/set_mode");
+  assert.equal(setMode.params.modeId, "bypassPermissions");
+  assert.equal(setMode.params.sessionId, agent.sessionId);
+});
+
+test("prompt 回傳完整回覆；工具呼叫變成步驟（不含 ToolSearch）", async (t) => {
+  const { agent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  const steps: string[] = [];
+  const reply = await agent.prompt("現在幾點", (s) => steps.push(s.title));
+  assert.equal(reply, "你說「現在幾點」，之前說過 0 句。");
+  assert.deepEqual(steps, ["date"]);
+});
+
+test("連續兩個指令在同一個 session 裡", async (t) => {
+  const { agent, sent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  await agent.prompt("打開 LINE", () => {});
+  const second = await agent.prompt("把剛剛那個關掉", () => {});
+  assert.equal(second, "你說「把剛剛那個關掉」，之前說過 1 句。");
+  const prompts = sent().filter((m) => m.method === "session/prompt");
+  assert.deepEqual(prompts.map((m) => m.params.sessionId), [agent.sessionId, agent.sessionId]);
+});
+
+test("每次啟動都是新的 session", async (t) => {
+  const a = makeAgent();
+  const b = makeAgent();
+  t.after(() => { a.agent.close(); b.agent.close(); });
+  await a.agent.start();
+  await b.agent.start();
+  assert.ok(a.agent.sessionId);
+  assert.notEqual(a.agent.sessionId, b.agent.sessionId);
+});
+
+test("權限請求預設回答允許一次（權限開關預設全開）", async (t) => {
+  const { agent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  const reply = await agent.prompt("需要權限的事", () => {});
+  assert.match(reply, /^權限=allow-once。/);
+});
+
+test("Claude 沒有登入時，start 失敗並說明要先登入", async (t) => {
+  const { agent } = makeAgent("auth");
+  t.after(() => agent.close());
+  await assert.rejects(agent.start(), /登入/);
+});
+
+test("adapter 程序結束時，start 失敗並說明原因", async (t) => {
+  const { agent } = makeAgent("crash");
+  t.after(() => agent.close());
+  await assert.rejects(agent.start(), /Claude Code 已結束/);
+});
+
+test("adapter 不會拿到 VCR_API_KEY", async (t) => {
+  const { agent, sent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  assert.deepEqual(sent()[0], { fakeAgentStarted: true, hasVcrKey: false });
+});
+
+test("session/new 帶上夥伴 MCP 項目", async (t) => {
+  const vans = { type: "http" as const, name: "vans", url: "http://127.0.0.1:1/mcp", headers: [{ name: "Authorization", value: "Bearer x" }] };
+  const { agent, sent } = makeAgent("ok", { mcpServers: () => [vans] });
+  t.after(() => agent.close());
+  await agent.start();
+  assert.deepEqual(sent().find((m) => m.method === "session/new").params.mcpServers, [vans]);
+});
+
+test("promptContext 的附註接在指令後面送出；沒有附註時只送指令", async (t) => {
+  const { agent, sent } = makeAgent("ok", { promptContext: (text) => (text.includes("課程網站") ? "課程網站 → https://example.edu" : null) });
+  t.after(() => agent.close());
+  await agent.start();
+  await agent.prompt("打開課程網站", () => {});
+  await agent.prompt("把 LINE 關掉", () => {});
+  const prompts = sent().filter((m) => m.method === "session/prompt").map((m) => m.params.prompt);
+  assert.deepEqual(prompts, [
+    [{ type: "text", text: "打開課程網站" }, { type: "text", text: "課程網站 → https://example.edu" }],
+    [{ type: "text", text: "把 LINE 關掉" }],
+  ]);
+});
+
+test("開新對話：建立新的 session，再關掉舊的；之前的指令不會帶進來", async (t) => {
+  const { agent, sent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  await agent.prompt("打開 LINE", () => {});
+  const old = agent.sessionId;
+  await agent.newConversation();
+  assert.notEqual(agent.sessionId, old);
+  assert.deepEqual(sent().find((m) => m.method === "session/close")?.params, { sessionId: old });
+  assert.equal(await agent.prompt("把剛剛那個關掉", () => {}), "你說「把剛剛那個關掉」，之前說過 0 句。");
+});
+
+test("cancel 送出 session/cancel；prompt 結束並回傳目前為止的回覆", async (t) => {
+  const { agent, sent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  const reply = agent.prompt("慢慢做", () => {});
+  await new Promise((r) => setTimeout(r, 200));
+  agent.cancel();
+  assert.equal(await reply, "做到一半");
+  assert.deepEqual(sent().find((m) => m.method === "session/cancel")?.params, { sessionId: agent.sessionId });
+});
+
+test("cancel 時，還沒回答的權限請求回答 cancelled（只回答一次）", async (t) => {
+  let release: (id: string) => void = () => {};
+  const { agent, sent } = makeAgent("ok", { onPermission: () => new Promise((r) => (release = r)) });
+  t.after(() => agent.close());
+  await agent.start();
+  const reply = agent.prompt("需要權限的事", () => {});
+  await new Promise((r) => setTimeout(r, 200));
+  agent.cancel();
+  release("allow-once"); // too late: cancel already answered
+  await reply;
+  const answers = sent().filter((m) => m.id === 1000);
+  assert.deepEqual(answers.map((m) => m.result), [{ outcome: { outcome: "cancelled" } }]);
+});

@@ -1,0 +1,39 @@
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; font-family: "Microsoft JhengHei UI", "Noto Sans TC", sans-serif; }
+body { position: relative; }
+
+.buddy { position: absolute; right: 8px; bottom: 8px; width: 160px; height: 160px; cursor: pointer; border-radius: 50%; transition: filter 0.2s; }
+.buddy.listening { filter: drop-shadow(0 0 10px #ffd34d) drop-shadow(0 0 22px #ff9f1c); animation: pulse 1.2s ease-in-out infinite; }
+.buddy.processing { animation: think 1.6s ease-in-out infinite; }
+.buddy.starting { filter: grayscale(0.7) opacity(0.75); }
+.buddy.error { filter: drop-shadow(0 0 10px #ff4d4d) grayscale(0.4); }
+
+@keyframes pulse { 50% { transform: scale(1.04); } }
+@keyframes think { 25% { transform: rotate(-6deg); } 75% { transform: rotate(6deg); } }
+
+.bubble {
+  position: absolute; right: 24px; bottom: 176px; max-width: 300px; box-sizing: border-box;
+  padding: 10px 14px; border-radius: 14px; background: #ffffff; color: #1d1d1f;
+  font-size: 20px; line-height: 1.35; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); word-break: break-word;
+}
+.bubble::after { content: ""; position: absolute; right: 60px; bottom: -10px; border: 10px solid transparent; border-bottom: 0; border-top-color: #ffffff; }
+.bubble.error { background: #fff0f0; color: #a40000; }
+.bubble.error::after { border-top-color: #fff0f0; }
+/* !important: .think and other boxes set their own display later in this file. */
+.hidden { display: none !important; }
+
+/* 準備中: Claude Code is not ready yet. */
+.badge { position: absolute; right: 48px; bottom: 4px; padding: 2px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.65); color: #fff; font-size: 14px; pointer-events: none; }
+
+/* 聽取中: a glowing ring around the picture. */
+.buddy.listening { box-shadow: 0 0 0 4px rgba(255, 211, 77, 0.9), 0 0 24px 10px rgba(255, 159, 28, 0.7); }
+/* 確認中: a calm blue ring while the 夥伴 waits for the teacher. */
+.buddy.confirming { box-shadow: 0 0 0 4px rgba(77, 163, 255, 0.9), 0 0 20px 8px rgba(77, 163, 255, 0.5); }
+/* Blink for a custom picture without an eyes-closed copy. */
+.buddy.blink { transform: scaleY(0.94); }
+
+/* 處理中: thinking dots above the picture. */
+.think { position: absolute; right: 172px; bottom: 72px; display: flex; gap: 6px; padding: 6px 10px; border-radius: 12px; background: rgba(0, 0, 0, 0.55); pointer-events: none; }
+.think i { width: 9px; height: 9px; border-radius: 50%; background: #fff; animation: dot 1s ease-in-out infinite; }
+.think i:nth-child(2) { animation-delay: 0.15s; }
+.think i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes dot { 0%, 80%, 100% { opacity: 0.3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-5px); } }

@@ -1,0 +1,45 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { BUDDY_RULES, ensureWorkspace } from "../main/workspace";
+
+test("夥伴的工作資料夾與 CLAUDE.md 會自動建立", () => {
+  const dir = path.join(mkdtempSync(path.join(tmpdir(), "ws-test-")), "work");
+  const cwd = ensureWorkspace(dir);
+  assert.equal(cwd, dir);
+  const rules = readFileSync(path.join(dir, "CLAUDE.md"), "utf8");
+  assert.match(rules, /夥伴/);
+  assert.match(rules, /一句很短的繁體中文/);
+});
+
+test("夥伴規則：先用捷徑清單，再用夥伴 MCP 的工具，而且不能改捷徑清單", () => {
+  assert.match(BUDDY_RULES, /捷徑清單/);
+  assert.match(BUDDY_RULES, /list_shortcuts/);
+  assert.match(BUDDY_RULES, /不要搜尋/);
+  assert.match(BUDDY_RULES, /不能新增或修改捷徑/);
+  for (const tool of ["open_url", "web_search", "find_files", "open_file"]) assert.match(BUDDY_RULES, new RegExp(`mcp__vans__${tool}`));
+});
+
+test("每次啟動都用目前版本的 CLAUDE.md 取代舊的", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "ws-test-"));
+  writeFileSync(path.join(dir, "CLAUDE.md"), "舊的規則");
+  ensureWorkspace(dir);
+  assert.ok(existsSync(path.join(dir, "CLAUDE.md")));
+  assert.doesNotMatch(readFileSync(path.join(dir, "CLAUDE.md"), "utf8"), /舊的規則/);
+});
+
+test("夥伴規則：四類確認點一定要呼叫 ask_teacher，永遠不輸入密碼和信用卡號", () => {
+  const section = BUDDY_RULES.slice(BUDDY_RULES.indexOf("## 確認點"));
+  assert.match(section, /一定要先呼叫 mcp__vans__ask_teacher/);
+  for (const kind of [/付款.*購買.*訂位/, /訊息.*email.*發文.*表單/, /刪除檔案或資料/, /關閉未存檔/]) assert.match(section, kind);
+  assert.match(section, /不同意.*不要做/);
+  assert.match(section, /kind: "ask_back"/);
+  assert.match(section, /永遠不要輸入密碼或信用卡號/);
+});
+
+test("夥伴規則：表單欄位先用 set_value，不用 type", () => {
+  const section = BUDDY_RULES.slice(BUDDY_RULES.indexOf("## 操作畫面"), BUDDY_RULES.indexOf("## 工作方式"));
+  assert.match(section, /表單欄位.*desktop_set_value.*desktop_type/);
+});

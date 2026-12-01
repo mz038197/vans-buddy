@@ -1,0 +1,42 @@
+/** `confirming` (確認中): a 確認點 or 反問 waits for the teacher's answer. */
+export type BuddyState = "starting" | "idle" | "listening" | "processing" | "confirming" | "error";
+export type Cue = "start" | "stop";
+export interface OpenWindow { process: string; title: string }
+export interface TranscribeRequest { audio: Uint8Array; mime: string; prompt: string }
+export interface Clock {
+  now(): number;
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+/** One step that Claude Code took for a 指令, for example a tool call. */
+export interface AgentStep { title: string }
+/** The connection to Claude Code (the agent connection). One 對話 lives inside it. */
+export interface AgentPort {
+  /** Start Claude Code and open a new 對話. Rejects with a reason the teacher can read. */
+  start(): Promise<void>;
+  /** Send one 指令 in the current 對話. Resolves with the reply text when the turn ends. */
+  prompt(text: string, onStep: (step: AgentStep) => void): Promise<string>;
+  /** Stop the running prompt. The open prompt() then resolves with the reply so far. */
+  cancel(): void;
+  /** Open a new 對話 (開新對話) and close the old one. */
+  newConversation(): Promise<void>;
+}
+export interface BuddyPorts {
+  clock: Clock;
+  recorder: { start(): void; stop(): void };
+  transcriber: { transcribe(req: TranscribeRequest): Promise<string> };
+  windows: { list(): Promise<OpenWindow[]> };
+  agent: AgentPort;
+  /** agent-desktop (操作畫面, #5). Prepared before Claude Code starts. Optional: without it the 夥伴 skips this step. */
+  desktop?: { prepare(): Promise<void> };
+  /** Claude Code permission settings (權限開關, #9). The 夥伴 applies the rules before each 指令. */
+  permissions?: { apply(askRules: string[]): void };
+  /** Computer voice (zh-TW). */
+  speech: { speak(text: string): void };
+  view: {
+    setState(state: BuddyState): void;
+    showBubble(text: string): void;
+    hideBubble(): void;
+    playCue(cue: Cue): void;
+  };
+}

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>夥伴設定</title>
+<style>
+  body { font-family: "Microsoft JhengHei UI", "Noto Sans TC", sans-serif; margin: 20px; background: #f6f6f6; color: #1d1d1f; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  label { display: block; margin-bottom: 6px; }
+  input { width: 100%; box-sizing: border-box; padding: 6px 8px; font-size: 14px; }
+  button { margin-top: 10px; padding: 6px 16px; font-size: 14px; }
+  h1 + p, #seen { margin: 8px 0; font-size: 13px; color: #555; }
+  #source, #result { margin: 8px 0; font-size: 13px; color: #555; }
+  #result.error { color: #a40000; }
+  #shortcutResult { margin: 8px 0; font-size: 13px; color: #555; }
+  .shortcut { display: grid; grid-template-columns: 1fr 2fr auto; gap: 6px; margin-bottom: 6px; }
+  .shortcut button { margin-top: 0; padding: 6px 10px; }
+  h2 { font-size: 16px; margin: 20px 0 8px; }
+  #history { list-style: none; padding: 0; margin: 0; font-size: 13px; }
+  #history li { background: #fff; border-radius: 6px; padding: 6px 8px; margin-bottom: 6px; }
+  #history .steps { color: #555; margin: 2px 0 2px 12px; }
+  #history .error { color: #a40000; }
+  #history .muted { color: #777; }
+  label.check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+  label.check input { width: auto; }
+  .hint { margin: 4px 0 8px; font-size: 13px; color: #555; }
+  #pictures { width: 100%; border-collapse: collapse; font-size: 13px; }
+  #pictures td { padding: 4px 4px; vertical-align: middle; }
+  #pictures td.name { width: 64px; }
+  #pictures td.file { color: #555; word-break: break-all; }
+  #pictures button { margin: 0 0 0 4px; padding: 3px 10px; font-size: 13px; }
+</style>
+</head>
+<body>
+  <h1>Classroom API Key</h1>
+  <p id="source">讀取中…</p>
+  <label for="key">輸入新的金鑰（加密存在這台電腦）</label>
+  <input id="key" type="password" autocomplete="off" spellcheck="false">
+  <button id="save">儲存</button>
+  <p id="result"></p>
+  <h1>喚醒鍵</h1>
+  <p id="wakeKey">讀取中…</p>
+  <button id="detect">偵測按鍵</button>
+  <button id="useKey" disabled>設成喚醒鍵</button>
+  <button id="clearKey">取消喚醒鍵</button>
+  <p id="seen"></p>
+  <h1>操作畫面</h1>
+  <label class="check"><input id="cursorOverlay" type="checkbox"> 夥伴操作畫面時顯示虛擬游標（cursor overlay）</label>
+  <h1>權限開關</h1>
+  <p class="hint">關掉的能力被需要時，夥伴會用確認點問你，可以臨時允許一次。從下一個指令開始生效。</p>
+  <div id="permissions"></div>
+  <h1>捷徑清單</h1>
+  <p class="hint">說出名稱，夥伴就直接打開對應的網址或檔案。夥伴不會自己改這份清單。</p>
+  <div id="shortcuts"></div>
+  <button id="addShortcut">新增捷徑</button>
+  <button id="saveShortcuts">儲存捷徑</button>
+  <p id="shortcutResult"></p>
+  <h1>隱私與語音</h1>
+  <label class="check"><input id="privacyMode" type="checkbox"> 隱私模式（對話框與語音只說「完成」或「失敗」）</label>
+  <label class="check"><input id="voiceReplies" type="checkbox"> 念出一般回覆（確認點的問題一定會念出）</label>
+  <h1>夥伴的圖案</h1>
+  <p class="hint">只能用 PNG。沒有設定圖的狀態使用主圖案。</p>
+  <table id="pictures"></table>
+  <h2>指令紀錄（最近 20 個，結束夥伴後清空）</h2>
+  <ul id="history"><li class="muted">還沒有指令。</li></ul>
+  <script src="settings.js"></script>
+</body>
+</html>

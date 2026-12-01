@@ -1,0 +1,54 @@
+// 確認點 and 反問: what Claude Code asks the teacher through ask_teacher, and how a spoken answer is read.
+import { stripSpoken as strip } from "./spoken";
+
+/**
+ * - `confirm`: a 確認點. The answer is 同意 or 不同意.
+ * - `ask_back`: a 反問. The answer is the teacher's own words.
+ */
+export type QuestionKind = "confirm" | "ask_back";
+
+export interface TeacherQuestion {
+  question: string;
+  kind: QuestionKind;
+  /** Aborted when Claude Code cancels the call. The question then ends as 不同意. */
+  signal?: AbortSignal;
+}
+
+export type TeacherAnswer =
+  | { kind: "agree" }
+  | { kind: "disagree"; reason: "said" | "timeout" | "cancelled" }
+  | { kind: "reply"; text: string };
+
+/** No answer in this time means 不同意. */
+export const ANSWER_TIMEOUT_MS = 60_000;
+/** Said before the question again when the 夥伴 did not understand the answer. */
+export const NOT_CLEAR = "我沒聽清楚。";
+
+export type Verdict = "agree" | "disagree" | "unclear";
+
+// Check 不同意 first: 「不要」 contains 「要」, 「不好」 contains 「好」. A mixed answer is 不同意.
+const DISAGREE = /不要|不行|不可以|不用|不好|不對|不是|不同意|不送|先不|別|取消|算了|停|^不$|^no|^nope/;
+const AGREE = /好|可以|^對|^是|同意|確定|沒問題|^行|^要|送出|^ok|^okay|^yes/; // not 「嗯」: it is often a pause, not a yes
+
+/** Read a spoken answer to a 確認點. Anything not clearly yes or no is `unclear`: the 夥伴 does not guess. */
+export function classifyAnswer(text: string): Verdict {
+  const s = strip(text);
+  if (!s) return "unclear";
+  if (DISAGREE.test(s)) return "disagree";
+  if (AGREE.test(s)) return "agree";
+  return "unclear";
+}
+
+/** The text that ask_teacher gives back to Claude Code. */
+export function answerForAgent(answer: TeacherAnswer): string {
+  switch (answer.kind) {
+    case "agree":
+      return "老師同意。請繼續這一步。";
+    case "reply":
+      return `老師回答：「${answer.text}」`;
+    case "disagree":
+      if (answer.reason === "timeout") return "老師 60 秒沒有回答，當作不同意。不要做這一步，停下來，用一句話告訴老師你沒有做。";
+      if (answer.reason === "cancelled") return "這個問題已取消，當作不同意。不要做這一步。";
+      return "老師不同意。不要做這一步，停下來，用一句話告訴老師你沒有做。";
+  }
+}

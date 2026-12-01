@@ -1,0 +1,212 @@
+// Electron shell: wires the 夥伴核心 (src/core) to the real windows, tray, microphone and router.
+// No behaviour lives here. Behaviour belongs in src/core/buddy.ts.
+import { app, BrowserWindow, ipcMain, nativeImage, safeStorage, screen, Tray } from "electron";
+import path from "node:path";
+import { Buddy } from "../core/buddy";
+import type { BuddyPorts, Clock } from "../core/ports";
+import { AcpAgent, type McpServer, type PermissionHandler } from "./acp";
+import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
+import { wireAgentDesktop } from "./agent-desktop-ipc";
+import { shortcutContext, wireBuddyMcp } from "./buddy-mcp-wiring";
+import { BUDDY_WINDOW_STYLE } from "./look";
+import { wireLook } from "./look-ipc";
+import { askRulesFile, wirePermissions } from "./permission-ipc";
+import { CHROME_OPTIONS, permissionAsk } from "./permission-settings";
+import { ApiKeyStore, SettingsStore } from "./settings";
+import { askTeacherTool } from "./teacher-tools";
+import { RouterTranscriber } from "./transcriber";
+import { wireWakeKey } from "./wake-key-ipc";
+import { fileLog, timed } from "./log";
+import { listOpenWindows } from "./windows";
+import { BUDDY_RULES, ensureWorkspace } from "./workspace";
+
+const ROOT = path.join(__dirname, "..", "..");
+const ICON = path.join(ROOT, "assets", "fadou-superhero.png");
+const PRELOAD = path.join(__dirname, "preload.js");
+const BUDDY_SIZE = { width: 340, height: 300 };
+
+let buddyWindow: BrowserWindow | null = null;
+let settingsWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else app.whenReady().then(start);
+
+function start() {
+  const dataDir = app.getPath("userData");
+  const settings = new SettingsStore(dataDir);
+  const apiKeys = new ApiKeyStore(dataDir, safeStorage);
+
+  buddyWindow = createBuddyWindow(settings);
+  const send = (channel: string, value: unknown) => buddyWindow?.webContents.send(channel, value);
+
+  const clock: Clock = {
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
+  };
+  const desktop = wireAgentDesktop(settings);
+  // The 夥伴 MCP runs in this process. Claude Code gets it at every session/new.
+  let vans: McpServer | null = null;
+  // ask_teacher (#7) reaches the 夥伴核心. Claude Code calls it only after buddy.start(), so `buddy` exists then.
+  const mcpReady = wireBuddyMcp(settings, [askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) })])
+    .then((mcp) => void (vans = mcp.entry()))
+    .catch((err) => console.error("夥伴 MCP did not start:", err));
+  // agent-desktop (#5) and the 夥伴 MCP (#6) both reach every ACP session.
+  const workDir = ensureWorkspace(path.join(dataDir, "work"));
+  // 權限開關 (#9): a permission request becomes a 確認點 in the 夥伴核心.
+  const agent = createAgent(workDir, settings, () => [...desktop.mcpServers(), ...(vans ? [vans] : [])], (req) =>
+    buddy.permissionRequest(permissionAsk(req)),
+  );
+  app.on("will-quit", () => agent.close());
+  const log = fileLog(dataDir);
+  log("夥伴 started");
+  const transcriber = new RouterTranscriber({ apiKey: () => apiKeys.get() });
+  const ports: BuddyPorts = {
+    clock,
+    recorder: { start: () => send("buddy:record", true), stop: () => send("buddy:record", false) },
+    transcriber: { transcribe: (req) => timed(log, "transcribe", () => transcriber.transcribe(req)) },
+    windows: { list: () => listOpenWindows(() => app.getAppMetrics().map((m) => m.pid)) },
+    agent: {
+      start: () => timed(log, "agent.start", () => agent.start()),
+      prompt: (text, onStep) => timed(log, "agent.prompt", () => agent.prompt(text, (step) => (log(`step ${step.title}`), onStep(step)))),
+      cancel: () => (log("agent.cancel"), agent.cancel()),
+      newConversation: () => timed(log, "agent.newConversation", () => agent.newConversation()),
+    },
+    desktop,
+    permissions: askRulesFile(workDir),
+    speech: { speak: (text) => send("buddy:speak", text) },
+    view: {
+      setState: (s) => (log(`state ${s}`), send("buddy:state", s)),
+      showBubble: (text) => send("buddy:bubble", text),
+      hideBubble: () => send("buddy:bubble", null),
+      playCue: (cue) => send("buddy:cue", cue),
+    },
+  };
+  const buddy = new Buddy(ports);
+  wireWakeKey(ROOT, buddy, settings);
+  wirePermissions(settings, buddy);
+  // Start Claude Code when the page can show the 準備中 state.
+  buddyWindow.webContents.once("did-finish-load", () => void mcpReady.then(() => buddy.start()));
+
+  ipcMain.on("buddy:click", () => buddy.click());
+  // The page's warnings and errors (for example 麥克風無法使用) go into the log too.
+  buddyWindow.webContents.on("console-message", (e) => {
+    if (e.level === "warning" || e.level === "error") log(`page ${e.level}: ${e.message}`);
+  });
+  ipcMain.on("buddy:recorded", (_e, data: ArrayBuffer, mime: string) => {
+    log(`recording ${data.byteLength} bytes ${mime}`);
+    void buddy.recorded({ data: new Uint8Array(data), mime });
+  });
+  ipcMain.on("buddy:hover", (_e, over: boolean) => buddyWindow?.setIgnoreMouseEvents(!over, { forward: true }));
+  wireDrag(settings);
+
+  ipcMain.handle("settings:history", () => buddy.history());
+  ipcMain.handle("settings:key-source", () => apiKeys.source());
+  ipcMain.handle("settings:save-key", (_e, key: string) => {
+    try {
+      apiKeys.save(String(key));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
+  tray.setToolTip("夥伴");
+  // The tray and the right click on the picture share one menu (設定、隱私模式、開新對話、結束).
+  wireLook({
+    root: ROOT,
+    buddy,
+    settings,
+    buddyWindow,
+    tray,
+    actions: {
+      openSettings,
+      // The 夥伴核心 ends a running 指令 or question, opens a new session and tells the teacher.
+      newConversation: () => void buddy.newConversation(),
+      quit: () => app.quit(),
+    },
+  });
+}
+
+/** Claude Code over ACP: the adapter runs on the Node inside Electron, in the 夥伴 work folder. */
+function createAgent(workDir: string, settings: SettingsStore, mcpServers: () => McpServer[], onPermission: PermissionHandler): AcpAgent {
+  const adapterDir = path.dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json"));
+  return new AcpAgent({
+    command: process.execPath,
+    args: [path.join(adapterDir, "dist", "index.js")],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    cwd: workDir,
+    // The adapter did not load <cwd>/CLAUDE.md in a smoke test, so the rules also go into the system prompt.
+    systemPrompt: () => BUDDY_RULES,
+    mcpServers,
+    // CHROME_OPTIONS turns on Claude in Chrome (the 瀏覽器 switch).
+    claudeOptions: () => ({ disallowedTools: [...DESKTOP_DISALLOWED_TOOLS], ...CHROME_OPTIONS }),
+    onPermission,
+    promptContext: shortcutContext(settings),
+  });
+}
+
+function createBuddyWindow(settings: SettingsStore): BrowserWindow {
+  const win = new BrowserWindow({
+    ...BUDDY_SIZE,
+    ...startPosition(settings),
+    ...BUDDY_WINDOW_STYLE,
+    webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true },
+  });
+  win.setAlwaysOnTop(true, "screen-saver");
+  // Transparent parts let clicks through; the page turns this off while the pointer is on the picture.
+  win.setIgnoreMouseEvents(true, { forward: true });
+  void win.loadFile(path.join(ROOT, "renderer", "buddy.html"));
+  return win;
+}
+
+/** The saved position if it is still on a screen, otherwise the bottom-right corner of the main screen. */
+function startPosition(settings: SettingsStore): { x: number; y: number } {
+  const saved = settings.load().position;
+  if (saved) {
+    const area = screen.getDisplayMatching({ ...saved, ...BUDDY_SIZE }).workArea;
+    const visible =
+      saved.x + BUDDY_SIZE.width > area.x && saved.x < area.x + area.width && saved.y >= area.y - 20 && saved.y < area.y + area.height - 40;
+    if (visible) return saved;
+  }
+  const area = screen.getPrimaryDisplay().workArea;
+  return { x: area.x + area.width - BUDDY_SIZE.width - 24, y: area.y + area.height - BUDDY_SIZE.height - 24 };
+}
+
+function wireDrag(settings: SettingsStore) {
+  let origin: { mouseX: number; mouseY: number; winX: number; winY: number } | null = null;
+  ipcMain.on("buddy:drag-start", (_e, mouseX: number, mouseY: number) => {
+    if (!buddyWindow) return;
+    const [winX, winY] = buddyWindow.getPosition() as [number, number];
+    origin = { mouseX, mouseY, winX, winY };
+  });
+  ipcMain.on("buddy:drag-move", (_e, mouseX: number, mouseY: number) => {
+    if (!buddyWindow || !origin) return;
+    buddyWindow.setBounds({ x: origin.winX + mouseX - origin.mouseX, y: origin.winY + mouseY - origin.mouseY, ...BUDDY_SIZE });
+  });
+  ipcMain.on("buddy:drag-end", () => {
+    origin = null;
+    if (!buddyWindow) return;
+    const [x, y] = buddyWindow.getPosition() as [number, number];
+    settings.update({ position: { x, y } });
+  });
+}
+
+function openSettings() {
+  if (settingsWindow) return settingsWindow.focus();
+  settingsWindow = new BrowserWindow({
+    width: 460,
+    height: 760,
+    title: "夥伴設定",
+    icon: ICON,
+    autoHideMenuBar: true,
+    webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true },
+  });
+  void settingsWindow.loadFile(path.join(ROOT, "renderer", "settings.html"));
+  settingsWindow.on("closed", () => (settingsWindow = null));
+}
+
+// The 夥伴 lives in the tray: closing the settings window must not quit the app.
+app.on("window-all-closed", () => {});

@@ -6,3 +6,4 @@
 
 - 讀取一個 Chrome 視窗大約要 1.8 秒，資料有 4.8 萬個字元，所以 `CLAUDE.md` 要求先讀骨架（`--skeleton`），再只讀需要的區域（`--root`）。
 - 第一版的網頁操作也走 agent-desktop。如果太慢或不準，再加入 agent-browser（DOM 層）。
+- 後來另外保留 Claude in Chrome 給網頁操作，見 ADR-0003。
