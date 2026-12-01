@@ -7,9 +7,32 @@ export interface Settings {
   position: { x: number; y: number } | null;
   /** Windows virtual-key code of the 喚醒鍵, or null when the teacher has not set one. */
   wakeKey: number | null;
+  /** The 捷徑清單. Only the teacher edits it (settings window). No tool changes it. */
+  shortcuts: Shortcut[];
 }
 
-export const DEFAULT_SETTINGS: Settings = { position: null, wakeKey: null };
+/** One entry of the 捷徑清單: a name the teacher says, and a URL or a file path. */
+export interface Shortcut {
+  name: string;
+  target: string;
+}
+
+export const DEFAULT_SETTINGS: Settings = { position: null, wakeKey: null, shortcuts: [] };
+
+/** Trimmed rows with a name and a target. A repeated name keeps only the first row. */
+function cleanShortcuts(list: unknown): Shortcut[] {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<string>();
+  const out: Shortcut[] = [];
+  for (const row of list) {
+    const name = typeof row?.name === "string" ? row.name.trim() : "";
+    const target = typeof row?.target === "string" ? row.target.trim() : "";
+    if (!name || !target || seen.has(name)) continue;
+    seen.add(name);
+    out.push({ name, target });
+  }
+  return out;
+}
 
 export class SettingsStore {
   private readonly file: string;
@@ -20,10 +43,16 @@ export class SettingsStore {
 
   load(): Settings {
     try {
-      return { ...DEFAULT_SETTINGS, ...(JSON.parse(readFileSync(this.file, "utf8")) as Partial<Settings>) };
+      const saved = { ...DEFAULT_SETTINGS, ...(JSON.parse(readFileSync(this.file, "utf8")) as Partial<Settings>) };
+      return { ...saved, shortcuts: cleanShortcuts(saved.shortcuts) };
     } catch {
       return { ...DEFAULT_SETTINGS };
     }
+  }
+
+  /** Save the whole 捷徑清單 from the settings window. Returns the list as saved. */
+  setShortcuts(list: unknown): Shortcut[] {
+    return this.update({ shortcuts: cleanShortcuts(list) }).shortcuts;
   }
 
   update(patch: Partial<Settings>): Settings {

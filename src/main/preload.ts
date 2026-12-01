@@ -26,4 +26,7 @@ contextBridge.exposeInMainWorld("buddy", {
   detectKey: (on: boolean) => ipcRenderer.send("settings:detect", on),
   onKeySeen: (fn: Listener<number>) => on("settings:key-seen", fn),
   setWakeKey: (vk: number | null): Promise<number | null> => ipcRenderer.invoke("settings:set-wake-key", vk),
+  getShortcuts: (): Promise<{ name: string; target: string }[]> => ipcRenderer.invoke("settings:shortcuts"),
+  setShortcuts: (list: { name: string; target: string }[]): Promise<{ name: string; target: string }[]> =>
+    ipcRenderer.invoke("settings:set-shortcuts", list),
 });

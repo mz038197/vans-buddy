@@ -62,6 +62,29 @@ $("clearKey").addEventListener("click", async () => {
   showWakeKey(vk);
 });
 showWakeKey();
+// ---- 捷徑清單 ----
+function shortcutRow(s = { name: "", target: "" }) {
+  const row = el("div", "shortcut", "");
+  const name = Object.assign(document.createElement("input"), { className: "name", value: s.name, placeholder: "名稱，例如 課程網站" });
+  const target = Object.assign(document.createElement("input"), { className: "target", value: s.target, placeholder: "網址或檔案路徑" });
+  const remove = Object.assign(document.createElement("button"), { textContent: "刪除" });
+  remove.addEventListener("click", () => row.remove());
+  row.append(name, target, remove);
+  return row;
+}
+function showShortcuts(list) {
+  $("shortcuts").replaceChildren(...list.map((s) => shortcutRow(s)));
+}
+$("addShortcut").addEventListener("click", () => $("shortcuts").append(shortcutRow()));
+$("saveShortcuts").addEventListener("click", async () => {
+  const rows = [...$("shortcuts").querySelectorAll(".shortcut")];
+  const list = rows.map((r) => ({ name: r.querySelector(".name").value, target: r.querySelector(".target").value }));
+  const saved = await window.buddy.setShortcuts(list);
+  showShortcuts(saved);
+  $("shortcutResult").textContent = `已儲存 ${saved.length} 個捷徑。`;
+});
+window.buddy.getShortcuts().then(showShortcuts);
+
 // ---- 指令紀錄 ----
 const time = (ms) => new Date(ms).toLocaleTimeString("zh-TW", { hour12: false });
 const secs = (from, to) => `${((to - from) / 1000).toFixed(1)} 秒`;

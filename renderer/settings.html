@@ -13,6 +13,9 @@
   h1 + p, #seen { margin: 8px 0; font-size: 13px; color: #555; }
   #source, #result { margin: 8px 0; font-size: 13px; color: #555; }
   #result.error { color: #a40000; }
+  .hint, #shortcutResult { margin: 8px 0; font-size: 13px; color: #555; }
+  .shortcut { display: grid; grid-template-columns: 1fr 2fr auto; gap: 6px; margin-bottom: 6px; }
+  .shortcut button { margin-top: 0; padding: 6px 10px; }
   h2 { font-size: 16px; margin: 20px 0 8px; }
   #history { list-style: none; padding: 0; margin: 0; font-size: 13px; }
   #history li { background: #fff; border-radius: 6px; padding: 6px 8px; margin-bottom: 6px; }
@@ -34,6 +37,12 @@
   <button id="useKey" disabled>設成喚醒鍵</button>
   <button id="clearKey">取消喚醒鍵</button>
   <p id="seen"></p>
+  <h1>捷徑清單</h1>
+  <p class="hint">說出名稱，夥伴就直接打開對應的網址或檔案。夥伴不會自己改這份清單。</p>
+  <div id="shortcuts"></div>
+  <button id="addShortcut">新增捷徑</button>
+  <button id="saveShortcuts">儲存捷徑</button>
+  <p id="shortcutResult"></p>
   <h2>指令紀錄（最近 20 個，結束夥伴後清空）</h2>
   <ul id="history"><li class="muted">還沒有指令。</li></ul>
   <script src="settings.js"></script>
