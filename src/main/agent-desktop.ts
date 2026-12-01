@@ -56,10 +56,14 @@ export class AgentDesktop {
     this.sessionId = data.session_id;
   }
 
-  /** The MCP servers for a new Claude Code session: agent-desktop, or none when it is not ready. */
+  /**
+   * The MCP servers for a new Claude Code session: agent-desktop, or none when it is not ready.
+   * `--headed` permits physical mouse and keyboard input (mouse_click, hover, drag, focus, type).
+   * Without it these tools return POLICY_DENIED. The teacher wants visible control on their own computer.
+   */
   mcpServers(): McpServer[] {
     if (!this.opts.exe || !this.sessionId) return [];
-    return [{ name: DESKTOP_SERVER, command: this.opts.exe, args: ["mcp", "--session", this.sessionId], env: [] }];
+    return [{ name: DESKTOP_SERVER, command: this.opts.exe, args: ["mcp", "--headed", "--session", this.sessionId], env: [] }];
   }
 
   /** Turn the cursor overlay on or off in the running session. */

@@ -32,6 +32,8 @@ export const BUDDY_RULES = `# 夥伴
 2. 再用 \`desktop_snapshot\`，參數 \`root: <骨架裡那個區域的 ref>\`，只讀那個區域。
 3. 不要一次讀整個視窗的完整內容。
 
+填寫表單欄位或文字框時，用 \`desktop_set_value\` 直接設定內容。只有 \`desktop_set_value\` 做不到時，才用 \`desktop_type\`。
+
 常見的指令：
 
 - 關掉程式：用 \`desktop_list_apps\` 找到程式名稱（例如 \`LINE.exe\`），再用 \`desktop_close_app\`。不要用 alt+f4。

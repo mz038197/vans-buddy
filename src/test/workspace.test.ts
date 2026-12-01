@@ -38,3 +38,8 @@ test("夥伴規則：四類確認點一定要呼叫 ask_teacher，永遠不輸�
   assert.match(section, /kind: "clarify"/);
   assert.match(section, /永遠不要輸入密碼或信用卡號/);
 });
+
+test("夥伴規則：表單欄位先用 set_value，不用 type", () => {
+  const section = BUDDY_RULES.slice(BUDDY_RULES.indexOf("## 操作畫面"), BUDDY_RULES.indexOf("## 工作方式"));
+  assert.match(section, /表單欄位.*desktop_set_value.*desktop_type/);
+});

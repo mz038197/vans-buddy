@@ -27,11 +27,11 @@ function fakeRunner(overrides: Partial<Record<string, () => { code: number | nul
   return { calls, run };
 }
 
-test("準備好之後，Claude Code 的 session 帶有 agent-desktop 的 MCP server（同一個 agent-desktop session）", async () => {
+test("準備好之後，Claude Code 的 session 帶有 agent-desktop 的 MCP server（同一個 agent-desktop session，可以用實體滑鼠和鍵盤）", async () => {
   const r = fakeRunner();
   const desktop = new AgentDesktop({ exe: EXE, run: r.run, overlay: () => true });
   await desktop.prepare();
-  assert.deepEqual(desktop.mcpServers(), [{ name: "agent-desktop", command: EXE, args: ["mcp", "--session", "sess-42"], env: [] }]);
+  assert.deepEqual(desktop.mcpServers(), [{ name: "agent-desktop", command: EXE, args: ["mcp", "--headed", "--session", "sess-42"], env: [] }]);
 });
 
 test("cursor overlay 開啟時，agent-desktop session 用 --cursor 啟動；不留下追蹤檔", async () => {
