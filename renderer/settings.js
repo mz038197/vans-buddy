@@ -84,3 +84,43 @@ async function showHistory() {
 }
 showHistory();
 setInterval(showHistory, 1000);
+
+// ---- 隱私模式、語音回覆、圖案 ----
+const SLOTS = [
+  ["main", "主圖案"],
+  ["idle", "待命"],
+  ["listening", "聽取中"],
+  ["processing", "處理中"],
+  ["confirming", "確認中"],
+  ["error", "出錯"],
+];
+const fileName = (p) => p.split(/[\\/]/).pop();
+
+function showLook(s) {
+  $("privacyMode").checked = s.privacyMode;
+  $("voiceReplies").checked = s.voiceReplies;
+  const table = $("pictures");
+  table.replaceChildren();
+  for (const [slot, name] of SLOTS) {
+    const file = slot === "main" ? s.picture : s.statePictures[slot];
+    const tr = document.createElement("tr");
+    const fallback = slot === "main" ? "預設（法鬥超人）" : "使用主圖案";
+    tr.append(el("td", "name", name), el("td", "file", file ? fileName(file) : fallback));
+    const actions = el("td", "", "");
+    const pick = el("button", "", "選擇 PNG");
+    pick.addEventListener("click", async () => showLook(await window.buddy.pickPicture(slot)));
+    actions.append(pick);
+    if (file) {
+      const clear = el("button", "", "清除");
+      clear.addEventListener("click", async () => showLook(await window.buddy.clearPicture(slot)));
+      actions.append(clear);
+    }
+    tr.append(actions);
+    table.append(tr);
+  }
+}
+$("privacyMode").addEventListener("change", async (e) => showLook(await window.buddy.setOutput({ privacyMode: e.target.checked })));
+$("voiceReplies").addEventListener("change", async (e) => showLook(await window.buddy.setOutput({ voiceReplies: e.target.checked })));
+// The tray menu can change 隱私模式 while this window is open.
+window.buddy.onSettingsChanged(showLook);
+window.buddy.getLook().then(showLook);

@@ -55,3 +55,23 @@ test("系統不能加密時拒絕儲存金鑰，不留下明文", () => {
   assert.throws(() => store.save("typed-in-key"), /加密/);
   assert.deepEqual(readdirSync(dir), []);
 });
+
+test("外觀、隱私模式與語音回覆存在設定 JSON，下次啟動沿用", () => {
+  const dir = tempDir();
+  const first = new SettingsStore(dir).load();
+  assert.equal(first.privacyMode, false);
+  assert.equal(first.voiceReplies, true);
+  assert.equal(first.picture, null);
+  assert.deepEqual(first.statePictures, {});
+  new SettingsStore(dir).update({
+    privacyMode: true,
+    voiceReplies: false,
+    picture: "C:\\pics\\cat.png",
+    statePictures: { listening: "C:\\pics\\cat-ear.png" },
+  });
+  const next = new SettingsStore(dir).load();
+  assert.equal(next.privacyMode, true);
+  assert.equal(next.voiceReplies, false);
+  assert.equal(next.picture, "C:\\pics\\cat.png");
+  assert.deepEqual(next.statePictures, { listening: "C:\\pics\\cat-ear.png" });
+});
