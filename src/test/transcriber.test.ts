@@ -39,3 +39,10 @@ test("沒有 API Key 時不呼叫 router，並說明要去設定輸入", async (
   await assert.rejects(t.transcribe({ audio: new Uint8Array([1]), mime: "audio/webm", prompt: "" }), /API Key/);
   assert.equal(f.calls.length, 0);
 });
+
+test("router 一直不回應時，超過時間上限就失敗，不會一直等", async () => {
+  const fetch = ((_url: string, init?: RequestInit) =>
+    new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)))) as typeof globalThis.fetch;
+  const t = new RouterTranscriber({ baseUrl: "https://router.test", apiKey: () => "k", fetch, timeoutMs: 20 });
+  await assert.rejects(t.transcribe({ audio: new Uint8Array([1]), mime: "audio/webm", prompt: "" }), /逾時/);
+});

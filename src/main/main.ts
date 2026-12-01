@@ -16,6 +16,7 @@ import { ApiKeyStore, SettingsStore } from "./settings";
 import { askTeacherTool } from "./teacher-tools";
 import { RouterTranscriber } from "./transcriber";
 import { wireWakeKey } from "./wake-key-ipc";
+import { fileLog, timed } from "./log";
 import { listOpenWindows } from "./windows";
 import { BUDDY_RULES, ensureWorkspace } from "./workspace";
 
@@ -58,17 +59,25 @@ function start() {
     buddy.permissionRequest(permissionAsk(req)),
   );
   app.on("will-quit", () => agent.close());
+  const log = fileLog(dataDir);
+  log("夥伴 started");
+  const transcriber = new RouterTranscriber({ apiKey: () => apiKeys.get() });
   const ports: BuddyPorts = {
     clock,
     recorder: { start: () => send("buddy:record", true), stop: () => send("buddy:record", false) },
-    transcriber: new RouterTranscriber({ apiKey: () => apiKeys.get() }),
+    transcriber: { transcribe: (req) => timed(log, "transcribe", () => transcriber.transcribe(req)) },
     windows: { list: () => listOpenWindows(() => app.getAppMetrics().map((m) => m.pid)) },
-    agent,
+    agent: {
+      start: () => timed(log, "agent.start", () => agent.start()),
+      prompt: (text, onStep) => timed(log, "agent.prompt", () => agent.prompt(text, (step) => (log(`step ${step.title}`), onStep(step)))),
+      cancel: () => (log("agent.cancel"), agent.cancel()),
+      newConversation: () => timed(log, "agent.newConversation", () => agent.newConversation()),
+    },
     desktop,
     permissions: askRulesFile(workDir),
     speech: { speak: (text) => send("buddy:speak", text) },
     view: {
-      setState: (s) => send("buddy:state", s),
+      setState: (s) => (log(`state ${s}`), send("buddy:state", s)),
       showBubble: (text) => send("buddy:bubble", text),
       hideBubble: () => send("buddy:bubble", null),
       playCue: (cue) => send("buddy:cue", cue),

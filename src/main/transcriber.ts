@@ -3,12 +3,16 @@ import type { TranscribeRequest } from "../core/ports";
 export const ROUTER_BASE_URL = "https://ai.vanscoding.com";
 /** The router picks the real model from the transcription shelf of the Class Session. */
 export const TRANSCRIBE_MODEL = "vcr-auto";
+/** Without a limit, a router that never answers keeps the 夥伴 in 處理中 forever. */
+export const TRANSCRIBE_TIMEOUT_MS = 20_000;
 
 export interface RouterTranscriberOptions {
   baseUrl?: string;
   /** Returns the Classroom API Key, or null when there is none. Never log it. */
   apiKey: () => string | null;
   fetch?: typeof globalThis.fetch;
+  /** The longest wait for the router. Default TRANSCRIBE_TIMEOUT_MS. */
+  timeoutMs?: number;
 }
 
 /** 轉錄器: sends the audio and the vocabulary prompt to vans_coding_router. */
@@ -29,12 +33,22 @@ export class RouterTranscriber {
     form.append("model", TRANSCRIBE_MODEL);
     form.append("language", "zh");
     form.append("prompt", req.prompt);
-    const res = await this.fetch(`${this.baseUrl}/v1/audio/transcriptions`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}` },
-      body: form,
-    });
-    const body = await res.text();
+    const limit = this.options.timeoutMs ?? TRANSCRIBE_TIMEOUT_MS;
+    const signal = AbortSignal.timeout(limit);
+    let res: Response;
+    let body: string;
+    try {
+      res = await this.fetch(`${this.baseUrl}/v1/audio/transcriptions`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}` },
+        body: form,
+        signal,
+      });
+      body = await res.text();
+    } catch (err) {
+      if (signal.aborted) throw new Error(`router 逾時：${Math.round(limit / 1000)} 秒沒有回應`);
+      throw err;
+    }
     if (!res.ok) throw new Error(`router 回應 ${res.status}：${body.slice(0, 200)}`);
     return String((JSON.parse(body) as { text?: unknown }).text ?? "").trim();
   }
