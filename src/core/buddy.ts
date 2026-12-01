@@ -58,6 +58,8 @@ export const STOPPED = "已經停下來了。";
 export const CANCELLED = "已取消";
 /** What the 夥伴 says after 開新對話. */
 export const NEW_CONVERSATION_DONE = "好，開始新的對話。";
+/** What the 夥伴 says when the 喚醒鍵 hook stopped. A click on the picture still works after it. */
+export const WAKE_KEY_LOST = "喚醒鍵停止運作了，請重新啟動夥伴。";
 /** The 確認點 before a new 指令 replaces the running one. */
 export const SWITCH_QUESTION = "要中止目前的工作，改做新的指令嗎？";
 
@@ -86,6 +88,8 @@ export class Buddy {
   /** The current listening (and its transcription) is the teacher's word while a 指令 runs. */
   private interrupting = false;
   private switches: PermissionSwitches = { ...DEFAULT_PERMISSION_SWITCHES };
+  /** The 喚醒鍵 error that waits for the next idle, or null. */
+  private lostWakeKey: string | null = null;
 
   constructor(private readonly ports: BuddyPorts) {}
 
@@ -136,6 +140,15 @@ export class Buddy {
     const held = this.ports.clock.now() - this.pressAt;
     if (this.state === "listening" && this.pressStartedListening && held > HOLD_TO_TALK_MS) this.stopListening();
     this.pressStartedListening = false;
+  }
+
+  /**
+   * The 喚醒鍵 hook stopped without a reason from the 夥伴. The 夥伴 shows 出錯 and says why.
+   * While it works on something, the error waits until it goes back to idle.
+   */
+  wakeKeyLost(): void {
+    this.lostWakeKey = WAKE_KEY_LOST;
+    if (this.state === "idle" || this.state === "error") this.setState("idle");
   }
 
   /** The recorder delivered the audio of the last listening. */
@@ -464,9 +477,10 @@ export class Buddy {
     this.setState("processing");
   }
 
-  private showError(message: string) {
+  /** 出錯. An error from outside uses kind `error`; a fixed sentence of the 夥伴 itself (`notice`) is also spoken. */
+  private showError(message: string, kind: "error" | "notice" = "error") {
     this.setState("error");
-    this.tell("error", message, ERROR_MS, () => this.setState("idle"));
+    this.tell(kind, message, ERROR_MS, () => this.setState("idle"));
   }
 
   private showBubble(text: string, ms: number, then?: () => void) {
@@ -486,6 +500,11 @@ export class Buddy {
   }
 
   private setState(state: BuddyState) {
+    if (state === "idle" && this.lostWakeKey !== null) {
+      const message = this.lostWakeKey;
+      this.lostWakeKey = null;
+      return this.showError(message, "notice");
+    }
     this.state = state;
     this.ports.view.setState(state);
   }

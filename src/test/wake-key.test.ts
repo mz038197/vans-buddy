@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Buddy } from "../core/buddy";
-import { audio, makeFakes } from "./fakes";
+import { audio, FakeAgent, flush, makeFakes } from "./fakes";
 
 test("按下喚醒鍵就開始聽取，並播放開始提示音", () => {
   const f = makeFakes();
@@ -124,4 +124,35 @@ test("提早結束的聽取，15 秒計時不會影響下一次聽取", async ()
   buddy.wakeKeyUp();
   f.clock.advance(10_000);
   assert.equal(f.view.state, "listening");
+});
+
+test("喚醒鍵的 hook 程式意外停止：夥伴進入出錯狀態，顯示並念出原因", () => {
+  const f = makeFakes();
+  const buddy = new Buddy(f.ports);
+  buddy.wakeKeyLost();
+  assert.equal(f.view.state, "error");
+  assert.match(f.view.bubble ?? "", /喚醒鍵/);
+  assert.match(f.spoken.join(""), /喚醒鍵/);
+  f.clock.advance(10000);
+  assert.equal(f.view.state, "idle");
+});
+
+test("指令進行中 hook 程式停止：不打斷指令，指令做完後才顯示出錯", async () => {
+  const agent = new FakeAgent();
+  const f = makeFakes({ transcript: "打開 LINE", agent });
+  const buddy = new Buddy(f.ports);
+  const started = buddy.start();
+  await agent.ready();
+  await started;
+  buddy.click();
+  f.clock.advance(1500);
+  buddy.click();
+  const done = buddy.recorded(audio());
+  await flush();
+  buddy.wakeKeyLost();
+  assert.equal(f.view.state, "processing");
+  await agent.reply("LINE 已打開。");
+  await done;
+  assert.equal(f.view.state, "error");
+  assert.match(f.spoken.join(""), /喚醒鍵/);
 });

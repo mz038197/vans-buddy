@@ -11,7 +11,10 @@ export function wireWakeKey(root: string, buddy: Buddy, settings: SettingsStore)
     down: () => buddy.wakeKeyDown(),
     up: () => buddy.wakeKeyUp(),
     seen: (vk) => detector?.send("settings:key-seen", vk),
-    exited: (code) => console.error(`wake-key helper exited (${code}); the 喚醒鍵 does not work until the 夥伴 restarts`),
+    exited: (code) => {
+      console.error(`wake-key helper exited (${code}); the 喚醒鍵 does not work until the 夥伴 restarts`);
+      buddy.wakeKeyLost();
+    },
   });
   source.start(settings.load().wakeKey);
   // Stop the hook when the 夥伴 ends, so the key works normally in other programs again.
