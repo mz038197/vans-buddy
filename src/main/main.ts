@@ -4,11 +4,13 @@ import { app, BrowserWindow, ipcMain, nativeImage, safeStorage, screen, Tray } f
 import path from "node:path";
 import { Buddy } from "../core/buddy";
 import type { BuddyPorts, Clock } from "../core/ports";
-import { AcpAgent, type McpServer } from "./acp";
+import { AcpAgent, type McpServer, type PermissionHandler } from "./acp";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
 import { shortcutContext, wireBuddyMcp } from "./buddy-mcp-wiring";
 import { wireLook } from "./look-ipc";
+import { askRulesFile, wirePermissions } from "./permission-ipc";
+import { CHROME_OPTIONS, permissionAsk } from "./permission-settings";
 import { ApiKeyStore, SettingsStore } from "./settings";
 import { askTeacherTool } from "./teacher-tools";
 import { RouterTranscriber } from "./transcriber";
@@ -49,7 +51,11 @@ function start() {
     .then((mcp) => void (vans = mcp.entry()))
     .catch((err) => console.error("夥伴 MCP did not start:", err));
   // agent-desktop (#5) and the 夥伴 MCP (#6) both reach every ACP session.
-  const agent = createAgent(dataDir, settings, () => [...desktop.mcpServers(), ...(vans ? [vans] : [])]);
+  const workDir = ensureWorkspace(path.join(dataDir, "work"));
+  // 權限開關 (#9): a permission request becomes a 確認點 in the 夥伴核心.
+  const agent = createAgent(workDir, settings, () => [...desktop.mcpServers(), ...(vans ? [vans] : [])], (req) =>
+    buddy.permissionRequest(permissionAsk(req)),
+  );
   app.on("will-quit", () => agent.close());
   const ports: BuddyPorts = {
     clock,
@@ -58,6 +64,7 @@ function start() {
     windows: { list: () => listOpenWindows(() => app.getAppMetrics().map((m) => m.pid)) },
     agent,
     desktop,
+    permissions: askRulesFile(workDir),
     speech: { speak: (text) => send("buddy:speak", text) },
     view: {
       setState: (s) => send("buddy:state", s),
@@ -68,6 +75,7 @@ function start() {
   };
   const buddy = new Buddy(ports);
   wireWakeKey(ROOT, buddy, settings);
+  wirePermissions(settings, buddy);
   // Start Claude Code when the page can show the 準備中 state.
   buddyWindow.webContents.once("did-finish-load", () => void mcpReady.then(() => buddy.start()));
 
@@ -108,17 +116,19 @@ function start() {
 }
 
 /** Claude Code over ACP: the adapter runs on the Node inside Electron, in the 夥伴 work folder. */
-function createAgent(dataDir: string, settings: SettingsStore, mcpServers: () => McpServer[]): AcpAgent {
+function createAgent(workDir: string, settings: SettingsStore, mcpServers: () => McpServer[], onPermission: PermissionHandler): AcpAgent {
   const adapterDir = path.dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json"));
   return new AcpAgent({
     command: process.execPath,
     args: [path.join(adapterDir, "dist", "index.js")],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-    cwd: ensureWorkspace(path.join(dataDir, "work")),
+    cwd: workDir,
     // The adapter did not load <cwd>/CLAUDE.md in a smoke test, so the rules also go into the system prompt.
     systemPrompt: () => BUDDY_RULES,
     mcpServers,
-    claudeOptions: () => ({ disallowedTools: [...DESKTOP_DISALLOWED_TOOLS] }),
+    // CHROME_OPTIONS turns on Claude in Chrome (the 瀏覽器 switch).
+    claudeOptions: () => ({ disallowedTools: [...DESKTOP_DISALLOWED_TOOLS], ...CHROME_OPTIONS }),
+    onPermission,
     promptContext: shortcutContext(settings),
   });
 }

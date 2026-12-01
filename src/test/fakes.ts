@@ -34,7 +34,9 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
   // Default agent: an echo that replies at once, so tests about listening and transcription stay simple.
   const agent = opts.agent ?? new FakeAgent((text) => text);
   const spoken: string[] = [];
+  const permissionRules: string[][] = [];
   const ports: BuddyPorts = {
+    permissions: { apply: (rules) => void permissionRules.push([...rules]) },
     clock,
     recorder: {
       start: () => log.push("recorder:start"),
@@ -57,7 +59,7 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
       playCue: (cue) => log.push(`cue:${cue}`),
     },
   };
-  return { ports, clock, log, view, transcribeCalls, agent, spoken };
+  return { ports, clock, log, view, transcribeCalls, agent, spoken, permissionRules };
 }
 
 /**

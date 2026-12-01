@@ -37,5 +37,8 @@ contextBridge.exposeInMainWorld("buddy", {
   pickPicture: (slot: string): Promise<unknown> => ipcRenderer.invoke("settings:pick-picture", slot),
   clearPicture: (slot: string): Promise<unknown> => ipcRenderer.invoke("settings:clear-picture", slot),
   setOutput: (patch: { privacyMode?: boolean; voiceReplies?: boolean }): Promise<unknown> => ipcRenderer.invoke("settings:set-output", patch),
+  getPermissions: (): Promise<{ name: string; label: string; on: boolean }[]> => ipcRenderer.invoke("settings:permissions"),
+  setPermission: (name: string, on: boolean): Promise<{ name: string; label: string; on: boolean }[]> =>
+    ipcRenderer.invoke("settings:set-permission", name, on),
   onSettingsChanged: (fn: Listener<unknown>) => on("settings:changed", fn),
 });

@@ -67,6 +67,19 @@ window.buddy.getCursorOverlay().then((on) => ($("cursorOverlay").checked = on));
 $("cursorOverlay").addEventListener("change", async (e) => {
   e.target.checked = await window.buddy.setCursorOverlay(e.target.checked);
 });
+// ---- 權限開關 ----
+function showPermissions(list) {
+  const box = $("permissions");
+  box.replaceChildren();
+  for (const s of list) {
+    const label = Object.assign(document.createElement("label"), { className: "check" });
+    const input = Object.assign(document.createElement("input"), { type: "checkbox", checked: s.on });
+    input.addEventListener("change", async () => showPermissions(await window.buddy.setPermission(s.name, input.checked)));
+    label.append(input, " " + s.label);
+    box.append(label);
+  }
+}
+window.buddy.getPermissions().then(showPermissions);
 // ---- 捷徑清單 ----
 function shortcutRow(s = { name: "", target: "" }) {
   const row = el("div", "shortcut", "");

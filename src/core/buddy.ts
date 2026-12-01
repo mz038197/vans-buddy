@@ -2,6 +2,13 @@ import type { BuddyPorts, BuddyState, OpenWindow } from "./ports";
 import { CommandHistory, type CommandRecord } from "./history";
 import { transcriptionPrompt } from "./vocabulary";
 import { DEFAULT_OUTPUT, present, type MessageKind, type OutputOptions } from "./presentation";
+import {
+  DEFAULT_PERMISSION_SWITCHES,
+  permissionQuestion,
+  permissionRules,
+  type PermissionAsk,
+  type PermissionSwitches,
+} from "./permissions";
 import { ANSWER_TIMEOUT_MS, classifyAnswer, NOT_CLEAR, type TeacherAnswer, type TeacherQuestion } from "./teacher-question";
 
 /** The question that waits for the teacher (確認中). */
@@ -51,12 +58,18 @@ export class Buddy {
   /** The current listening is the answer to a question, not a new 指令. */
   private answering = false;
   private afterAnswer: BuddyState = "idle";
+  private switches: PermissionSwitches = { ...DEFAULT_PERMISSION_SWITCHES };
 
   constructor(private readonly ports: BuddyPorts) {}
 
   /** The teacher changed 隱私模式 or the voice setting. It applies to the next output. */
   settingsChanged(patch: Partial<OutputOptions>): void {
     this.output = { ...this.output, ...patch };
+  }
+
+  /** The teacher changed a 權限開關. It applies to the next 指令; the 夥伴 does not restart. */
+  permissionsChanged(patch: Partial<PermissionSwitches>): void {
+    this.switches = { ...this.switches, ...patch };
   }
 
   /** The teacher clicked the 夥伴 picture. */
@@ -165,6 +178,7 @@ export class Buddy {
     this.tell("transcript", text);
     let reply: string;
     try {
+      this.ports.permissions?.apply(permissionRules(this.switches));
       reply = (await this.ports.agent.prompt(text, (step) => record.steps.push({ title: step.title, at: clock.now() }))).trim();
     } catch (err) {
       record.finishedAt = clock.now();
@@ -188,6 +202,17 @@ export class Buddy {
       this.waitingQuestions.push({ question, resolve });
       if (!this.asking) this.nextQuestion();
     });
+  }
+
+  /**
+   * Claude Code wants a tool that a switched-off 權限開關 covers. The 夥伴 asks it as a 確認點.
+   * 同意 allows this one time (`allow_once`); anything else rejects it (`reject_once`).
+   * Resolves with the chosen option id, or null when the request has no such option.
+   */
+  async permissionRequest(ask: PermissionAsk): Promise<string | null> {
+    const answer = await this.askTeacher({ question: permissionQuestion(ask), kind: "confirm", signal: ask.signal });
+    const kind = answer.kind === "agree" ? "allow_once" : "reject_once";
+    return ask.options.find((o) => o.kind === kind)?.optionId ?? null;
   }
 
   private nextQuestion() {
