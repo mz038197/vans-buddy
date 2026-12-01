@@ -7,9 +7,22 @@ export interface Settings {
   position: { x: number; y: number } | null;
   /** Windows virtual-key code of the 喚醒鍵, or null when the teacher has not set one. */
   wakeKey: number | null;
+  /** Path of the main picture (PNG), or null for the default picture. */
+  picture: string | null;
+  /** A picture for each state. A state without one uses the main picture. */
+  statePictures: StatePictures;
+  /** 隱私模式: the bubble and the normal voice reply say only 完成 or 失敗. */
+  privacyMode: boolean;
+  /** Speak the normal replies. A 確認點 is always spoken. */
+  voiceReplies: boolean;
   /** The 捷徑清單. Only the teacher edits it (settings window). No tool changes it. */
   shortcuts: Shortcut[];
 }
+
+/** The states that can have their own picture: 待命、聽取中、處理中、確認中、出錯. */
+export const PICTURE_STATES = ["idle", "listening", "processing", "confirming", "error"] as const;
+export type PictureState = (typeof PICTURE_STATES)[number];
+export type StatePictures = Partial<Record<PictureState, string>>;
 
 /** One entry of the 捷徑清單: a name the teacher says, and a URL or a file path. */
 export interface Shortcut {
@@ -17,7 +30,15 @@ export interface Shortcut {
   target: string;
 }
 
-export const DEFAULT_SETTINGS: Settings = { position: null, wakeKey: null, shortcuts: [] };
+export const DEFAULT_SETTINGS: Settings = {
+  position: null,
+  wakeKey: null,
+  picture: null,
+  statePictures: {},
+  privacyMode: false,
+  voiceReplies: true,
+  shortcuts: [],
+};
 
 /** Trimmed rows with a name and a target. A repeated name keeps only the first row. */
 function cleanShortcuts(list: unknown): Shortcut[] {

@@ -1,11 +1,12 @@
 // Electron shell: wires the 夥伴核心 (src/core) to the real windows, tray, microphone and router.
 // No behaviour lives here. Behaviour belongs in src/core/buddy.ts.
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, safeStorage, screen, Tray } from "electron";
+import { app, BrowserWindow, ipcMain, nativeImage, safeStorage, screen, Tray } from "electron";
 import path from "node:path";
 import { Buddy } from "../core/buddy";
 import type { BuddyPorts, Clock } from "../core/ports";
 import { AcpAgent, type McpServer } from "./acp";
 import { shortcutContext, wireBuddyMcp } from "./buddy-mcp-wiring";
+import { wireLook } from "./look-ipc";
 import { ApiKeyStore, SettingsStore } from "./settings";
 import { RouterTranscriber } from "./transcriber";
 import { wireWakeKey } from "./wake-key-ipc";
@@ -83,13 +84,20 @@ function start() {
 
   tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
   tray.setToolTip("夥伴");
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: "設定", click: openSettings },
-      { type: "separator" },
-      { label: "結束", click: () => app.quit() },
-    ]),
-  );
+  // The tray and the right click on the picture share one menu (設定、隱私模式、開新對話、結束).
+  wireLook({
+    root: ROOT,
+    buddy,
+    settings,
+    buddyWindow,
+    tray,
+    actions: {
+      openSettings,
+      // #8 moves this into the 夥伴核心 (feedback, and closing the old session).
+      newConversation: () => void agent.newSession().catch((err) => console.error("開新對話失敗", err)),
+      quit: () => app.quit(),
+    },
+  });
 }
 
 /** Claude Code over ACP: the adapter runs on the Node inside Electron, in the 夥伴 work folder. */

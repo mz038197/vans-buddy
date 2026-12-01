@@ -8,9 +8,42 @@ let state = "idle";
 window.buddy.onState((s) => {
   state = s;
   img.className = `buddy ${s}`;
+  showPicture();
   bubble.classList.toggle("error", s === "error");
   document.getElementById("badge").classList.toggle("hidden", s !== "starting");
+  document.getElementById("think").classList.toggle("hidden", s !== "processing");
 });
+
+// ---- pictures and blink ----
+// look = { main, states: { idle, listening, processing, confirming, error }, blink } as data URLs.
+let look = null;
+let blinking = false;
+function showPicture() {
+  if (!look) return;
+  const src = blinking && look.blink ? look.blink : look.states[state] ?? look.main;
+  if (img.src !== src) img.src = src;
+}
+window.buddy.onLook((l) => {
+  look = l;
+  showPicture();
+});
+// While idle, blink now and then: the eyes-closed picture for the default picture, a small squash otherwise.
+function scheduleBlink() {
+  setTimeout(() => {
+    if (state === "idle" && look) {
+      blinking = true;
+      if (look.blink) showPicture();
+      else img.classList.add("blink");
+      setTimeout(() => {
+        blinking = false;
+        img.classList.remove("blink");
+        showPicture();
+      }, 160);
+    }
+    scheduleBlink();
+  }, 3000 + Math.random() * 4000);
+}
+scheduleBlink();
 window.buddy.onBubble((text) => {
   bubble.textContent = text ?? "";
   bubble.classList.toggle("hidden", !text);
@@ -88,6 +121,12 @@ img.addEventListener("pointerup", (e) => {
   else window.buddy.click();
   const under = document.elementFromPoint(e.clientX, e.clientY);
   if (under !== img && under !== bubble) window.buddy.hover(false);
+});
+
+// Right click: the same menu as the tray.
+img.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  window.buddy.menu();
 });
 
 // ---- computer voice (zh-TW) ----
