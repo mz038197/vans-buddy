@@ -8,7 +8,7 @@ Read `GLOSSARY.md` before you name a domain concept. Read `docs/adr/` before you
 
 ### Issue tracker
 
-Issues and specs live in the Jira project `SCRUM` (https://mz038197.atlassian.net), used through the `jira` CLI, with the label `vans-buddy`. Code, pull requests, and the issues from before the move stay on GitHub. When you start or finish a ticket, move its status as in **Ticket lifecycle**. See `docs/agents/issue-tracker.md`.
+Issues and specs live in the Jira project `VC` (https://mz038197.atlassian.net), used through the `jira` CLI, with the label `vans-buddy`. Code, pull requests, and the issues from before the move stay on GitHub. When you start or finish a ticket, move its status as in **Ticket lifecycle**. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

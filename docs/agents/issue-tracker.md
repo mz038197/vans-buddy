@@ -5,7 +5,7 @@ Issues and specs for this repo live in a Jira project. Use the [`jira`](https://
 ## Project settings
 
 - **Site**: `https://mz038197.atlassian.net` (Jira Cloud)
-- **Project key**: `SCRUM`. Pass `-p SCRUM` on each command, or set it as the default project in `jira init`.
+- **Project key**: `VC`. Pass `-p VC` on each command, or set it as the default project in `jira init`.
 - **Repo label for this repo**: `vans-buddy`, the full name from the Home Repo's `AGENTS.md` repo list.
 - **Issue type for a spec**: `Story`
 - **Issue type for a ticket under a spec**: `Subtask`
@@ -34,7 +34,7 @@ Epic             wayfinder map
 - A spec that comes from a wayfinder map is a child of that map's `Epic`. Any other spec is a `Story` with no parent.
 - A ticket from `/to-tickets` is always a `Subtask` of its spec. Jira refuses any other type under a `Story`.
 - Every other issue is a `Task` with no parent.
-- A new spec and its tickets stay in the backlog. Put a spec in a sprint only when the user asks: `jira sprint add <SPRINT-ID> <STORY-KEY>`. Its `Subtask`s follow it, so the whole spec goes in one sprint. `jira sprint list --state active,future --plain` shows the sprint IDs.
+- The board is a Kanban board with no sprints and no backlog. A new spec and its tickets start in `To Do` and show on the board at once.
 
 ## Repo labels
 
@@ -49,7 +49,7 @@ One Jira project holds the issues of many repos, so each issue names the repos i
 
 The agents move each ticket (`Subtask`) and standalone issue (`Task`) through the statuses themselves, with no step left to the user:
 
-1. **Start**: before any other work, the agent that takes the ticket assigns it to the user (`jira issue assign SCRUM-123 "$(jira me)"`) and moves it to `In Progress`. With `/implement-spec`, each implementer subagent does this for its own ticket.
+1. **Start**: before any other work, the agent that takes the ticket assigns it to the user (`jira issue assign VC-123 "$(jira me)"`) and moves it to `In Progress`. With `/implement-spec`, each implementer subagent does this for its own ticket.
 2. **Finish the work**: when the code is written and its tests pass, the same agent posts a comment with what it did and the branch or commit, then moves the ticket to `In Review`.
 3. **Review**: when every ticket of the spec is `In Review`, `/code-review` runs on the integration branch, and its fixes land.
 4. **Done**: after the review fixes land, move each ticket to `Done`, then close the spec (see **Close the spec**). Work with no code-review step, such as one ticket through `/implement`, runs `/code-review` on its branch before it moves the ticket to `Done`.
@@ -58,24 +58,24 @@ Jira closes work only through these transitions. A pull request never closes a J
 
 ## Conventions
 
-An issue is named by its key, such as `SCRUM-123`. Write the key in full, never a bare number or `#123`.
+An issue is named by its key, such as `VC-123`. Write the key in full, never a bare number or `#123`.
 
-- **Create an issue**: `jira issue create -p SCRUM -t <type> -s "<summary>" -l <label> --no-input --template -` with the body on stdin from a heredoc. The command prints the new issue's URL, and the key is its last path part. `jira` converts a Markdown body to Jira format. Pick `<type>` from **Hierarchy** and the repo labels from **Repo labels** above.
-- **Read an issue**: `jira issue view SCRUM-123 --plain --comments 50`. Use `--raw` for JSON. A user can give an issue as its key or its URL; the key is the URL's last path part.
-- **List issues**: `jira issue list -p SCRUM -l <label> --plain --no-truncate --columns key,summary,status,labels,assignee`. Add `-s "<status>"` to filter by status, or `-q '<JQL>'` for any other filter. `jira` adds its own `ORDER BY`, so a `-q` query must not contain one; use `--order-by <field>` instead. The search index lags a few seconds behind a write, so a list run right after a write can show the old state. To check one issue right after a write, use **Read an issue**.
+- **Create an issue**: `jira issue create -p VC -t <type> -s "<summary>" -l <label> --no-input --template -` with the body on stdin from a heredoc. The command prints the new issue's URL, and the key is its last path part. `jira` converts a Markdown body to Jira format. Pick `<type>` from **Hierarchy** and the repo labels from **Repo labels** above.
+- **Read an issue**: `jira issue view VC-123 --plain --comments 50`. Use `--raw` for JSON. A user can give an issue as its key or its URL; the key is the URL's last path part.
+- **List issues**: `jira issue list -p VC -l <label> --plain --no-truncate --columns key,summary,status,labels,assignee`. Add `-s "<status>"` to filter by status, or `-q '<JQL>'` for any other filter. `jira` adds its own `ORDER BY`, so a `-q` query must not contain one; use `--order-by <field>` instead. The search index lags a few seconds behind a write, so a list run right after a write can show the old state. To check one issue right after a write, use **Read an issue**.
 - **List a spec's tickets**: `jira issue list -q 'parent = <STORY-KEY>' --plain --no-truncate --columns key,summary,status,assignee`. Read each ticket for its blocking links to build the task graph.
 - **Make an issue a child of a parent**: `jira issue create ... -P <PARENT-KEY>`. Under a `Story`, use `-t Subtask`. In a company-managed project where `-P` refuses an `Epic`, run `jira epic add <EPIC-KEY> <CHILD-KEY>` after the create.
 - **Blocking**: Jira's native **Blocks** issue link, the canonical, UI-visible representation. Add it with `jira issue link <BLOCKER-KEY> <CHILD-KEY> Blocks`: the blocker comes first, and the child then shows "is blocked by <BLOCKER-KEY>". A ticket is unblocked when every blocker is in the Done status category.
 - **Count open blockers**: `jira issue list -q 'issue in linkedIssues("<CHILD-KEY>", "is blocked by") AND statusCategory != Done' --plain --no-headers --columns key`. "No result found" (exit code 1) means the ticket is startable.
-- **Move an issue**: `jira issue move SCRUM-123 "<status>"`, with a status from **Project settings**.
-- **Comment on an issue**: `jira issue comment add SCRUM-123 --no-input --template -` with the body on stdin.
-- **Apply / remove labels**: `jira issue edit SCRUM-123 -l <label> --no-input` adds a label; `-l -<label>` (a leading minus) removes one.
-- **Close**: post the explanation as a comment, then `jira issue move SCRUM-123 "Done"`. For a won't-fix close, add `-R "Won't Do"` with the project's won't-fix resolution name, and keep the `wontfix` label.
+- **Move an issue**: `jira issue move VC-123 "<status>"`, with a status from **Project settings**.
+- **Comment on an issue**: `jira issue comment add VC-123 --no-input --template -` with the body on stdin.
+- **Apply / remove labels**: `jira issue edit VC-123 -l <label> --no-input` adds a label; `-l -<label>` (a leading minus) removes one.
+- **Close**: post the explanation as a comment, then `jira issue move VC-123 "Done"`. For a won't-fix close, add `-R "Won't Do"` with the project's won't-fix resolution name, and keep the `wontfix` label.
 - **Close the spec**: after you close a `Subtask`, wait a few seconds for the search index, then run `jira issue list -q 'parent = <STORY-KEY> AND statusCategory != Done' --plain --no-headers --columns key`. When it prints "No result found", every ticket is done: post a comment that lists the closed tickets, then `jira issue move <STORY-KEY> "Done"`.
 
 ## Pull requests as a triage surface
 
-**PRs as a request surface: no.** Pull requests live on GitHub, not in Jira, so `/triage` reads issues from Jira only. Put the Jira key in the branch name and the PR title (for example `SCRUM-123-add-login`), so the Jira GitHub integration links them.
+**PRs as a request surface: no.** Pull requests live on GitHub, not in Jira, so `/triage` reads issues from Jira only. Put the Jira key in the branch name and the PR title (for example `VC-123-add-login`), so the Jira GitHub integration links them.
 
 ## When a skill says "publish to the issue tracker"
 
@@ -93,5 +93,5 @@ Used by `/wayfinder`. The **map** is a single parent issue with **child** issues
 - **Child ticket**: a `Task` under the map (see **Make an issue a child of a parent**), with a `wayfinder:<type>` label (`research`/`prototype`/`grilling`/`task`). Once claimed, the ticket is assigned to the driving dev.
 - **Blocking**: see **Blocking** under Conventions.
 - **Frontier query**: `jira issue list -q 'parent = <MAP-KEY> AND type = "Task" AND statusCategory != Done AND assignee is EMPTY' --order-by rank --reverse --plain --no-headers --columns key,summary`, then drop each ticket with an open blocker (see **Count open blockers**). The first one left wins. The type filter keeps a spec `Story` under the map off the frontier.
-- **Claim**: `jira issue assign SCRUM-123 "$(jira me)"`, the session's first write.
+- **Claim**: `jira issue assign VC-123 "$(jira me)"`, the session's first write.
 - **Resolve**: comment the answer, move the ticket to `Done`, then append a context pointer (gist + key) to the map's Decisions-so-far with `jira issue edit <MAP-KEY> --no-input --body "<new body>"`.
