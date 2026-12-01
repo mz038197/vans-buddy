@@ -1,0 +1,19 @@
+# Vans Buddy
+
+老師上課用的桌面語音助理。老師按簡報筆說話，夥伴透過 ACP 交給 Claude Code，再用 agent-desktop 操作 Windows。
+
+Read `GLOSSARY.md` before you name a domain concept. Read `docs/adr/` before you change the architecture.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in GitHub Issues for mz038197/vans-buddy, used through the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one root `GLOSSARY.md` and `docs/adr/`. See `docs/agents/domain.md`.
