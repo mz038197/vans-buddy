@@ -26,4 +26,6 @@ contextBridge.exposeInMainWorld("buddy", {
   detectKey: (on: boolean) => ipcRenderer.send("settings:detect", on),
   onKeySeen: (fn: Listener<number>) => on("settings:key-seen", fn),
   setWakeKey: (vk: number | null): Promise<number | null> => ipcRenderer.invoke("settings:set-wake-key", vk),
+  getCursorOverlay: (): Promise<boolean> => ipcRenderer.invoke("settings:cursor-overlay"),
+  setCursorOverlay: (on: boolean): Promise<boolean> => ipcRenderer.invoke("settings:set-cursor-overlay", on),
 });

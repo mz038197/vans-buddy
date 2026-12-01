@@ -62,6 +62,11 @@ $("clearKey").addEventListener("click", async () => {
   showWakeKey(vk);
 });
 showWakeKey();
+// ---- 操作畫面：cursor overlay ----
+window.buddy.getCursorOverlay().then((on) => ($("cursorOverlay").checked = on));
+$("cursorOverlay").addEventListener("change", async (e) => {
+  e.target.checked = await window.buddy.setCursorOverlay(e.target.checked);
+});
 // ---- 指令紀錄 ----
 const time = (ms) => new Date(ms).toLocaleTimeString("zh-TW", { hour12: false });
 const secs = (from, to) => `${((to - from) / 1000).toFixed(1)} 秒`;

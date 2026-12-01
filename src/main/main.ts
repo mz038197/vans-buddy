@@ -5,6 +5,8 @@ import path from "node:path";
 import { Buddy } from "../core/buddy";
 import type { BuddyPorts, Clock } from "../core/ports";
 import { AcpAgent } from "./acp";
+import { type AgentDesktop, DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
+import { wireAgentDesktop } from "./agent-desktop-ipc";
 import { ApiKeyStore, SettingsStore } from "./settings";
 import { RouterTranscriber } from "./transcriber";
 import { wireWakeKey } from "./wake-key-ipc";
@@ -36,7 +38,8 @@ function start() {
     setTimeout: (fn, ms) => setTimeout(fn, ms),
     clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
   };
-  const agent = createAgent(dataDir);
+  const desktop = wireAgentDesktop(settings);
+  const agent = createAgent(dataDir, desktop);
   app.on("will-quit", () => agent.close());
   const ports: BuddyPorts = {
     clock,
@@ -44,6 +47,7 @@ function start() {
     transcriber: new RouterTranscriber({ apiKey: () => apiKeys.get() }),
     windows: { list: () => listOpenWindows(() => app.getAppMetrics().map((m) => m.pid)) },
     agent,
+    desktop,
     speech: { speak: (text) => send("buddy:speak", text) },
     view: {
       setState: (s) => send("buddy:state", s),
@@ -87,7 +91,7 @@ function start() {
 }
 
 /** Claude Code over ACP: the adapter runs on the Node inside Electron, in the 夥伴 work folder. */
-function createAgent(dataDir: string): AcpAgent {
+function createAgent(dataDir: string, desktop: AgentDesktop): AcpAgent {
   const adapterDir = path.dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json"));
   return new AcpAgent({
     command: process.execPath,
@@ -96,6 +100,9 @@ function createAgent(dataDir: string): AcpAgent {
     cwd: ensureWorkspace(path.join(dataDir, "work")),
     // The adapter did not load <cwd>/CLAUDE.md in a smoke test, so the rules also go into the system prompt.
     systemPrompt: () => BUDDY_RULES,
+    // agent-desktop (#5). The 夥伴 MCP (#6) goes into this list too.
+    mcpServers: () => [...desktop.mcpServers()],
+    claudeOptions: () => ({ disallowedTools: [...DESKTOP_DISALLOWED_TOOLS] }),
   });
 }
 

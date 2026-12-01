@@ -7,9 +7,11 @@ export interface Settings {
   position: { x: number; y: number } | null;
   /** Windows virtual-key code of the 喚醒鍵, or null when the teacher has not set one. */
   wakeKey: number | null;
+  /** Show the agent-desktop cursor overlay while the 夥伴 operates the screen. */
+  cursorOverlay: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { position: null, wakeKey: null };
+export const DEFAULT_SETTINGS: Settings = { position: null, wakeKey: null, cursorOverlay: true };
 
 export class SettingsStore {
   private readonly file: string;

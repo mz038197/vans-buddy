@@ -92,13 +92,23 @@ export class Buddy {
   /** Start Claude Code and open the 對話 for this run of the 夥伴. */
   async start(): Promise<void> {
     this.setState("starting");
+    // agent-desktop first: its MCP server goes into the new session. Without it, Claude Code still starts.
+    let desktopError: string | null = null;
+    if (this.ports.desktop) {
+      try {
+        await this.ports.desktop.prepare();
+      } catch (err) {
+        desktopError = reason(err);
+      }
+    }
     try {
       await this.ports.agent.start();
     } catch (err) {
       this.showError(`Claude Code 連線失敗：${reason(err)}`);
       return;
     }
-    this.setState("idle");
+    if (desktopError) this.showError(`agent-desktop 無法使用，夥伴不能操作畫面：${desktopError}`);
+    else this.setState("idle");
   }
 
   /** Show a short sentence in the bubble and speak it. */
