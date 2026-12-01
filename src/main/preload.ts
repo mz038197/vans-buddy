@@ -30,6 +30,9 @@ contextBridge.exposeInMainWorld("buddy", {
   setWakeKey: (vk: number | null): Promise<number | null> => ipcRenderer.invoke("settings:set-wake-key", vk),
   getCursorOverlay: (): Promise<boolean> => ipcRenderer.invoke("settings:cursor-overlay"),
   setCursorOverlay: (on: boolean): Promise<boolean> => ipcRenderer.invoke("settings:set-cursor-overlay", on),
+  getShortcuts: (): Promise<{ name: string; target: string }[]> => ipcRenderer.invoke("settings:shortcuts"),
+  setShortcuts: (list: { name: string; target: string }[]): Promise<{ name: string; target: string }[]> =>
+    ipcRenderer.invoke("settings:set-shortcuts", list),
   getLook: (): Promise<unknown> => ipcRenderer.invoke("settings:look"),
   pickPicture: (slot: string): Promise<unknown> => ipcRenderer.invoke("settings:pick-picture", slot),
   clearPicture: (slot: string): Promise<unknown> => ipcRenderer.invoke("settings:clear-picture", slot),

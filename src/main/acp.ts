@@ -29,6 +29,8 @@ export interface AcpAgentOptions {
   systemPrompt?: () => string;
   /** Extra claude-agent-sdk Options, merged into `_meta.claudeCode.options`. */
   claudeOptions?: () => Record<string, unknown>;
+  /** A note sent after the 指令 text as a second text block, or null (捷徑清單 #6). */
+  promptContext?: (text: string) => string | null;
   /** Answers session/request_permission. Default: allow once (權限開關 default: all on). */
   onPermission?: PermissionHandler;
 }
@@ -79,7 +81,9 @@ export class AcpAgent implements AgentPort {
     const turn: Turn = { reply: "", onStep };
     this.turn = turn;
     try {
-      await this.request("session/prompt", { sessionId: this.sessionId, prompt: [{ type: "text", text }] });
+      const note = this.opts.promptContext?.(text);
+      const prompt = [{ type: "text", text }, ...(note ? [{ type: "text", text: note }] : [])];
+      await this.request("session/prompt", { sessionId: this.sessionId, prompt });
       return turn.reply;
     } finally {
       if (this.turn === turn) this.turn = null;

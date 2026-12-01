@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { AcpAgent } from "../main/acp";
+import { AcpAgent, type AcpAgentOptions } from "../main/acp";
 
 const FAKE = path.join(__dirname, "fake-acp-agent.js");
 
-function makeAgent(mode = "ok") {
+function makeAgent(mode = "ok", extra: Partial<AcpAgentOptions> = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "acp-test-"));
   const log = path.join(dir, "sent.jsonl");
   const agent = new AcpAgent({
@@ -17,6 +17,7 @@ function makeAgent(mode = "ok") {
     env: { ...process.env, FAKE_ACP_MODE: mode, FAKE_ACP_LOG: log, VCR_API_KEY: "must-not-leak" },
     cwd: dir,
     systemPrompt: () => "夥伴的規則",
+    ...extra,
   });
   const sent = () => readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
   return { agent, dir, sent };
@@ -93,4 +94,25 @@ test("adapter 不會拿到 VCR_API_KEY", async (t) => {
   t.after(() => agent.close());
   await agent.start();
   assert.deepEqual(sent()[0], { fakeAgentStarted: true, hasVcrKey: false });
+});
+
+test("session/new 帶上夥伴 MCP 項目", async (t) => {
+  const vans = { type: "http" as const, name: "vans", url: "http://127.0.0.1:1/mcp", headers: [{ name: "Authorization", value: "Bearer x" }] };
+  const { agent, sent } = makeAgent("ok", { mcpServers: () => [vans] });
+  t.after(() => agent.close());
+  await agent.start();
+  assert.deepEqual(sent().find((m) => m.method === "session/new").params.mcpServers, [vans]);
+});
+
+test("promptContext 的附註接在指令後面送出；沒有附註時只送指令", async (t) => {
+  const { agent, sent } = makeAgent("ok", { promptContext: (text) => (text.includes("課程網站") ? "課程網站 → https://example.edu" : null) });
+  t.after(() => agent.close());
+  await agent.start();
+  await agent.prompt("打開課程網站", () => {});
+  await agent.prompt("把 LINE 關掉", () => {});
+  const prompts = sent().filter((m) => m.method === "session/prompt").map((m) => m.params.prompt);
+  assert.deepEqual(prompts, [
+    [{ type: "text", text: "打開課程網站" }, { type: "text", text: "課程網站 → https://example.edu" }],
+    [{ type: "text", text: "把 LINE 關掉" }],
+  ]);
 });

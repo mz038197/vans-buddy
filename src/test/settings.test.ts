@@ -21,6 +21,40 @@ test("設定檔壞掉時使用預設值，不讓夥伴啟動失敗", () => {
   assert.equal(new SettingsStore(dir).load().position, null);
 });
 
+test("捷徑清單：新增、修改、刪除，存在設定 JSON", () => {
+  const dir = tempDir();
+  assert.deepEqual(new SettingsStore(dir).load().shortcuts, []);
+  const store = new SettingsStore(dir);
+  store.setShortcuts([{ name: "課程網站", target: "https://example.edu" }]);
+  store.setShortcuts([...store.load().shortcuts, { name: "本週簡報", target: "D:\\課程\\week5.pptx" }]);
+  store.setShortcuts(store.load().shortcuts.map((s) => (s.name === "課程網站" ? { ...s, target: "https://example.edu/ml" } : s)));
+  assert.deepEqual(new SettingsStore(dir).load().shortcuts, [
+    { name: "課程網站", target: "https://example.edu/ml" },
+    { name: "本週簡報", target: "D:\\課程\\week5.pptx" },
+  ]);
+  store.setShortcuts(store.load().shortcuts.filter((s) => s.name !== "課程網站"));
+  const json = JSON.parse(readFileSync(path.join(dir, "settings.json"), "utf8"));
+  assert.deepEqual(json.shortcuts, [{ name: "本週簡報", target: "D:\\課程\\week5.pptx" }]);
+});
+
+test("捷徑清單：去掉空白、略過沒有名稱或目標的列、同名只留第一個", () => {
+  const store = new SettingsStore(tempDir());
+  const saved = store.setShortcuts([
+    { name: "  課程網站 ", target: " https://example.edu " },
+    { name: "", target: "https://x" },
+    { name: "空的", target: "  " },
+    { name: "課程網站", target: "https://dup" },
+    { name: 3, target: null } as any,
+  ]);
+  assert.deepEqual(saved, [{ name: "課程網站", target: "https://example.edu" }]);
+});
+
+test("設定檔裡的捷徑清單壞掉時當作空清單", () => {
+  const dir = tempDir();
+  writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ shortcuts: "oops" }));
+  assert.deepEqual(new SettingsStore(dir).load().shortcuts, []);
+});
+
 // Reverses the bytes: enough to prove the file never holds the plain key.
 const fakeCipher = {
   isEncryptionAvailable: () => true,

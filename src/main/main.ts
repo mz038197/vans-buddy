@@ -4,9 +4,10 @@ import { app, BrowserWindow, ipcMain, nativeImage, safeStorage, screen, Tray } f
 import path from "node:path";
 import { Buddy } from "../core/buddy";
 import type { BuddyPorts, Clock } from "../core/ports";
-import { AcpAgent } from "./acp";
-import { type AgentDesktop, DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
+import { AcpAgent, type McpServer } from "./acp";
+import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
+import { shortcutContext, wireBuddyMcp } from "./buddy-mcp-wiring";
 import { wireLook } from "./look-ipc";
 import { ApiKeyStore, SettingsStore } from "./settings";
 import { RouterTranscriber } from "./transcriber";
@@ -40,7 +41,13 @@ function start() {
     clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
   };
   const desktop = wireAgentDesktop(settings);
-  const agent = createAgent(dataDir, desktop);
+  // The 夥伴 MCP runs in this process. Claude Code gets it at every session/new.
+  let vans: McpServer | null = null;
+  const mcpReady = wireBuddyMcp(settings)
+    .then((mcp) => void (vans = mcp.entry()))
+    .catch((err) => console.error("夥伴 MCP did not start:", err));
+  // agent-desktop (#5) and the 夥伴 MCP (#6) both reach every ACP session.
+  const agent = createAgent(dataDir, settings, () => [...desktop.mcpServers(), ...(vans ? [vans] : [])]);
   app.on("will-quit", () => agent.close());
   const ports: BuddyPorts = {
     clock,
@@ -60,7 +67,7 @@ function start() {
   const buddy = new Buddy(ports);
   wireWakeKey(ROOT, buddy, settings);
   // Start Claude Code when the page can show the 準備中 state.
-  buddyWindow.webContents.once("did-finish-load", () => void buddy.start());
+  buddyWindow.webContents.once("did-finish-load", () => void mcpReady.then(() => buddy.start()));
 
   ipcMain.on("buddy:click", () => buddy.click());
   ipcMain.on("buddy:recorded", (_e, data: ArrayBuffer, mime: string) => {
@@ -99,7 +106,7 @@ function start() {
 }
 
 /** Claude Code over ACP: the adapter runs on the Node inside Electron, in the 夥伴 work folder. */
-function createAgent(dataDir: string, desktop: AgentDesktop): AcpAgent {
+function createAgent(dataDir: string, settings: SettingsStore, mcpServers: () => McpServer[]): AcpAgent {
   const adapterDir = path.dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json"));
   return new AcpAgent({
     command: process.execPath,
@@ -108,9 +115,9 @@ function createAgent(dataDir: string, desktop: AgentDesktop): AcpAgent {
     cwd: ensureWorkspace(path.join(dataDir, "work")),
     // The adapter did not load <cwd>/CLAUDE.md in a smoke test, so the rules also go into the system prompt.
     systemPrompt: () => BUDDY_RULES,
-    // agent-desktop (#5). The 夥伴 MCP (#6) goes into this list too.
-    mcpServers: () => [...desktop.mcpServers()],
+    mcpServers,
     claudeOptions: () => ({ disallowedTools: [...DESKTOP_DISALLOWED_TOOLS] }),
+    promptContext: shortcutContext(settings),
   });
 }
 
