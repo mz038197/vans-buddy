@@ -23,6 +23,8 @@ export interface BuddyPorts {
   transcriber: { transcribe(req: TranscribeRequest): Promise<string> };
   windows: { list(): Promise<OpenWindow[]> };
   agent: AgentPort;
+  /** agent-desktop (操作畫面, #5). Prepared before Claude Code starts. Optional: without it the 夥伴 skips this step. */
+  desktop?: { prepare(): Promise<void> };
   /** Computer voice (zh-TW). */
   speech: { speak(text: string): void };
   view: {

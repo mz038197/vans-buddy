@@ -5,6 +5,8 @@ import path from "node:path";
 import { Buddy } from "../core/buddy";
 import type { BuddyPorts, Clock } from "../core/ports";
 import { AcpAgent, type McpServer } from "./acp";
+import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
+import { wireAgentDesktop } from "./agent-desktop-ipc";
 import { shortcutContext, wireBuddyMcp } from "./buddy-mcp-wiring";
 import { wireLook } from "./look-ipc";
 import { ApiKeyStore, SettingsStore } from "./settings";
@@ -39,13 +41,15 @@ function start() {
     setTimeout: (fn, ms) => setTimeout(fn, ms),
     clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
   };
+  const desktop = wireAgentDesktop(settings);
   // The 夥伴 MCP runs in this process. Claude Code gets it at every session/new.
   let vans: McpServer | null = null;
   // ask_teacher (#7) reaches the 夥伴核心. Claude Code calls it only after buddy.start(), so `buddy` exists then.
   const mcpReady = wireBuddyMcp(settings, [askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) })])
     .then((mcp) => void (vans = mcp.entry()))
     .catch((err) => console.error("夥伴 MCP did not start:", err));
-  const agent = createAgent(dataDir, settings, () => (vans ? [vans] : []));
+  // agent-desktop (#5) and the 夥伴 MCP (#6) both reach every ACP session.
+  const agent = createAgent(dataDir, settings, () => [...desktop.mcpServers(), ...(vans ? [vans] : [])]);
   app.on("will-quit", () => agent.close());
   const ports: BuddyPorts = {
     clock,
@@ -53,6 +57,7 @@ function start() {
     transcriber: new RouterTranscriber({ apiKey: () => apiKeys.get() }),
     windows: { list: () => listOpenWindows(() => app.getAppMetrics().map((m) => m.pid)) },
     agent,
+    desktop,
     speech: { speak: (text) => send("buddy:speak", text) },
     view: {
       setState: (s) => send("buddy:state", s),
@@ -113,6 +118,7 @@ function createAgent(dataDir: string, settings: SettingsStore, mcpServers: () =>
     // The adapter did not load <cwd>/CLAUDE.md in a smoke test, so the rules also go into the system prompt.
     systemPrompt: () => BUDDY_RULES,
     mcpServers,
+    claudeOptions: () => ({ disallowedTools: [...DESKTOP_DISALLOWED_TOOLS] }),
     promptContext: shortcutContext(settings),
   });
 }

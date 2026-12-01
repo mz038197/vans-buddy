@@ -62,6 +62,11 @@ $("clearKey").addEventListener("click", async () => {
   showWakeKey(vk);
 });
 showWakeKey();
+// ---- 操作畫面：cursor overlay ----
+window.buddy.getCursorOverlay().then((on) => ($("cursorOverlay").checked = on));
+$("cursorOverlay").addEventListener("change", async (e) => {
+  e.target.checked = await window.buddy.setCursorOverlay(e.target.checked);
+});
 // ---- 捷徑清單 ----
 function shortcutRow(s = { name: "", target: "" }) {
   const row = el("div", "shortcut", "");

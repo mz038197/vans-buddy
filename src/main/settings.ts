@@ -15,6 +15,8 @@ export interface Settings {
   privacyMode: boolean;
   /** Speak the normal replies. A 確認點 is always spoken. */
   voiceReplies: boolean;
+  /** Show the agent-desktop cursor overlay while the 夥伴 operates the screen. */
+  cursorOverlay: boolean;
   /** The 捷徑清單. Only the teacher edits it (settings window). No tool changes it. */
   shortcuts: Shortcut[];
 }
@@ -37,6 +39,7 @@ export const DEFAULT_SETTINGS: Settings = {
   statePictures: {},
   privacyMode: false,
   voiceReplies: true,
+  cursorOverlay: true,
   shortcuts: [],
 };
 
