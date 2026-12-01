@@ -70,21 +70,30 @@ let chunks = [];
 const MIME = "audio/webm;codecs=opus";
 
 async function startRecording() {
+  // The microphone was unplugged or changed: its old stream gives no sound.
+  if (stream && stream.getAudioTracks().every((t) => t.readyState === "ended")) stream = null;
   try {
     stream ??= await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (err) {
-    console.error("麥克風無法使用", err);
+    console.error(`麥克風無法使用：${err?.name} ${err?.message}`);
     return;
   }
   chunks = [];
-  recorder = new MediaRecorder(stream, { mimeType: MIME });
-  recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  recorder.onstop = async () => {
-    const blob = new Blob(chunks, { type: MIME });
+  try {
+    recorder = new MediaRecorder(stream, { mimeType: MIME });
+    recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    recorder.onstop = async () => {
+      const blob = new Blob(chunks, { type: MIME });
+      recorder = null;
+      window.buddy.recorded(await blob.arrayBuffer(), MIME);
+    };
+    recorder.start();
+  } catch (err) {
+    // A stream from an unplugged or changed microphone: get a new one next time.
+    console.error(`錄音無法開始：${err?.name} ${err?.message}`);
+    stream = null;
     recorder = null;
-    window.buddy.recorded(await blob.arrayBuffer(), MIME);
-  };
-  recorder.start();
+  }
 }
 function stopRecording() {
   if (recorder) recorder.stop();

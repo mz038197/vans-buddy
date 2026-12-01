@@ -52,6 +52,8 @@ export const STILL_STARTING = "我還在準備，請稍等一下。";
 export const PROGRESS_AFTER_STEPS = 2;
 /** A progress line stays until the next step, but not longer than this. */
 export const PROGRESS_MS = 60_000;
+/** What the 夥伴 says when a listening gave no sound data. */
+export const NO_SOUND = "沒有收到聲音，請檢查麥克風。";
 /** What the 夥伴 says after 「停」 stopped a 指令. */
 export const STOPPED = "已經停下來了。";
 /** The 指令紀錄 error of a cancelled 指令. */
@@ -157,6 +159,8 @@ export class Buddy {
     if (this.answering) return this.recordedAnswer(recording);
     if (this.interrupting) return this.recordedInterrupt(recording);
     if (this.tooShort(recording)) {
+      // A long listening with no sound data means the microphone failed, not an accidental click.
+      if (this.listenMs >= MIN_RECORDING_MS) this.tell("notice", NO_SOUND);
       this.setState("idle");
       return;
     }

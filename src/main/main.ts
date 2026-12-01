@@ -90,7 +90,12 @@ function start() {
   buddyWindow.webContents.once("did-finish-load", () => void mcpReady.then(() => buddy.start()));
 
   ipcMain.on("buddy:click", () => buddy.click());
+  // The page's warnings and errors (for example 麥克風無法使用) go into the log too.
+  buddyWindow.webContents.on("console-message", (e) => {
+    if (e.level === "warning" || e.level === "error") log(`page ${e.level}: ${e.message}`);
+  });
   ipcMain.on("buddy:recorded", (_e, data: ArrayBuffer, mime: string) => {
+    log(`recording ${data.byteLength} bytes ${mime}`);
     void buddy.recorded({ data: new Uint8Array(data), mime });
   });
   ipcMain.on("buddy:hover", (_e, over: boolean) => buddyWindow?.setIgnoreMouseEvents(!over, { forward: true }));

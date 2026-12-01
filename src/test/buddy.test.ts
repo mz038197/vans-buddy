@@ -38,7 +38,7 @@ test("太短的錄音被略過，不送出轉錄", async () => {
   assert.equal(f.view.state, "idle");
 });
 
-test("沒有聲音資料的錄音也被略過", async () => {
+test("聽了夠久卻沒有聲音資料：不送出轉錄，並告訴老師檢查麥克風", async () => {
   const f = makeFakes({ transcript: "不該出現" });
   const buddy = new Buddy(f.ports);
   buddy.click();
@@ -46,6 +46,7 @@ test("沒有聲音資料的錄音也被略過", async () => {
   buddy.click();
   await buddy.recorded(audio(0));
   assert.equal(f.transcribeCalls.length, 0);
+  assert.match(f.view.bubble ?? "", /麥克風/);
   assert.equal(f.view.state, "idle");
 });
 
