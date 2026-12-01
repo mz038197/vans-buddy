@@ -13,7 +13,24 @@ export interface Look {
   blink: string | null;
 }
 
-type LookSettings = Pick<Settings, "picture" | "statePictures">;
+/**
+ * The window style of the 夥伴 (BrowserWindow options without size and position).
+ * `focusable: false` makes the window non-activating on Windows: a click or a drag on the 夥伴
+ * does not take the foreground from the app the teacher uses, so `press` still goes to PowerPoint.
+ * Mouse events (click, drag, right-click menu) still reach the page.
+ */
+export const BUDDY_WINDOW_STYLE = {
+  transparent: true,
+  frame: false,
+  resizable: false,
+  alwaysOnTop: true,
+  skipTaskbar: true,
+  hasShadow: false,
+  focusable: false,
+  title: "夥伴",
+} as const;
+
+type LookSettings =Pick<Settings, "picture" | "statePictures">;
 
 /** A state without its own picture uses the main picture. The default blink fits only the default picture. */
 export function resolveLook(settings: LookSettings, defaults: DefaultPictures): Look {

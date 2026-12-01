@@ -4,7 +4,14 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { loadLook, resolveLook } from "../main/look";
+import { BUDDY_WINDOW_STYLE, loadLook, resolveLook } from "../main/look";
+
+test("夥伴視窗浮在最上層，點它不會搶走老師正在用的程式的前景（簡報筆的翻頁仍然送到簡報）", () => {
+  assert.equal(BUDDY_WINDOW_STYLE.focusable, false);
+  assert.equal(BUDDY_WINDOW_STYLE.alwaysOnTop, true);
+  assert.equal(BUDDY_WINDOW_STYLE.transparent, true);
+  assert.equal(BUDDY_WINDOW_STYLE.frame, false);
+});
 
 const DEFAULTS = { picture: "D:\\app\\assets\\fadou.png", blink: "D:\\app\\assets\\fadou-blink.png" };
 

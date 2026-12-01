@@ -8,6 +8,7 @@ import { AcpAgent, type McpServer, type PermissionHandler } from "./acp";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
 import { shortcutContext, wireBuddyMcp } from "./buddy-mcp-wiring";
+import { BUDDY_WINDOW_STYLE } from "./look";
 import { wireLook } from "./look-ipc";
 import { askRulesFile, wirePermissions } from "./permission-ipc";
 import { CHROME_OPTIONS, permissionAsk } from "./permission-settings";
@@ -137,14 +138,7 @@ function createBuddyWindow(settings: SettingsStore): BrowserWindow {
   const win = new BrowserWindow({
     ...BUDDY_SIZE,
     ...startPosition(settings),
-    transparent: true,
-    frame: false,
-    resizable: false,
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    hasShadow: false,
-    focusable: true,
-    title: "夥伴",
+    ...BUDDY_WINDOW_STYLE,
     webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true },
   });
   win.setAlwaysOnTop(true, "screen-saver");
