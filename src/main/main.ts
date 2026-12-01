@@ -7,6 +7,7 @@ import type { BuddyPorts, Clock } from "../core/ports";
 import { AcpAgent } from "./acp";
 import { ApiKeyStore, SettingsStore } from "./settings";
 import { RouterTranscriber } from "./transcriber";
+import { wireWakeKey } from "./wake-key-ipc";
 import { listOpenWindows } from "./windows";
 import { BUDDY_RULES, ensureWorkspace } from "./workspace";
 
@@ -52,6 +53,7 @@ function start() {
     },
   };
   const buddy = new Buddy(ports);
+  wireWakeKey(ROOT, buddy, settings);
   // Start Claude Code when the page can show the 準備中 state.
   buddyWindow.webContents.once("did-finish-load", () => void buddy.start());
 
@@ -154,7 +156,7 @@ function openSettings() {
   if (settingsWindow) return settingsWindow.focus();
   settingsWindow = new BrowserWindow({
     width: 460,
-    height: 640,
+    height: 760,
     title: "夥伴設定",
     icon: ICON,
     autoHideMenuBar: true,

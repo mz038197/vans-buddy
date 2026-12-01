@@ -22,4 +22,8 @@ contextBridge.exposeInMainWorld("buddy", {
   getKeySource: (): Promise<string> => ipcRenderer.invoke("settings:key-source"),
   getHistory: (): Promise<unknown[]> => ipcRenderer.invoke("settings:history"),
   saveKey: (key: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke("settings:save-key", key),
+  getWakeKey: (): Promise<number | null> => ipcRenderer.invoke("settings:wake-key"),
+  detectKey: (on: boolean) => ipcRenderer.send("settings:detect", on),
+  onKeySeen: (fn: Listener<number>) => on("settings:key-seen", fn),
+  setWakeKey: (vk: number | null): Promise<number | null> => ipcRenderer.invoke("settings:set-wake-key", vk),
 });

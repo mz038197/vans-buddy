@@ -142,3 +142,16 @@ test("連續兩個指令都送進同一個對話，不重新啟動 agent", async
   assert.equal(f.agent.startCalls, 1);
   assert.deepEqual(f.agent.prompts, ["把剛剛那個關掉", "把剛剛那個關掉"]);
 });
+
+test("準備中按喚醒鍵：也告訴老師還在準備，不聽取", async () => {
+  const agent = new FakeAgent();
+  const f = makeFakes({ agent });
+  const buddy = new Buddy(f.ports);
+  void buddy.start();
+  buddy.wakeKeyDown();
+  f.clock.advance(1000);
+  buddy.wakeKeyUp();
+  assert.equal(f.view.state, "starting");
+  assert.ok(!f.log.includes("recorder:start"));
+  assert.match(f.spoken[0] ?? "", /還在準備/);
+});

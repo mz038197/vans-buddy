@@ -21,6 +21,47 @@ $("save").addEventListener("click", async () => {
 
 showSource();
 
+// ---------- 喚醒鍵 ----------
+function keyName(vk) {
+  if (!vk) return "未設定";
+  const named = { 0x21: "Page Up", 0x22: "Page Down", 0x1b: "Esc", 0x0d: "Enter", 0x20: "空白鍵", 0x25: "←", 0x26: "↑", 0x27: "→", 0x28: "↓", 0x74: "F5", 0xbe: "句點" };
+  const extra = named[vk] ?? (vk >= 0x30 && vk <= 0x5a ? String.fromCharCode(vk) : vk >= 0x70 && vk <= 0x87 ? `F${vk - 0x6f}` : "");
+  return `${extra ? extra + " " : ""}(VK ${vk})`;
+}
+let detecting = false;
+let lastSeen = null;
+
+async function showWakeKey(vk) {
+  if (vk === undefined) vk = await window.buddy.getWakeKey();
+  $("wakeKey").textContent = `目前的喚醒鍵：${keyName(vk)}`;
+}
+function setDetecting(on) {
+  detecting = on;
+  lastSeen = null;
+  window.buddy.detectKey(on);
+  $("detect").textContent = on ? "停止偵測" : "偵測按鍵";
+  $("useKey").disabled = true;
+  $("seen").textContent = on ? "偵測中…請按簡報筆上的一個按鍵。" : "";
+}
+window.buddy.onKeySeen((vk) => {
+  if (!detecting) return;
+  lastSeen = vk;
+  $("seen").textContent = `最近按下：${keyName(vk)}`;
+  $("useKey").disabled = false;
+});
+$("detect").addEventListener("click", () => setDetecting(!detecting));
+$("useKey").addEventListener("click", async () => {
+  if (!lastSeen) return;
+  const vk = await window.buddy.setWakeKey(lastSeen);
+  setDetecting(false);
+  showWakeKey(vk);
+});
+$("clearKey").addEventListener("click", async () => {
+  const vk = await window.buddy.setWakeKey(null);
+  if (detecting) setDetecting(false);
+  showWakeKey(vk);
+});
+showWakeKey();
 // ---- 指令紀錄 ----
 const time = (ms) => new Date(ms).toLocaleTimeString("zh-TW", { hour12: false });
 const secs = (from, to) => `${((to - from) / 1000).toFixed(1)} 秒`;
