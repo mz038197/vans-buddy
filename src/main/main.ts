@@ -23,7 +23,8 @@ import { BUDDY_RULES, ensureWorkspace } from "./workspace";
 const ROOT = path.join(__dirname, "..", "..");
 const ICON = path.join(ROOT, "assets", "fadou-superhero.png");
 const PRELOAD = path.join(__dirname, "preload.js");
-const BUDDY_SIZE = { width: 340, height: 300 };
+// The 夥伴 window. It fits the 120 px 夥伴圖案 and the bubble above it (renderer/buddy.css): change them together.
+const BUDDY_SIZE = { width: 340, height: 260 };
 
 let buddyWindow: BrowserWindow | null = null;
 let settingsWindow: BrowserWindow | null = null;
