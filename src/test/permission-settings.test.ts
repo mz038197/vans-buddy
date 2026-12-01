@@ -5,7 +5,8 @@ import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { SettingsStore } from "../main/settings";
-import { activeSwitches, permissionAsk, visibleSwitches, writeAskRules } from "../main/permission-settings";
+import { PERMISSION_SWITCHES } from "../core/permissions";
+import { permissionAsk, writeAskRules } from "../main/permission-settings";
 
 const tempDir = () => mkdtempSync(path.join(tmpdir(), "vans-buddy-perm-"));
 
@@ -57,11 +58,6 @@ test("ACP 權限請求：工具名稱取自 _meta.claudeCode.toolName，標題�
   assert.equal(permissionAsk({ sessionId: "s1", toolCall: { toolCallId: "t2" }, options: [] }).tool, undefined);
 });
 
-test("瀏覽器開關：Claude in Chrome 不能用時被隱藏", () => {
-  const names = (available: boolean) => visibleSwitches(available).map((s) => s.name);
-  assert.deepEqual(names(true), ["commands", "files", "desktop", "browser", "web"]);
-  assert.deepEqual(names(false), ["commands", "files", "desktop", "web"]);
-  const saved = { commands: true, files: true, desktop: true, browser: false, web: true };
-  assert.equal(activeSwitches(saved, true).browser, false);
-  assert.equal(activeSwitches(saved, false).browser, true, "a hidden switch makes no rule");
+test("設定視窗有五個權限開關，包含瀏覽器（Claude in Chrome 透過 ACP 可以用）", () => {
+  assert.deepEqual(PERMISSION_SWITCHES.map((s) => s.name), ["commands", "files", "desktop", "browser", "web"]);
 });

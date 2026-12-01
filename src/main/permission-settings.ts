@@ -1,28 +1,15 @@
 // 權限開關 (#9): the Claude Code permission file in the 夥伴 work folder, and the ACP permission request.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { PERMISSION_SWITCHES, type PermissionAsk, type PermissionSwitches } from "../core/permissions";
+import type { PermissionAsk } from "../core/permissions";
 import type { PermissionRequest } from "./acp";
 
 /**
- * Claude in Chrome works over ACP (checked live on 2026-12-01 with claude-agent-acp 0.113.0):
- * the CLI flag `--chrome` gives the `mcp__claude-in-chrome__*` tools, and an `ask` rule sends a permission request.
- * Set this to false to hide the 瀏覽器 switch when it stops working.
+ * The claude-agent-sdk option that turns on Claude in Chrome (the CLI flag `--chrome`). See ADR-0003.
+ * Checked live on 2026-12-01 with claude-agent-acp 0.113.0: it gives the `mcp__claude-in-chrome__*` tools,
+ * and an `ask` rule sends a permission request.
  */
-export const BROWSER_AVAILABLE = true;
-
-/** The claude-agent-sdk option that turns on Claude in Chrome. */
 export const CHROME_OPTIONS = { extraArgs: { chrome: null } };
-
-/** The switches that the settings window shows. 瀏覽器 is hidden when Claude in Chrome does not work. */
-export function visibleSwitches(browserAvailable = BROWSER_AVAILABLE) {
-  return PERMISSION_SWITCHES.filter((s) => browserAvailable || s.name !== "browser");
-}
-
-/** The switches that make rules. A hidden 瀏覽器 switch counts as on. */
-export function activeSwitches(saved: PermissionSwitches, browserAvailable = BROWSER_AVAILABLE): PermissionSwitches {
-  return browserAvailable ? { ...saved } : { ...saved, browser: true };
-}
 
 /**
  * Write the `ask` rules to `<work>/.claude/settings.local.json`. Claude Code reads them at the next prompt.
