@@ -142,7 +142,7 @@ test("確認點的回答不會變成新的指令送給 Claude Code", async () =>
 
 test("反問：回傳老師說的話", async () => {
   const { f, buddy, say } = await busyBuddy();
-  const answer = buddy.askTeacher({ question: "要關哪一個 Chrome 視窗？", kind: "clarify" });
+  const answer = buddy.askTeacher({ question: "要關哪一個 Chrome 視窗？", kind: "ask_back" });
   assert.equal(f.view.state, "confirming");
   assert.equal(f.spoken.at(-1), "要關哪一個 Chrome 視窗？");
   say("有 YouTube 的那個");

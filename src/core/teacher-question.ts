@@ -2,9 +2,9 @@
 
 /**
  * - `confirm`: a 確認點. The answer is 同意 or 不同意.
- * - `clarify`: a 反問. The answer is the teacher's own words.
+ * - `ask_back`: a 反問. The answer is the teacher's own words.
  */
-export type QuestionKind = "confirm" | "clarify";
+export type QuestionKind = "confirm" | "ask_back";
 
 export interface TeacherQuestion {
   question: string;

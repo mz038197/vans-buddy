@@ -347,7 +347,7 @@ export class Buddy {
   }
 
   /**
-   * Claude Code called ask_teacher: a 確認點 (`confirm`) or a 反問 (`clarify`).
+   * Claude Code called ask_teacher: a 確認點 (`confirm`) or a 反問 (`ask_back`).
    * The 夥伴 shows and speaks the question and waits for the teacher's answer through the 喚醒鍵.
    * No answer in 60 s is 不同意. One question at a time: a second question waits for the first.
    */
@@ -416,7 +416,7 @@ export class Buddy {
       this.setState(this.afterAnswer);
       return;
     }
-    const verdict = open.question.kind === "clarify" ? (text ? "reply" : "unclear") : classifyAnswer(text);
+    const verdict = open.question.kind === "ask_back" ? (text ? "reply" : "unclear") : classifyAnswer(text);
     if (verdict === "agree") this.endQuestion({ kind: "agree" });
     else if (verdict === "disagree") this.endQuestion({ kind: "disagree", reason: "said" });
     else if (verdict === "reply") this.endQuestion({ kind: "reply", text });

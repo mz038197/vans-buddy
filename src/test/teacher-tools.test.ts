@@ -77,7 +77,7 @@ test("ask_teacher：不同意與 60 秒逾時都告訴 Claude Code 不要做", a
 test("ask_teacher 反問：回傳老師說的話", async (t) => {
   const f = fakeTeacher();
   const client = await setup(t, f.teacher);
-  const call = client.callTool({ name: "ask_teacher", arguments: { question: "關哪一個？", kind: "clarify" } });
+  const call = client.callTool({ name: "ask_teacher", arguments: { question: "關哪一個？", kind: "ask_back" } });
   await new Promise((r) => setTimeout(r, 50));
   f.answer({ kind: "reply", text: "左邊那個" });
   assert.match(text(await call), /左邊那個/);
