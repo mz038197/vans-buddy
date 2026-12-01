@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { cleanSwitches, DEFAULT_PERMISSION_SWITCHES, type PermissionSwitch, type PermissionSwitches } from "../core/permissions";
 
 /** General settings, saved as JSON in the user data folder. Never put a key here. */
 export interface Settings {
@@ -19,6 +20,8 @@ export interface Settings {
   cursorOverlay: boolean;
   /** The 捷徑清單. Only the teacher edits it (settings window). No tool changes it. */
   shortcuts: Shortcut[];
+  /** The 權限開關. All on by default: no limit. */
+  permissions: PermissionSwitches;
 }
 
 /** The states that can have their own picture: 待命、聽取中、處理中、確認中、出錯. */
@@ -41,6 +44,7 @@ export const DEFAULT_SETTINGS: Settings = {
   voiceReplies: true,
   cursorOverlay: true,
   shortcuts: [],
+  permissions: { ...DEFAULT_PERMISSION_SWITCHES },
 };
 
 /** Trimmed rows with a name and a target. A repeated name keeps only the first row. */
@@ -68,10 +72,17 @@ export class SettingsStore {
   load(): Settings {
     try {
       const saved = { ...DEFAULT_SETTINGS, ...(JSON.parse(readFileSync(this.file, "utf8")) as Partial<Settings>) };
-      return { ...saved, shortcuts: cleanShortcuts(saved.shortcuts) };
+      return { ...saved, shortcuts: cleanShortcuts(saved.shortcuts), permissions: cleanSwitches(saved.permissions) };
     } catch {
-      return { ...DEFAULT_SETTINGS };
+      return { ...DEFAULT_SETTINGS, permissions: { ...DEFAULT_PERMISSION_SWITCHES } };
     }
+  }
+
+  /** Turn one 權限開關 on or off. Returns all switches as saved. An unknown name changes nothing. */
+  setPermission(name: PermissionSwitch, on: boolean): PermissionSwitches {
+    const current = this.load().permissions;
+    if (!(name in current)) return current;
+    return this.update({ permissions: { ...current, [name]: on === true } }).permissions;
   }
 
   /** Save the whole 捷徑清單 from the settings window. Returns the list as saved. */

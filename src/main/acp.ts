@@ -11,7 +11,7 @@ export type McpServer =
 
 /** One choice in a session/request_permission. */
 export interface PermissionOption { optionId: string; name: string; kind: "allow_once" | "allow_always" | "reject_once" | "reject_always" }
-export interface PermissionRequest { sessionId: string; toolCall: { toolCallId: string; title?: string }; options: PermissionOption[] }
+export interface PermissionRequest { sessionId: string; toolCall: { toolCallId: string; title?: string; _meta?: { claudeCode?: { toolName?: string } } }; options: PermissionOption[] }
 /** The optionId to select, or null to answer "cancelled". */
 export type PermissionHandler = (req: PermissionRequest) => Promise<string | null>;
 

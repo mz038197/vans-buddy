@@ -29,6 +29,8 @@ export interface BuddyPorts {
   agent: AgentPort;
   /** agent-desktop (操作畫面, #5). Prepared before Claude Code starts. Optional: without it the 夥伴 skips this step. */
   desktop?: { prepare(): Promise<void> };
+  /** Claude Code permission settings (權限開關, #9). The 夥伴 applies the rules before each 指令. */
+  permissions?: { apply(askRules: string[]): void };
   /** Computer voice (zh-TW). */
   speech: { speak(text: string): void };
   view: {
