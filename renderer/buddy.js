@@ -9,6 +9,7 @@ window.buddy.onState((s) => {
   state = s;
   img.className = `buddy ${s}`;
   bubble.classList.toggle("error", s === "error");
+  document.getElementById("badge").classList.toggle("hidden", s !== "starting");
 });
 window.buddy.onBubble((text) => {
   bubble.textContent = text ?? "";
@@ -88,3 +89,15 @@ img.addEventListener("pointerup", (e) => {
   const under = document.elementFromPoint(e.clientX, e.clientY);
   if (under !== img && under !== bubble) window.buddy.hover(false);
 });
+
+// ---- computer voice (zh-TW) ----
+function speak(text) {
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = "zh-TW";
+  const voice = speechSynthesis.getVoices().find((v) => v.lang === "zh-TW");
+  if (voice) u.voice = voice;
+  speechSynthesis.speak(u);
+}
+speechSynthesis.getVoices(); // Load the voice list early.
+window.buddy.onSpeak(speak);

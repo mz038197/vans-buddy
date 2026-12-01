@@ -1,0 +1,187 @@
+// The agent connection: an ACP client for Claude Code (@agentclientprotocol/claude-agent-acp).
+// JSON-RPC 2.0, one JSON object per line on the adapter's stdin/stdout. See ADR-0001.
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createInterface } from "node:readline";
+import type { AgentPort, AgentStep } from "../core/ports";
+
+/** An MCP server for session/new, in the ACP shape. */
+export type McpServer =
+  | { type: "http"; name: string; url: string; headers: { name: string; value: string }[] }
+  | { name: string; command: string; args: string[]; env: { name: string; value: string }[] };
+
+/** One choice in a session/request_permission. */
+export interface PermissionOption { optionId: string; name: string; kind: "allow_once" | "allow_always" | "reject_once" | "reject_always" }
+export interface PermissionRequest { sessionId: string; toolCall: { toolCallId: string; title?: string }; options: PermissionOption[] }
+/** The optionId to select, or null to answer "cancelled". */
+export type PermissionHandler = (req: PermissionRequest) => Promise<string | null>;
+
+export interface AcpAgentOptions {
+  /** The program to run, for example node (or Electron with ELECTRON_RUN_AS_NODE=1). */
+  command: string;
+  /** For example [".../claude-agent-acp/dist/index.js"]. */
+  args: string[];
+  env?: NodeJS.ProcessEnv;
+  /** The 夥伴 work folder: the cwd of Claude Code. It must exist. */
+  cwd: string;
+  /** MCP servers for each new session (agent-desktop #5, 夥伴 MCP #6). Called at every session/new. */
+  mcpServers?: () => McpServer[];
+  /** Text appended to the Claude Code system prompt at every session/new (the 夥伴 rules). */
+  systemPrompt?: () => string;
+  /** Extra claude-agent-sdk Options, merged into `_meta.claudeCode.options`. */
+  claudeOptions?: () => Record<string, unknown>;
+  /** Answers session/request_permission. Default: allow once (權限開關 default: all on). */
+  onPermission?: PermissionHandler;
+}
+
+/** JSON-RPC error code of ACP authRequired. */
+const AUTH_REQUIRED = -32000;
+/** Tool calls that are not real steps of a 指令. */
+const HIDDEN_TOOLS = new Set(["ToolSearch"]);
+
+interface Turn { reply: string; onStep: (step: AgentStep) => void }
+
+export class AcpAgent implements AgentPort {
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private nextId = 1;
+  private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
+  private turn: Turn | null = null;
+  private exitError: Error | null = null;
+  /** The id of the current 對話 (ACP session), or null before start(). */
+  sessionId: string | null = null;
+
+  constructor(private readonly opts: AcpAgentOptions) {}
+
+  /** Start the adapter and open a new session. Each start of the 夥伴 is a new 對話. */
+  async start(): Promise<void> {
+    if (!this.child) this.spawnAdapter();
+    await this.request("initialize", {
+      protocolVersion: 1,
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientInfo: { name: "vans-buddy", version: "0.1.0" },
+    });
+    await this.newSession();
+  }
+
+  /** Open a new 對話. Later: 開新對話 (#8) calls this, then closes the old session. */
+  async newSession(): Promise<void> {
+    const result = await this.request("session/new", {
+      cwd: this.opts.cwd,
+      mcpServers: this.opts.mcpServers?.() ?? [],
+      ...(this.opts.systemPrompt ? { systemPrompt: { mode: "append", content: [{ type: "text", text: this.opts.systemPrompt() }] } } : {}),
+      _meta: { claudeCode: { options: { settingSources: ["project", "local"], ...this.opts.claudeOptions?.() } } },
+    });
+    this.sessionId = result.sessionId as string;
+    await this.request("session/set_mode", { sessionId: this.sessionId, modeId: "bypassPermissions" });
+  }
+
+  async prompt(text: string, onStep: (step: AgentStep) => void): Promise<string> {
+    if (!this.sessionId) throw new Error("Claude Code 還沒準備好");
+    const turn: Turn = { reply: "", onStep };
+    this.turn = turn;
+    try {
+      await this.request("session/prompt", { sessionId: this.sessionId, prompt: [{ type: "text", text }] });
+      return turn.reply;
+    } finally {
+      if (this.turn === turn) this.turn = null;
+    }
+  }
+
+  /** Stop the running prompt. The open prompt() then resolves (stopReason "cancelled"). For #8. */
+  cancel(): void {
+    if (this.sessionId) this.notify("session/cancel", { sessionId: this.sessionId });
+  }
+
+  /** End the adapter. Closing stdin makes it exit. */
+  close(): void {
+    const child = this.child;
+    this.child = null;
+    if (!child) return;
+    child.stdin.end();
+    setTimeout(() => child.kill(), 3000).unref();
+  }
+
+  private spawnAdapter() {
+    const env = { ...(this.opts.env ?? process.env) };
+    delete env.VCR_API_KEY; // Claude Code does not need the router key.
+    const child = spawn(this.opts.command, this.opts.args, { env, stdio: "pipe", windowsHide: true });
+    this.child = child;
+    this.exitError = null;
+    createInterface({ input: child.stdout }).on("line", (line) => this.onLine(line));
+    child.stdin.on("error", () => {}); // A write after exit: the exit handler reports it.
+    child.stderr.resume(); // Logs only. Do not show them: they can hold account details.
+    const fail = (err: Error) => {
+      if (this.child === child) this.child = null;
+      this.sessionId = null;
+      this.exitError = err;
+      for (const p of this.pending.values()) p.reject(err);
+      this.pending.clear();
+    };
+    child.on("error", (err) => fail(new Error(`Claude Code 無法啟動：${err.message}`)));
+    child.on("exit", (code) => fail(new Error(`Claude Code 已結束（代碼 ${code}）`)));
+  }
+
+  private onLine(line: string) {
+    let msg: any;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (msg.method === undefined) return this.onResponse(msg);
+    if (msg.method === "session/update") return this.onUpdate(msg.params);
+    if (msg.method === "session/request_permission" && msg.id !== undefined) return void this.onPermission(msg.id, msg.params);
+    if (msg.id !== undefined) this.write({ id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } });
+  }
+
+  private onResponse(msg: { id: number; result?: unknown; error?: { code: number; message: string } }) {
+    const p = this.pending.get(msg.id);
+    if (!p) return;
+    this.pending.delete(msg.id);
+    if (!msg.error) return p.resolve(msg.result);
+    if (msg.error.code === AUTH_REQUIRED) p.reject(new Error("Claude 還沒登入。請在終端機執行 claude 並登入一次。"));
+    else p.reject(new Error(msg.error.message));
+  }
+
+  private onUpdate(params: { sessionId: string; update: any }) {
+    const turn = this.turn;
+    if (!turn || params.sessionId !== this.sessionId) return;
+    const u = params.update;
+    if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") turn.reply += u.content.text;
+    if (u.sessionUpdate === "tool_call") {
+      const toolName: string = u._meta?.claudeCode?.toolName ?? u.title ?? "";
+      if (!HIDDEN_TOOLS.has(toolName)) turn.onStep({ title: String(u.title ?? toolName) });
+    }
+  }
+
+  private async onPermission(id: number, req: PermissionRequest) {
+    const handler = this.opts.onPermission ?? allowOnce;
+    let optionId: string | null;
+    try {
+      optionId = await handler(req);
+    } catch {
+      optionId = null;
+    }
+    this.write({ id, result: { outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" } } });
+  }
+
+  private request(method: string, params: unknown): Promise<any> {
+    if (!this.child) return Promise.reject(this.exitError ?? new Error("Claude Code 沒有在執行"));
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.write({ id, method, params });
+    });
+  }
+
+  private notify(method: string, params: unknown) {
+    this.write({ method, params });
+  }
+
+  private write(msg: object) {
+    this.child?.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
+  }
+}
+
+/** The default permission answer: the first allow_once option. */
+export const allowOnce: PermissionHandler = async (req) =>
+  req.options.find((o) => o.kind === "allow_once")?.optionId ?? null;

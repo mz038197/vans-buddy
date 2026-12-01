@@ -1,4 +1,4 @@
-export type BuddyState = "idle" | "listening" | "processing" | "error";
+export type BuddyState = "starting" | "idle" | "listening" | "processing" | "error";
 export type Cue = "start" | "stop";
 export interface OpenWindow { process: string; title: string }
 export interface TranscribeRequest { audio: Uint8Array; mime: string; prompt: string }
@@ -7,11 +7,23 @@ export interface Clock {
   setTimeout(fn: () => void, ms: number): unknown;
   clearTimeout(handle: unknown): void;
 }
+/** One step that Claude Code took for a 指令, for example a tool call. */
+export interface AgentStep { title: string }
+/** The connection to Claude Code (the agent connection). One 對話 lives inside it. */
+export interface AgentPort {
+  /** Start Claude Code and open a new 對話. Rejects with a reason the teacher can read. */
+  start(): Promise<void>;
+  /** Send one 指令 in the current 對話. Resolves with the reply text when the turn ends. */
+  prompt(text: string, onStep: (step: AgentStep) => void): Promise<string>;
+}
 export interface BuddyPorts {
   clock: Clock;
   recorder: { start(): void; stop(): void };
   transcriber: { transcribe(req: TranscribeRequest): Promise<string> };
   windows: { list(): Promise<OpenWindow[]> };
+  agent: AgentPort;
+  /** Computer voice (zh-TW). */
+  speech: { speak(text: string): void };
   view: {
     setState(state: BuddyState): void;
     showBubble(text: string): void;

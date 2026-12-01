@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld("buddy", {
   onBubble: (fn: Listener<string | null>) => on("buddy:bubble", fn),
   onCue: (fn: Listener<string>) => on("buddy:cue", fn),
   onRecord: (fn: Listener<boolean>) => on("buddy:record", fn),
+  onSpeak: (fn: Listener<string>) => on("buddy:speak", fn),
   // 夥伴 page -> main
   click: () => ipcRenderer.send("buddy:click"),
   recorded: (data: ArrayBuffer, mime: string) => ipcRenderer.send("buddy:recorded", data, mime),
@@ -19,5 +20,6 @@ contextBridge.exposeInMainWorld("buddy", {
   dragEnd: () => ipcRenderer.send("buddy:drag-end"),
   // settings page
   getKeySource: (): Promise<string> => ipcRenderer.invoke("settings:key-source"),
+  getHistory: (): Promise<unknown[]> => ipcRenderer.invoke("settings:history"),
   saveKey: (key: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke("settings:save-key", key),
 });

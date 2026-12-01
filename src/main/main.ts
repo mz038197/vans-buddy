@@ -4,9 +4,11 @@ import { app, BrowserWindow, ipcMain, Menu, nativeImage, safeStorage, screen, Tr
 import path from "node:path";
 import { Buddy } from "../core/buddy";
 import type { BuddyPorts, Clock } from "../core/ports";
+import { AcpAgent } from "./acp";
 import { ApiKeyStore, SettingsStore } from "./settings";
 import { RouterTranscriber } from "./transcriber";
 import { listOpenWindows } from "./windows";
+import { BUDDY_RULES, ensureWorkspace } from "./workspace";
 
 const ROOT = path.join(__dirname, "..", "..");
 const ICON = path.join(ROOT, "assets", "fadou-superhero.png");
@@ -33,11 +35,15 @@ function start() {
     setTimeout: (fn, ms) => setTimeout(fn, ms),
     clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
   };
+  const agent = createAgent(dataDir);
+  app.on("will-quit", () => agent.close());
   const ports: BuddyPorts = {
     clock,
     recorder: { start: () => send("buddy:record", true), stop: () => send("buddy:record", false) },
     transcriber: new RouterTranscriber({ apiKey: () => apiKeys.get() }),
     windows: { list: () => listOpenWindows(() => app.getAppMetrics().map((m) => m.pid)) },
+    agent,
+    speech: { speak: (text) => send("buddy:speak", text) },
     view: {
       setState: (s) => send("buddy:state", s),
       showBubble: (text) => send("buddy:bubble", text),
@@ -46,6 +52,8 @@ function start() {
     },
   };
   const buddy = new Buddy(ports);
+  // Start Claude Code when the page can show the 準備中 state.
+  buddyWindow.webContents.once("did-finish-load", () => void buddy.start());
 
   ipcMain.on("buddy:click", () => buddy.click());
   ipcMain.on("buddy:recorded", (_e, data: ArrayBuffer, mime: string) => {
@@ -54,6 +62,7 @@ function start() {
   ipcMain.on("buddy:hover", (_e, over: boolean) => buddyWindow?.setIgnoreMouseEvents(!over, { forward: true }));
   wireDrag(settings);
 
+  ipcMain.handle("settings:history", () => buddy.history());
   ipcMain.handle("settings:key-source", () => apiKeys.source());
   ipcMain.handle("settings:save-key", (_e, key: string) => {
     try {
@@ -73,6 +82,19 @@ function start() {
       { label: "結束", click: () => app.quit() },
     ]),
   );
+}
+
+/** Claude Code over ACP: the adapter runs on the Node inside Electron, in the 夥伴 work folder. */
+function createAgent(dataDir: string): AcpAgent {
+  const adapterDir = path.dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json"));
+  return new AcpAgent({
+    command: process.execPath,
+    args: [path.join(adapterDir, "dist", "index.js")],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    cwd: ensureWorkspace(path.join(dataDir, "work")),
+    // The adapter did not load <cwd>/CLAUDE.md in a smoke test, so the rules also go into the system prompt.
+    systemPrompt: () => BUDDY_RULES,
+  });
 }
 
 function createBuddyWindow(settings: SettingsStore): BrowserWindow {
@@ -132,7 +154,7 @@ function openSettings() {
   if (settingsWindow) return settingsWindow.focus();
   settingsWindow = new BrowserWindow({
     width: 460,
-    height: 320,
+    height: 640,
     title: "夥伴設定",
     icon: ICON,
     autoHideMenuBar: true,

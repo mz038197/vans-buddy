@@ -20,5 +20,8 @@
     "@types/node": "^24.19.4",
     "electron": "^45.5.0",
     "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "^0.113.0"
   }
 }

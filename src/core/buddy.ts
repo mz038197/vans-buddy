@@ -1,4 +1,5 @@
 import type { BuddyPorts, BuddyState, OpenWindow } from "./ports";
+import { CommandHistory, type CommandRecord } from "./history";
 import { transcriptionPrompt } from "./vocabulary";
 
 /** A finished recording from the microphone. */
@@ -10,6 +11,8 @@ export const MIN_RECORDING_MS = 500;
 export const BUBBLE_MS = 5000;
 /** An error stays on screen for this time, then the 夥伴 goes back to idle. */
 export const ERROR_MS = 8000;
+/** What the 夥伴 says when the teacher calls it before Claude Code is ready. */
+export const STILL_STARTING = "我還在準備，請稍等一下。";
 
 /**
  * 夥伴核心: the state machine that holds all the behaviour of the 夥伴.
@@ -21,12 +24,14 @@ export class Buddy {
   private listenMs = 0;
   private windowsDuringListen: Promise<OpenWindow[]> = Promise.resolve([]);
   private bubbleTimer: unknown = null;
+  private readonly commands = new CommandHistory();
 
   constructor(private readonly ports: BuddyPorts) {}
 
   /** The teacher clicked the 夥伴 picture. */
   click(): void {
-    if (this.state === "idle" || this.state === "error") this.startListening();
+    if (this.state === "starting") this.say(STILL_STARTING);
+    else if (this.state === "idle" || this.state === "error") this.startListening();
     else if (this.state === "listening") this.stopListening();
   }
 
@@ -42,11 +47,57 @@ export class Buddy {
       const prompt = transcriptionPrompt(await this.windowsDuringListen);
       text = (await this.ports.transcriber.transcribe({ audio: recording.data, mime: recording.mime, prompt })).trim();
     } catch (err) {
-      this.showError(`轉錄失敗：${err instanceof Error ? err.message : String(err)}`);
+      this.showError(`轉錄失敗：${reason(err)}`);
       return;
     }
-    if (text) this.showBubble(text, BUBBLE_MS);
+    if (!text) {
+      this.setState("idle");
+      return;
+    }
+    await this.runCommand(text);
+  }
+
+  /** Start Claude Code and open the 對話 for this run of the 夥伴. */
+  async start(): Promise<void> {
+    this.setState("starting");
+    try {
+      await this.ports.agent.start();
+    } catch (err) {
+      this.showError(`Claude Code 連線失敗：${reason(err)}`);
+      return;
+    }
     this.setState("idle");
+  }
+
+  /** Show a short sentence in the bubble and speak it. */
+  private say(text: string) {
+    this.showBubble(text, BUBBLE_MS);
+    this.ports.speech.speak(text);
+  }
+
+  /** Send one 指令 to Claude Code, then show and speak the reply. */
+  private async runCommand(text: string) {
+    const clock = this.ports.clock;
+    const record = this.commands.begin(text, clock.now());
+    this.showBubble(text, BUBBLE_MS);
+    let reply: string;
+    try {
+      reply = (await this.ports.agent.prompt(text, (step) => record.steps.push({ title: step.title, at: clock.now() }))).trim();
+    } catch (err) {
+      record.finishedAt = clock.now();
+      record.error = reason(err);
+      this.showError(`Claude Code 出錯：${record.error}`);
+      return;
+    }
+    record.finishedAt = clock.now();
+    record.result = reply;
+    this.say(reply);
+    this.setState("idle");
+  }
+
+  /** The 指令紀錄: the recent 指令, newest first. */
+  history(): CommandRecord[] {
+    return this.commands.list();
   }
 
   private startListening() {
@@ -91,3 +142,5 @@ export class Buddy {
     this.ports.view.setState(state);
   }
 }
+
+const reason = (err: unknown) => (err instanceof Error ? err.message : String(err));

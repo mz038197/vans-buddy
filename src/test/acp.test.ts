@@ -1,0 +1,96 @@
+// The agent connection (ACP client), tested against a fake ACP agent process. Never the real adapter.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { AcpAgent } from "../main/acp";
+
+const FAKE = path.join(__dirname, "fake-acp-agent.js");
+
+function makeAgent(mode = "ok") {
+  const dir = mkdtempSync(path.join(tmpdir(), "acp-test-"));
+  const log = path.join(dir, "sent.jsonl");
+  const agent = new AcpAgent({
+    command: process.execPath,
+    args: [FAKE],
+    env: { ...process.env, FAKE_ACP_MODE: mode, FAKE_ACP_LOG: log, VCR_API_KEY: "must-not-leak" },
+    cwd: dir,
+    systemPrompt: () => "夥伴的規則",
+  });
+  const sent = () => readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  return { agent, dir, sent };
+}
+
+test("start 建立新的 session：cwd 是工作資料夾，附上夥伴規則，只讀專案設定，權限全開", async (t) => {
+  const { agent, dir, sent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+
+  const newSession = sent().find((m) => m.method === "session/new");
+  assert.equal(newSession.params.cwd, dir);
+  assert.deepEqual(newSession.params.mcpServers, []);
+  assert.deepEqual(newSession.params.systemPrompt, { mode: "append", content: [{ type: "text", text: "夥伴的規則" }] });
+  assert.deepEqual(newSession.params._meta.claudeCode.options.settingSources, ["project", "local"]);
+  const setMode = sent().find((m) => m.method === "session/set_mode");
+  assert.equal(setMode.params.modeId, "bypassPermissions");
+  assert.equal(setMode.params.sessionId, agent.sessionId);
+});
+
+test("prompt 回傳完整回覆；工具呼叫變成步驟（不含 ToolSearch）", async (t) => {
+  const { agent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  const steps: string[] = [];
+  const reply = await agent.prompt("現在幾點", (s) => steps.push(s.title));
+  assert.equal(reply, "你說「現在幾點」，之前說過 0 句。");
+  assert.deepEqual(steps, ["date"]);
+});
+
+test("連續兩個指令在同一個 session 裡", async (t) => {
+  const { agent, sent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  await agent.prompt("打開 LINE", () => {});
+  const second = await agent.prompt("把剛剛那個關掉", () => {});
+  assert.equal(second, "你說「把剛剛那個關掉」，之前說過 1 句。");
+  const prompts = sent().filter((m) => m.method === "session/prompt");
+  assert.deepEqual(prompts.map((m) => m.params.sessionId), [agent.sessionId, agent.sessionId]);
+});
+
+test("每次啟動都是新的 session", async (t) => {
+  const a = makeAgent();
+  const b = makeAgent();
+  t.after(() => { a.agent.close(); b.agent.close(); });
+  await a.agent.start();
+  await b.agent.start();
+  assert.ok(a.agent.sessionId);
+  assert.notEqual(a.agent.sessionId, b.agent.sessionId);
+});
+
+test("權限請求預設回答允許一次（權限開關預設全開）", async (t) => {
+  const { agent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  const reply = await agent.prompt("需要權限的事", () => {});
+  assert.match(reply, /^權限=allow-once。/);
+});
+
+test("Claude 沒有登入時，start 失敗並說明要先登入", async (t) => {
+  const { agent } = makeAgent("auth");
+  t.after(() => agent.close());
+  await assert.rejects(agent.start(), /登入/);
+});
+
+test("adapter 程序結束時，start 失敗並說明原因", async (t) => {
+  const { agent } = makeAgent("crash");
+  t.after(() => agent.close());
+  await assert.rejects(agent.start(), /Claude Code 已結束/);
+});
+
+test("adapter 不會拿到 VCR_API_KEY", async (t) => {
+  const { agent, sent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  assert.deepEqual(sent()[0], { fakeAgentStarted: true, hasVcrKey: false });
+});

@@ -1,4 +1,4 @@
-import type { BuddyPorts, BuddyState, Clock, OpenWindow, TranscribeRequest } from "../core/ports";
+import type { AgentStep, BuddyPorts, BuddyState, Clock, OpenWindow, TranscribeRequest } from "../core/ports";
 
 /** A clock that only moves when the test calls advance(). */
 export class FakeClock implements Clock {
@@ -26,11 +26,14 @@ export class FakeClock implements Clock {
 }
 
 /** Records everything the 夥伴 shows, plays and asks the outside world to do. */
-export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; failTranscribe?: string } = {}) {
+export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; failTranscribe?: string; agent?: FakeAgent } = {}) {
   const clock = new FakeClock();
   const log: string[] = [];
   const view = { state: "idle" as BuddyState, bubble: null as string | null };
   const transcribeCalls: TranscribeRequest[] = [];
+  // Default agent: an echo that replies at once, so tests about listening and transcription stay simple.
+  const agent = opts.agent ?? new FakeAgent((text) => text);
+  const spoken: string[] = [];
   const ports: BuddyPorts = {
     clock,
     recorder: {
@@ -45,6 +48,8 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
       },
     },
     windows: { list: async () => opts.windows ?? [] },
+    agent,
+    speech: { speak: (text) => { spoken.push(text); } },
     view: {
       setState: (s) => { view.state = s; },
       showBubble: (text) => { view.bubble = text; },
@@ -52,7 +57,41 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
       playCue: (cue) => log.push(`cue:${cue}`),
     },
   };
-  return { ports, clock, log, view, transcribeCalls };
+  return { ports, clock, log, view, transcribeCalls, agent, spoken };
 }
+
+/**
+ * A scripted Claude Code. With `autoReply`, every prompt gets its reply at once.
+ * Without it, start() and prompt() stay open until the test settles them.
+ */
+export class FakeAgent {
+  prompts: string[] = [];
+  startCalls = 0;
+  private startWaiter: { resolve: () => void; reject: (e: Error) => void } | null = null;
+  private promptWaiter: { resolve: (text: string) => void; reject: (e: Error) => void; onStep: (s: AgentStep) => void } | null = null;
+
+  constructor(private readonly autoReply?: (text: string) => string) {}
+
+  start(): Promise<void> {
+    this.startCalls++;
+    if (this.autoReply) return Promise.resolve();
+    return new Promise((resolve, reject) => (this.startWaiter = { resolve, reject }));
+  }
+  prompt(text: string, onStep: (step: AgentStep) => void): Promise<string> {
+    this.prompts.push(text);
+    if (this.autoReply) return Promise.resolve(this.autoReply(text));
+    return new Promise((resolve, reject) => (this.promptWaiter = { resolve, reject, onStep }));
+  }
+
+  /** Settle start(), then let the 夥伴 react. */
+  async ready() { this.startWaiter?.resolve(); await flush(); }
+  async failStart(message: string) { this.startWaiter?.reject(new Error(message)); await flush(); }
+  step(title: string) { this.promptWaiter?.onStep({ title }); }
+  async reply(text: string) { this.promptWaiter?.resolve(text); this.promptWaiter = null; await flush(); }
+  async fail(message: string) { this.promptWaiter?.reject(new Error(message)); this.promptWaiter = null; await flush(); }
+}
+
+/** Let pending promise callbacks run. */
+export const flush = () => new Promise<void>((r) => setImmediate(r));
 
 export const audio = (bytes = 8000) => ({ data: new Uint8Array(bytes), mime: "audio/webm" });

@@ -1,0 +1,81 @@
+// A fake ACP agent for tests: speaks JSON-RPC lines on stdio like claude-agent-acp, with no Claude behind it.
+// FAKE_ACP_MODE: "ok" (default) | "auth" (session/new needs login) | "crash" (exits at initialize).
+// FAKE_ACP_LOG: a file that gets a start line, then every message the client sent, one JSON per line.
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+const mode = process.env.FAKE_ACP_MODE ?? "ok";
+const logFile = process.env.FAKE_ACP_LOG;
+const sessions = new Map<string, string[]>();
+let nextSession = 1;
+let nextOwnId = 1000;
+const waiting = new Map<number, (result: unknown) => void>();
+if (logFile) appendFileSync(logFile, JSON.stringify({ fakeAgentStarted: true, hasVcrKey: "VCR_API_KEY" in process.env }) + "\n");
+
+const send = (msg: object) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
+const update = (sessionId: string, u: object) => send({ method: "session/update", params: { sessionId, update: u } });
+const ask = (method: string, params: object) =>
+  new Promise<unknown>((resolve) => {
+    const id = nextOwnId++;
+    waiting.set(id, resolve);
+    send({ id, method, params });
+  });
+
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  if (logFile) appendFileSync(logFile, line + "\n");
+  const msg = JSON.parse(line);
+  if (msg.method === undefined) {
+    waiting.get(msg.id)?.(msg.result);
+    waiting.delete(msg.id);
+    return;
+  }
+  void handle(msg).catch((err) => send({ id: msg.id, error: { code: -32603, message: String(err) } }));
+});
+
+async function handle(msg: { id?: number; method: string; params: any }) {
+  const { id, method, params } = msg;
+  switch (method) {
+    case "initialize":
+      if (mode === "crash") {
+        process.stderr.write("boom\n");
+        process.exit(3);
+      }
+      send({ method: "auth/status_update", params: { state: "authenticated" } });
+      return send({ id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } });
+    case "session/new": {
+      if (mode === "auth") return send({ id, error: { code: -32000, message: "Authentication required" } });
+      const sessionId = `sess-${process.pid}-${nextSession++}`;
+      sessions.set(sessionId, []);
+      return send({ id, result: { sessionId, modes: { currentModeId: "auto", availableModes: [] } } });
+    }
+    case "session/set_mode":
+      return send({ id, result: {} });
+    case "session/prompt": {
+      const sid: string = params.sessionId;
+      const past = sessions.get(sid);
+      if (!past) return send({ id, error: { code: -32602, message: "unknown session" } });
+      const text: string = params.prompt.map((b: { text?: string }) => b.text ?? "").join("");
+      update(sid, { sessionUpdate: "tool_call", toolCallId: "t0", title: "ToolSearch", kind: "search", status: "pending", _meta: { claudeCode: { toolName: "ToolSearch" } } });
+      update(sid, { sessionUpdate: "tool_call", toolCallId: "t1", title: "date", kind: "execute", status: "pending", _meta: { claudeCode: { toolName: "Bash" } } });
+      if (text.includes("權限")) {
+        const answer = (await ask("session/request_permission", {
+          sessionId: sid,
+          toolCall: { toolCallId: "t1", title: "date" },
+          options: [
+            { optionId: "reject", name: "No", kind: "reject_once" },
+            { optionId: "allow-once", name: "Yes", kind: "allow_once" },
+          ],
+        })) as { outcome: { optionId?: string } };
+        update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `權限=${answer.outcome.optionId}。` } });
+      }
+      update(sid, { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" });
+      update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `你說「${text}」` } });
+      update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `，之前說過 ${past.length} 句。` } });
+      past.push(text);
+      return send({ id, result: { stopReason: "end_turn" } });
+    }
+    default:
+      if (id !== undefined) send({ id, error: { code: -32601, message: `no ${method}` } });
+  }
+}
