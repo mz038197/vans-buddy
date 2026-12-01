@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>夥伴設定</title>
+<style>
+  body { font-family: "Microsoft JhengHei UI", "Noto Sans TC", sans-serif; margin: 20px; background: #f6f6f6; color: #1d1d1f; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  label { display: block; margin-bottom: 6px; }
+  input { width: 100%; box-sizing: border-box; padding: 6px 8px; font-size: 14px; }
+  button { margin-top: 10px; padding: 6px 16px; font-size: 14px; }
+  #source, #result { margin: 8px 0; font-size: 13px; color: #555; }
+  #result.error { color: #a40000; }
+</style>
+</head>
+<body>
+  <h1>Classroom API Key</h1>
+  <p id="source">讀取中…</p>
+  <label for="key">輸入新的金鑰（加密存在這台電腦）</label>
+  <input id="key" type="password" autocomplete="off" spellcheck="false">
+  <button id="save">儲存</button>
+  <p id="result"></p>
+  <script src="settings.js"></script>
+</body>
+</html>

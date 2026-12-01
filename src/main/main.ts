@@ -1,0 +1,146 @@
+// Electron shell: wires the 夥伴核心 (src/core) to the real windows, tray, microphone and router.
+// No behaviour lives here. Behaviour belongs in src/core/buddy.ts.
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, safeStorage, screen, Tray } from "electron";
+import path from "node:path";
+import { Buddy } from "../core/buddy";
+import type { BuddyPorts, Clock } from "../core/ports";
+import { ApiKeyStore, SettingsStore } from "./settings";
+import { RouterTranscriber } from "./transcriber";
+import { listOpenWindows } from "./windows";
+
+const ROOT = path.join(__dirname, "..", "..");
+const ICON = path.join(ROOT, "assets", "fadou-superhero.png");
+const PRELOAD = path.join(__dirname, "preload.js");
+const BUDDY_SIZE = { width: 340, height: 300 };
+
+let buddyWindow: BrowserWindow | null = null;
+let settingsWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else app.whenReady().then(start);
+
+function start() {
+  const dataDir = app.getPath("userData");
+  const settings = new SettingsStore(dataDir);
+  const apiKeys = new ApiKeyStore(dataDir, safeStorage);
+
+  buddyWindow = createBuddyWindow(settings);
+  const send = (channel: string, value: unknown) => buddyWindow?.webContents.send(channel, value);
+
+  const clock: Clock = {
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
+  };
+  const ports: BuddyPorts = {
+    clock,
+    recorder: { start: () => send("buddy:record", true), stop: () => send("buddy:record", false) },
+    transcriber: new RouterTranscriber({ apiKey: () => apiKeys.get() }),
+    windows: { list: () => listOpenWindows(() => app.getAppMetrics().map((m) => m.pid)) },
+    view: {
+      setState: (s) => send("buddy:state", s),
+      showBubble: (text) => send("buddy:bubble", text),
+      hideBubble: () => send("buddy:bubble", null),
+      playCue: (cue) => send("buddy:cue", cue),
+    },
+  };
+  const buddy = new Buddy(ports);
+
+  ipcMain.on("buddy:click", () => buddy.click());
+  ipcMain.on("buddy:recorded", (_e, data: ArrayBuffer, mime: string) => {
+    void buddy.recorded({ data: new Uint8Array(data), mime });
+  });
+  ipcMain.on("buddy:hover", (_e, over: boolean) => buddyWindow?.setIgnoreMouseEvents(!over, { forward: true }));
+  wireDrag(settings);
+
+  ipcMain.handle("settings:key-source", () => apiKeys.source());
+  ipcMain.handle("settings:save-key", (_e, key: string) => {
+    try {
+      apiKeys.save(String(key));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
+  tray.setToolTip("夥伴");
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "設定", click: openSettings },
+      { type: "separator" },
+      { label: "結束", click: () => app.quit() },
+    ]),
+  );
+}
+
+function createBuddyWindow(settings: SettingsStore): BrowserWindow {
+  const win = new BrowserWindow({
+    ...BUDDY_SIZE,
+    ...startPosition(settings),
+    transparent: true,
+    frame: false,
+    resizable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    hasShadow: false,
+    focusable: true,
+    title: "夥伴",
+    webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true },
+  });
+  win.setAlwaysOnTop(true, "screen-saver");
+  // Transparent parts let clicks through; the page turns this off while the pointer is on the picture.
+  win.setIgnoreMouseEvents(true, { forward: true });
+  void win.loadFile(path.join(ROOT, "renderer", "buddy.html"));
+  return win;
+}
+
+/** The saved position if it is still on a screen, otherwise the bottom-right corner of the main screen. */
+function startPosition(settings: SettingsStore): { x: number; y: number } {
+  const saved = settings.load().position;
+  if (saved) {
+    const area = screen.getDisplayMatching({ ...saved, ...BUDDY_SIZE }).workArea;
+    const visible =
+      saved.x + BUDDY_SIZE.width > area.x && saved.x < area.x + area.width && saved.y >= area.y - 20 && saved.y < area.y + area.height - 40;
+    if (visible) return saved;
+  }
+  const area = screen.getPrimaryDisplay().workArea;
+  return { x: area.x + area.width - BUDDY_SIZE.width - 24, y: area.y + area.height - BUDDY_SIZE.height - 24 };
+}
+
+function wireDrag(settings: SettingsStore) {
+  let origin: { mouseX: number; mouseY: number; winX: number; winY: number } | null = null;
+  ipcMain.on("buddy:drag-start", (_e, mouseX: number, mouseY: number) => {
+    if (!buddyWindow) return;
+    const [winX, winY] = buddyWindow.getPosition() as [number, number];
+    origin = { mouseX, mouseY, winX, winY };
+  });
+  ipcMain.on("buddy:drag-move", (_e, mouseX: number, mouseY: number) => {
+    if (!buddyWindow || !origin) return;
+    buddyWindow.setBounds({ x: origin.winX + mouseX - origin.mouseX, y: origin.winY + mouseY - origin.mouseY, ...BUDDY_SIZE });
+  });
+  ipcMain.on("buddy:drag-end", () => {
+    origin = null;
+    if (!buddyWindow) return;
+    const [x, y] = buddyWindow.getPosition() as [number, number];
+    settings.update({ position: { x, y } });
+  });
+}
+
+function openSettings() {
+  if (settingsWindow) return settingsWindow.focus();
+  settingsWindow = new BrowserWindow({
+    width: 460,
+    height: 320,
+    title: "夥伴設定",
+    icon: ICON,
+    autoHideMenuBar: true,
+    webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true },
+  });
+  void settingsWindow.loadFile(path.join(ROOT, "renderer", "settings.html"));
+  settingsWindow.on("closed", () => (settingsWindow = null));
+}
+
+// The 夥伴 lives in the tray: closing the settings window must not quit the app.
+app.on("window-all-closed", () => {});

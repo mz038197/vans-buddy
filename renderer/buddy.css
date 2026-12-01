@@ -1,0 +1,20 @@
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; font-family: "Microsoft JhengHei UI", "Noto Sans TC", sans-serif; }
+body { position: relative; }
+
+.buddy { position: absolute; right: 8px; bottom: 8px; width: 160px; height: 160px; cursor: pointer; border-radius: 50%; transition: filter 0.2s; }
+.buddy.listening { filter: drop-shadow(0 0 10px #ffd34d) drop-shadow(0 0 22px #ff9f1c); animation: pulse 1.2s ease-in-out infinite; }
+.buddy.processing { animation: think 1.6s ease-in-out infinite; }
+.buddy.error { filter: drop-shadow(0 0 10px #ff4d4d) grayscale(0.4); }
+
+@keyframes pulse { 50% { transform: scale(1.04); } }
+@keyframes think { 25% { transform: rotate(-6deg); } 75% { transform: rotate(6deg); } }
+
+.bubble {
+  position: absolute; right: 24px; bottom: 176px; max-width: 300px; box-sizing: border-box;
+  padding: 10px 14px; border-radius: 14px; background: #ffffff; color: #1d1d1f;
+  font-size: 20px; line-height: 1.35; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); word-break: break-word;
+}
+.bubble::after { content: ""; position: absolute; right: 60px; bottom: -10px; border: 10px solid transparent; border-bottom: 0; border-top-color: #ffffff; }
+.bubble.error { background: #fff0f0; color: #a40000; }
+.bubble.error::after { border-top-color: #fff0f0; }
+.hidden { display: none; }
