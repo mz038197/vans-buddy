@@ -1,4 +1,4 @@
-// 預設閉眼圖 (ticket SCRUM-13): the default blink picture pairs with the default picture.
+// 預設的眨眼圖 (ticket SCRUM-13): the default blink picture pairs with the default picture.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -81,7 +81,7 @@ const EYES = [
 const inEye = (x: number, y: number) =>
   EYES.some((e) => x >= e.x0 - MARGIN && x <= e.x1 + MARGIN && y >= e.y0 - MARGIN && y <= e.y1 + MARGIN);
 
-test("預設閉眼圖和預設主圖的畫布一樣大，只有眼睛範圍的像素不一樣（眨眼時顏色、大小和位置都不跳）", () => {
+test("預設的眨眼圖和預設主圖案的畫布一樣大，只有眼睛範圍的像素不一樣（眨眼時顏色、大小和位置都不跳）", () => {
   const main = readPng(path.join(ASSETS, "fadou-superhero.png"));
   const blink = readPng(path.join(ASSETS, "fadou-superhero-blink.png"));
   assert.deepEqual([blink.width, blink.height], [main.width, main.height]);
