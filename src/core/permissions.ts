@@ -10,7 +10,7 @@ export interface PermissionSwitches {
   desktop: boolean;
   /** 瀏覽器: Claude in Chrome. */
   browser: boolean;
-  /** 上網: web search, read web pages. */
+  /** 上網: web search, read web pages, open a web address. */
   web: boolean;
 }
 
@@ -45,7 +45,9 @@ export const SWITCH_RULES: Record<PermissionSwitch, string[]> = {
   files: ["Edit", "Write", "NotebookEdit"],
   desktop: ["mcp__agent-desktop"],
   browser: ["mcp__claude-in-chrome"],
-  web: ["WebSearch", "WebFetch", "mcp__vans__web_search"],
+  // The 夥伴 MCP tools that reach the web count as 上網. open_file and find_files stay outside every switch:
+  // they only open or find a file on this computer, and none of the five switches in spec #9 covers that.
+  web: ["WebSearch", "WebFetch", "mcp__vans__web_search", "mcp__vans__open_url"],
 };
 
 /** The rules for the switches that are off. All on gives no rules. */

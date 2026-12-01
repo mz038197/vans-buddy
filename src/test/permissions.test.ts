@@ -35,6 +35,15 @@ test("權限開關：關掉「執行指令」後，下一個指令的權限設�
   assert.deepEqual(f.permissionRules.at(-1), ["Bash", "PowerShell"]);
 });
 
+test("權限開關：關掉「上網」後，也擋住夥伴自己打開網址和網路搜尋；打開和尋找電腦裡的檔案不受影響", async () => {
+  const { f, buddy } = await readyBuddy();
+  buddy.permissionsChanged({ web: false });
+  await speak(f, buddy);
+  const rules = f.permissionRules.at(-1)!;
+  for (const rule of ["WebSearch", "WebFetch", "mcp__vans__open_url", "mcp__vans__web_search"]) assert.ok(rules.includes(rule), rule);
+  assert.ok(!rules.some((r) => r.includes("open_file") || r.includes("find_files")));
+});
+
 const OPTIONS = [
   { optionId: "allow-always-x", kind: "allow_always" as const },
   { optionId: "allow-x", kind: "allow_once" as const },
