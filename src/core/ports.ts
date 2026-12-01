@@ -1,4 +1,5 @@
-export type BuddyState = "starting" | "idle" | "listening" | "processing" | "error";
+/** `confirming` (確認中): a 確認點 or 反問 waits for the teacher's answer. */
+export type BuddyState = "starting" | "idle" | "listening" | "processing" | "confirming" | "error";
 export type Cue = "start" | "stop";
 export interface OpenWindow { process: string; title: string }
 export interface TranscribeRequest { audio: Uint8Array; mime: string; prompt: string }

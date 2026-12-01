@@ -1,5 +1,5 @@
 // Wires the 夥伴 MCP and the 捷徑清單 to the settings JSON and the settings window.
-// #7 adds its tools (ask_teacher) to the list given to startBuddyMcp() here.
+// main.ts passes ask_teacher (#7) as `moreTools`.
 import { app, ipcMain } from "electron";
 import { shortcutHint } from "../core/shortcuts";
 import { startBuddyMcp, type BuddyMcp, type BuddyTool } from "./buddy-mcp";

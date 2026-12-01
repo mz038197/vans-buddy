@@ -2,6 +2,17 @@ import type { BuddyPorts, BuddyState, OpenWindow } from "./ports";
 import { CommandHistory, type CommandRecord } from "./history";
 import { transcriptionPrompt } from "./vocabulary";
 import { DEFAULT_OUTPUT, present, type MessageKind, type OutputOptions } from "./presentation";
+import { ANSWER_TIMEOUT_MS, classifyAnswer, NOT_CLEAR, type TeacherAnswer, type TeacherQuestion } from "./teacher-question";
+
+/** The question that waits for the teacher (確認中). */
+interface OpenQuestion {
+  question: TeacherQuestion;
+  resolve(answer: TeacherAnswer): void;
+  timer: unknown;
+  /** The state to go back to after the answer. */
+  after: BuddyState;
+  onAbort(): void;
+}
 
 /** A finished recording from the microphone. */
 export interface Recording { data: Uint8Array; mime: string }
@@ -35,6 +46,11 @@ export class Buddy {
   private pressStartedListening = false;
   private readonly commands = new CommandHistory();
   private output: OutputOptions = { ...DEFAULT_OUTPUT };
+  private asking: OpenQuestion | null = null;
+  private waitingQuestions: { question: TeacherQuestion; resolve(answer: TeacherAnswer): void }[] = [];
+  /** The current listening is the answer to a question, not a new 指令. */
+  private answering = false;
+  private afterAnswer: BuddyState = "idle";
 
   constructor(private readonly ports: BuddyPorts) {}
 
@@ -46,6 +62,7 @@ export class Buddy {
   /** The teacher clicked the 夥伴 picture. */
   click(): void {
     if (this.state === "starting") this.tell("notice", STILL_STARTING);
+    else if (this.state === "confirming") this.startAnswer();
     else if (this.state === "idle" || this.state === "error") this.startListening();
     else if (this.state === "listening") this.stopListening();
   }
@@ -58,6 +75,9 @@ export class Buddy {
     this.pressStartedListening = false;
     if (this.state === "starting") {
       this.tell("notice", STILL_STARTING);
+    } else if (this.state === "confirming") {
+      this.startAnswer();
+      this.pressStartedListening = true;
     } else if (this.state === "idle" || this.state === "error") {
       this.startListening();
       this.pressStartedListening = true;
@@ -77,6 +97,7 @@ export class Buddy {
   /** The recorder delivered the audio of the last listening. */
   async recorded(recording: Recording): Promise<void> {
     if (this.state !== "processing") return;
+    if (this.answering) return this.recordedAnswer(recording);
     if (this.listenMs < MIN_RECORDING_MS || recording.data.byteLength === 0) {
       this.setState("idle");
       return;
@@ -145,6 +166,95 @@ export class Buddy {
     record.result = reply;
     this.tell("result", reply);
     this.setState("idle");
+  }
+
+  /**
+   * Claude Code called ask_teacher: a 確認點 (`confirm`) or a 反問 (`clarify`).
+   * The 夥伴 shows and speaks the question and waits for the teacher's answer through the 喚醒鍵.
+   * No answer in 60 s is 不同意. One question at a time: a second question waits for the first.
+   */
+  askTeacher(question: TeacherQuestion): Promise<TeacherAnswer> {
+    return new Promise((resolve) => {
+      this.waitingQuestions.push({ question, resolve });
+      if (!this.asking) this.nextQuestion();
+    });
+  }
+
+  private nextQuestion() {
+    const next = this.waitingQuestions.shift();
+    if (!next) return;
+    const { question, resolve } = next;
+    if (question.signal?.aborted) {
+      resolve({ kind: "disagree", reason: "cancelled" });
+      this.nextQuestion();
+      return;
+    }
+    const busy = this.state === "processing" || this.state === "listening" || this.state === "confirming";
+    const onAbort = () => this.endQuestion({ kind: "disagree", reason: "cancelled" });
+    this.asking = { question, resolve, timer: null, after: busy ? "processing" : "idle", onAbort };
+    question.signal?.addEventListener("abort", onAbort, { once: true });
+    this.poseQuestion(question.question);
+  }
+
+  /** Show and speak the question (always, also in 隱私模式), then wait up to 60 s. */
+  private poseQuestion(text: string) {
+    const open = this.asking;
+    if (!open) return;
+    this.setState("confirming");
+    this.tell("question", text, ANSWER_TIMEOUT_MS);
+    open.timer = this.ports.clock.setTimeout(() => {
+      open.timer = null;
+      this.endQuestion({ kind: "disagree", reason: "timeout" });
+    }, ANSWER_TIMEOUT_MS);
+  }
+
+  /** The teacher starts to answer: the 60 s wait stops while the 夥伴 listens. */
+  private startAnswer() {
+    const open = this.asking;
+    if (open && open.timer !== null) this.ports.clock.clearTimeout(open.timer);
+    if (open) open.timer = null;
+    this.answering = true;
+    this.startListening();
+  }
+
+  private async recordedAnswer(recording: Recording) {
+    this.answering = false;
+    let text = "";
+    if (this.listenMs >= MIN_RECORDING_MS && recording.data.byteLength > 0) {
+      try {
+        const prompt = transcriptionPrompt(await this.windowsDuringListen);
+        text = (await this.ports.transcriber.transcribe({ audio: recording.data, mime: recording.mime, prompt })).trim();
+      } catch {
+        text = ""; // a failed transcription is an answer that the 夥伴 did not understand
+      }
+    }
+    const open = this.asking;
+    if (!open) {
+      // The question ended (cancelled) while the teacher spoke.
+      this.setState(this.afterAnswer);
+      return;
+    }
+    const verdict = open.question.kind === "clarify" ? (text ? "reply" : "unclear") : classifyAnswer(text);
+    if (verdict === "agree") this.endQuestion({ kind: "agree" });
+    else if (verdict === "disagree") this.endQuestion({ kind: "disagree", reason: "said" });
+    else if (verdict === "reply") this.endQuestion({ kind: "reply", text });
+    else this.poseQuestion(NOT_CLEAR + open.question.question); // ask again, do not guess
+  }
+
+  private endQuestion(answer: TeacherAnswer) {
+    const open = this.asking;
+    if (!open) return;
+    this.asking = null;
+    if (open.timer !== null) this.ports.clock.clearTimeout(open.timer);
+    open.question.signal?.removeEventListener("abort", open.onAbort);
+    this.afterAnswer = open.after;
+    // While the teacher still speaks, recordedAnswer() sets the state when the audio arrives.
+    if (!this.answering) {
+      this.hideBubble();
+      this.setState(open.after);
+    }
+    open.resolve(answer);
+    this.nextQuestion();
   }
 
   /** The 指令紀錄: the recent 指令, newest first. */

@@ -4,7 +4,7 @@ import path from "node:path";
 
 /**
  * The rules for Claude Code. The app owns this file and writes it at every start.
- * Later tickets add rules here: 確認點 and ask_teacher (#7), tool order and agent-desktop (#5), 捷徑清單 (#6).
+ * Each ticket adds its own section here (捷徑清單 #6, 確認點 and ask_teacher #7, agent-desktop #5).
  */
 export const BUDDY_RULES = `# 夥伴
 
@@ -29,6 +29,20 @@ export const BUDDY_RULES = `# 夥伴
 - 你不能新增或修改捷徑。老師要改捷徑時，請老師到設定視窗修改。
 - 「用 Chrome 搜尋…」或「搜尋…」用 mcp__vans__web_search。
 - 找電腦裡的檔案用 mcp__vans__find_files（Windows 搜尋索引，用檔名裡的短關鍵字），再用 mcp__vans__open_file 打開最符合的一個。「本週」的檔案選最新修改的那一個。
+
+## 確認點和反問
+
+做下面四類事情的最後一步之前，一定要先呼叫 mcp__vans__ask_teacher（kind: "confirm"），等老師回答：
+
+1. 付款、購買、訂位的最後送出。
+2. 送出訊息、email、發文、表單。
+3. 刪除檔案或資料。
+4. 關閉未存檔的內容。
+
+- 問題只用一句很短的繁體中文，說清楚要做什麼，例如「報名表填好了，要送出嗎？」。夥伴會用語音念給老師聽。
+- 老師同意，才做這一步。老師不同意或沒有回答，就不要做這一步，停下來，用一句話告訴老師你沒有做。
+- 不確定老師要什麼時，不要猜，呼叫 mcp__vans__ask_teacher（kind: "clarify"）反問老師，再照老師的回答做。
+- 永遠不要輸入密碼或信用卡號。需要時，停下來請老師自己輸入。
 `;
 
 /** Make the work folder and write its CLAUDE.md. Returns the folder. */
