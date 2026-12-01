@@ -10,6 +10,7 @@ const sessions = new Map<string, string[]>();
 let nextSession = 1;
 let nextOwnId = 1000;
 const waiting = new Map<number, (result: unknown) => void>();
+const cancelWaiters = new Map<string, () => void>();
 if (logFile) appendFileSync(logFile, JSON.stringify({ fakeAgentStarted: true, hasVcrKey: "VCR_API_KEY" in process.env }) + "\n");
 
 const send = (msg: object) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
@@ -51,6 +52,13 @@ async function handle(msg: { id?: number; method: string; params: any }) {
     }
     case "session/set_mode":
       return send({ id, result: {} });
+    case "session/close":
+      sessions.delete(params.sessionId);
+      return send({ id, result: {} });
+    case "session/cancel":
+      cancelWaiters.get(params.sessionId)?.();
+      cancelWaiters.delete(params.sessionId);
+      return;
     case "session/prompt": {
       const sid: string = params.sessionId;
       const past = sessions.get(sid);
@@ -58,6 +66,12 @@ async function handle(msg: { id?: number; method: string; params: any }) {
       const text: string = params.prompt.map((b: { text?: string }) => b.text ?? "").join("");
       update(sid, { sessionUpdate: "tool_call", toolCallId: "t0", title: "ToolSearch", kind: "search", status: "pending", _meta: { claudeCode: { toolName: "ToolSearch" } } });
       update(sid, { sessionUpdate: "tool_call", toolCallId: "t1", title: "date", kind: "execute", status: "pending", _meta: { claudeCode: { toolName: "Bash" } } });
+      if (text.includes("慢")) {
+        // A long 指令: it runs until session/cancel, then ends with the reply so far.
+        update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "做到一半" } });
+        await new Promise<void>((resolve) => cancelWaiters.set(sid, resolve));
+        return send({ id, result: { stopReason: "cancelled" } });
+      }
       if (text.includes("權限")) {
         const answer = (await ask("session/request_permission", {
           sessionId: sid,

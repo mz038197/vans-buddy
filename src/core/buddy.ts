@@ -3,6 +3,18 @@ import { CommandHistory, type CommandRecord } from "./history";
 import { transcriptionPrompt } from "./vocabulary";
 import { DEFAULT_OUTPUT, present, type MessageKind, type OutputOptions } from "./presentation";
 import { ANSWER_TIMEOUT_MS, classifyAnswer, NOT_CLEAR, type TeacherAnswer, type TeacherQuestion } from "./teacher-question";
+import { classifyInterrupt, isNewConversation } from "./interrupt";
+
+/** The 指令 that Claude Code works on now. */
+interface RunningCommand {
+  record: CommandRecord;
+  /** The 夥伴 sent ACP cancel for this 指令. */
+  cancelled: boolean;
+  /** The 指令 to run after the cancel ends (換指令). */
+  next: string | null;
+  /** 開新對話 cancelled it: say nothing when it ends. */
+  quiet: boolean;
+}
 
 /** The question that waits for the teacher (確認中). */
 interface OpenQuestion {
@@ -29,6 +41,18 @@ export const HOLD_TO_TALK_MS = 400;
 export const MAX_LISTEN_MS = 15_000;
 /** What the 夥伴 says when the teacher calls it before Claude Code is ready. */
 export const STILL_STARTING = "我還在準備，請稍等一下。";
+/** A 指令 shows its progress only when it has more steps than this. */
+export const PROGRESS_AFTER_STEPS = 2;
+/** A progress line stays until the next step, but not longer than this. */
+export const PROGRESS_MS = 60_000;
+/** What the 夥伴 says after 「停」 stopped a 指令. */
+export const STOPPED = "已經停下來了。";
+/** The 指令紀錄 error of a cancelled 指令. */
+export const CANCELLED = "已取消";
+/** What the 夥伴 says after 開新對話. */
+export const NEW_CONVERSATION_DONE = "好，開始新的對話。";
+/** The 確認點 before a new 指令 replaces the running one. */
+export const SWITCH_QUESTION = "要中止目前的工作，改做新的指令嗎？";
 
 /**
  * 夥伴核心: the state machine that holds all the behaviour of the 夥伴.
@@ -51,6 +75,9 @@ export class Buddy {
   /** The current listening is the answer to a question, not a new 指令. */
   private answering = false;
   private afterAnswer: BuddyState = "idle";
+  private current: RunningCommand | null = null;
+  /** The current listening (and its transcription) is the teacher's word while a 指令 runs. */
+  private interrupting = false;
 
   constructor(private readonly ports: BuddyPorts) {}
 
@@ -63,6 +90,7 @@ export class Buddy {
   click(): void {
     if (this.state === "starting") this.tell("notice", STILL_STARTING);
     else if (this.state === "confirming") this.startAnswer();
+    else if (this.canInterrupt()) this.startInterrupt();
     else if (this.state === "idle" || this.state === "error") this.startListening();
     else if (this.state === "listening") this.stopListening();
   }
@@ -77,6 +105,9 @@ export class Buddy {
       this.tell("notice", STILL_STARTING);
     } else if (this.state === "confirming") {
       this.startAnswer();
+      this.pressStartedListening = true;
+    } else if (this.canInterrupt()) {
+      this.startInterrupt();
       this.pressStartedListening = true;
     } else if (this.state === "idle" || this.state === "error") {
       this.startListening();
@@ -98,6 +129,7 @@ export class Buddy {
   async recorded(recording: Recording): Promise<void> {
     if (this.state !== "processing") return;
     if (this.answering) return this.recordedAnswer(recording);
+    if (this.interrupting) return this.recordedInterrupt(recording);
     if (this.listenMs < MIN_RECORDING_MS || recording.data.byteLength === 0) {
       this.setState("idle");
       return;
@@ -158,23 +190,132 @@ export class Buddy {
     if (out.speak !== null) this.ports.speech.speak(out.speak);
   }
 
-  /** Send one 指令 to Claude Code, then show and speak the reply. */
-  private async runCommand(text: string) {
+  /** Send one 指令 to Claude Code, then show and speak the reply. 開新對話 never goes to Claude Code. */
+  private async runCommand(text: string): Promise<void> {
+    if (isNewConversation(text)) return this.newConversation();
     const clock = this.ports.clock;
     const record = this.commands.begin(text, clock.now());
+    const current: RunningCommand = { record, cancelled: false, next: null, quiet: false };
+    this.current = current;
+    this.setState("processing");
     this.tell("transcript", text);
-    let reply: string;
+    let reply = "";
+    let failure: string | null = null;
     try {
-      reply = (await this.ports.agent.prompt(text, (step) => record.steps.push({ title: step.title, at: clock.now() }))).trim();
+      reply = (await this.ports.agent.prompt(text, (step) => this.stepDone(current, step.title))).trim();
     } catch (err) {
-      record.finishedAt = clock.now();
-      record.error = reason(err);
-      this.showError(`Claude Code 出錯：${record.error}`);
-      return;
+      failure = reason(err);
     }
     record.finishedAt = clock.now();
-    record.result = reply;
+    if (this.current === current) this.current = null;
+    if (current.cancelled) {
+      record.error = CANCELLED;
+      if (current.next !== null) return this.runCommand(current.next);
+      if (current.quiet) return;
+      this.tell("notice", STOPPED);
+      this.setState("idle");
+      return;
+    }
+    if (failure !== null) record.error = failure;
+    else record.result = reply;
+    // The teacher talks to the 夥伴 now (喚醒鍵 while working): do not cover it. The 指令紀錄 keeps the result.
+    if (this.interrupting || this.state !== "processing") return this.commandEndedMeanwhile();
+    if (failure !== null) return this.showError(`Claude Code 出錯：${failure}`);
     this.tell("result", reply);
+    this.setState("idle");
+  }
+
+  /** One tool call of the 指令. After 2 steps the bubble shows the progress. */
+  private stepDone(current: RunningCommand, title: string) {
+    const steps = current.record.steps;
+    steps.push({ title, at: this.ports.clock.now() });
+    if (current.cancelled || this.current !== current) return;
+    if (steps.length <= PROGRESS_AFTER_STEPS || this.interrupting || this.state !== "processing") return;
+    this.tell("progress", `第 ${steps.length} 步：${title}`, PROGRESS_MS);
+  }
+
+  /** The 指令 ended while the teacher spoke or answered: go to idle after that, not back to processing. */
+  private commandEndedMeanwhile() {
+    if (this.asking) this.asking.after = "idle";
+    this.afterAnswer = "idle";
+  }
+
+  private canInterrupt() {
+    return this.state === "processing" && this.current !== null && !this.interrupting && !this.answering;
+  }
+
+  /** The teacher pressed the 喚醒鍵 while a 指令 runs: listen. The 指令 goes on meanwhile. */
+  private startInterrupt() {
+    this.interrupting = true;
+    this.startListening();
+  }
+
+  /** 「停」 cancels, 「繼續」 does nothing, anything else asks first, then replaces the 指令. */
+  private async recordedInterrupt(recording: Recording) {
+    const text = await this.heardText(recording);
+    this.interrupting = false;
+    const verdict = text ? classifyInterrupt(text) : "continue";
+    const current = this.current;
+    if (!current) {
+      // The 指令 ended while the teacher spoke.
+      if (verdict === "command") return this.runCommand(text);
+      this.setState("idle");
+      return this.resumeQuestions();
+    }
+    if (verdict === "stop") return this.cancelCommand(current, null);
+    this.setState("processing");
+    if (verdict === "continue") return this.resumeQuestions();
+    const answer = await this.askTeacher({ question: SWITCH_QUESTION, kind: "confirm" });
+    if (answer.kind !== "agree") return;
+    if (this.current === current) this.cancelCommand(current, text);
+    else if (!this.current && this.state === "idle") await this.runCommand(text);
+  }
+
+  /** Send ACP cancel. Open and waiting questions of this 指令 end as 不同意. */
+  private cancelCommand(current: RunningCommand, next: string | null) {
+    current.cancelled = true;
+    current.next = next;
+    this.cancelQuestions();
+    this.setState("processing");
+    this.ports.agent.cancel();
+  }
+
+  /** End the open question and every waiting question as cancelled (不同意). */
+  private cancelQuestions() {
+    const waiting = this.waitingQuestions;
+    this.waitingQuestions = [];
+    for (const w of waiting) w.resolve({ kind: "disagree", reason: "cancelled" });
+    this.endQuestion({ kind: "disagree", reason: "cancelled" });
+  }
+
+  private resumeQuestions() {
+    if (!this.asking) this.nextQuestion();
+  }
+
+  /**
+   * 開新對話 (the menu, or the teacher said 「開新對話」 or 「清除對話」).
+   * The 夥伴 does it itself: a running 指令 and an open question end, and Claude Code gets a new session.
+   */
+  async newConversation(): Promise<void> {
+    if (this.state === "starting") return this.tell("notice", STILL_STARTING);
+    if (this.state === "listening") return; // the teacher speaks now: that comes first
+    this.cancelQuestions();
+    const current = this.current;
+    if (current) {
+      current.cancelled = true;
+      current.quiet = true;
+      this.ports.agent.cancel();
+    }
+    this.current = null;
+    this.hideBubble();
+    this.setState("processing");
+    try {
+      await this.ports.agent.newConversation();
+    } catch (err) {
+      this.showError(`開新對話失敗：${reason(err)}`);
+      return;
+    }
+    this.tell("notice", NEW_CONVERSATION_DONE);
     this.setState("idle");
   }
 
@@ -186,7 +327,8 @@ export class Buddy {
   askTeacher(question: TeacherQuestion): Promise<TeacherAnswer> {
     return new Promise((resolve) => {
       this.waitingQuestions.push({ question, resolve });
-      if (!this.asking) this.nextQuestion();
+      // While the teacher speaks to the 夥伴 (喚醒鍵 while working), the question waits for that first.
+      if (!this.asking && !this.interrupting) this.nextQuestion();
     });
   }
 
@@ -229,15 +371,7 @@ export class Buddy {
 
   private async recordedAnswer(recording: Recording) {
     this.answering = false;
-    let text = "";
-    if (this.listenMs >= MIN_RECORDING_MS && recording.data.byteLength > 0) {
-      try {
-        const prompt = transcriptionPrompt(await this.windowsDuringListen);
-        text = (await this.ports.transcriber.transcribe({ audio: recording.data, mime: recording.mime, prompt })).trim();
-      } catch {
-        text = ""; // a failed transcription is an answer that the 夥伴 did not understand
-      }
-    }
+    const text = await this.heardText(recording);
     const open = this.asking;
     if (!open) {
       // The question ended (cancelled) while the teacher spoke.
@@ -249,6 +383,17 @@ export class Buddy {
     else if (verdict === "disagree") this.endQuestion({ kind: "disagree", reason: "said" });
     else if (verdict === "reply") this.endQuestion({ kind: "reply", text });
     else this.poseQuestion(NOT_CLEAR + open.question.question); // ask again, do not guess
+  }
+
+  /** The text of a short answer. A short recording or a failed transcription gives "": not understood. */
+  private async heardText(recording: Recording): Promise<string> {
+    if (this.listenMs < MIN_RECORDING_MS || recording.data.byteLength === 0) return "";
+    try {
+      const prompt = transcriptionPrompt(await this.windowsDuringListen);
+      return (await this.ports.transcriber.transcribe({ audio: recording.data, mime: recording.mime, prompt })).trim();
+    } catch {
+      return "";
+    }
   }
 
   private endQuestion(answer: TeacherAnswer) {

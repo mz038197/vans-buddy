@@ -16,6 +16,10 @@ export interface AgentPort {
   start(): Promise<void>;
   /** Send one 指令 in the current 對話. Resolves with the reply text when the turn ends. */
   prompt(text: string, onStep: (step: AgentStep) => void): Promise<string>;
+  /** Stop the running prompt. The open prompt() then resolves with the reply so far. */
+  cancel(): void;
+  /** Open a new 對話 (開新對話) and close the old one. */
+  newConversation(): Promise<void>;
 }
 export interface BuddyPorts {
   clock: Clock;

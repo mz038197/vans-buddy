@@ -48,6 +48,8 @@ export class AcpAgent implements AgentPort {
   private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
   private turn: Turn | null = null;
   private exitError: Error | null = null;
+  /** session/request_permission ids that wait for an answer. */
+  private readonly openPermissions = new Set<number>();
   /** The id of the current 對話 (ACP session), or null before start(). */
   sessionId: string | null = null;
 
@@ -64,7 +66,14 @@ export class AcpAgent implements AgentPort {
     await this.newSession();
   }
 
-  /** Open a new 對話. Later: 開新對話 (#8) calls this, then closes the old session. */
+  /** 開新對話: open a new session, then close the old one so its query ends. */
+  async newConversation(): Promise<void> {
+    const old = this.sessionId;
+    await this.newSession();
+    if (old) await this.request("session/close", { sessionId: old }).catch(() => {}); // the new 對話 works without it
+  }
+
+  /** Open a new session (a fresh 對話). */
   async newSession(): Promise<void> {
     const result = await this.request("session/new", {
       cwd: this.opts.cwd,
@@ -90,9 +99,13 @@ export class AcpAgent implements AgentPort {
     }
   }
 
-  /** Stop the running prompt. The open prompt() then resolves (stopReason "cancelled"). For #8. */
+  /**
+   * Stop the running prompt. The open prompt() then resolves (stopReason "cancelled") with the reply so far.
+   * ACP requires an answer "cancelled" to every open session/request_permission.
+   */
   cancel(): void {
     if (this.sessionId) this.notify("session/cancel", { sessionId: this.sessionId });
+    for (const id of this.openPermissions) this.answerPermission(id, null);
   }
 
   /** End the adapter. Closing stdin makes it exit. */
@@ -158,6 +171,7 @@ export class AcpAgent implements AgentPort {
   }
 
   private async onPermission(id: number, req: PermissionRequest) {
+    this.openPermissions.add(id);
     const handler = this.opts.onPermission ?? allowOnce;
     let optionId: string | null;
     try {
@@ -165,6 +179,12 @@ export class AcpAgent implements AgentPort {
     } catch {
       optionId = null;
     }
+    this.answerPermission(id, optionId);
+  }
+
+  /** Answer one permission request once. A request that cancel() already answered gets nothing more. */
+  private answerPermission(id: number, optionId: string | null) {
+    if (!this.openPermissions.delete(id)) return;
     this.write({ id, result: { outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" } } });
   }
 

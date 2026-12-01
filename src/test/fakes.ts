@@ -67,6 +67,10 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
 export class FakeAgent {
   prompts: string[] = [];
   startCalls = 0;
+  cancelCalls = 0;
+  newConversationCalls = 0;
+  /** The reply so far: a cancelled prompt resolves with it, like ACP (stopReason "cancelled"). */
+  partial = "";
   private startWaiter: { resolve: () => void; reject: (e: Error) => void } | null = null;
   private promptWaiter: { resolve: (text: string) => void; reject: (e: Error) => void; onStep: (s: AgentStep) => void } | null = null;
 
@@ -81,6 +85,16 @@ export class FakeAgent {
     this.prompts.push(text);
     if (this.autoReply) return Promise.resolve(this.autoReply(text));
     return new Promise((resolve, reject) => (this.promptWaiter = { resolve, reject, onStep }));
+  }
+
+  cancel(): void {
+    this.cancelCalls++;
+    this.promptWaiter?.resolve(this.partial);
+    this.promptWaiter = null;
+  }
+  newConversation(): Promise<void> {
+    this.newConversationCalls++;
+    return Promise.resolve();
   }
 
   /** Settle start(), then let the 夥伴 react. */

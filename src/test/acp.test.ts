@@ -116,3 +116,40 @@ test("promptContext 的附註接在指令後面送出；沒有附註時只送指
     [{ type: "text", text: "把 LINE 關掉" }],
   ]);
 });
+
+test("開新對話：建立新的 session，再關掉舊的；之前的指令不會帶進來", async (t) => {
+  const { agent, sent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  await agent.prompt("打開 LINE", () => {});
+  const old = agent.sessionId;
+  await agent.newConversation();
+  assert.notEqual(agent.sessionId, old);
+  assert.deepEqual(sent().find((m) => m.method === "session/close")?.params, { sessionId: old });
+  assert.equal(await agent.prompt("把剛剛那個關掉", () => {}), "你說「把剛剛那個關掉」，之前說過 0 句。");
+});
+
+test("cancel 送出 session/cancel；prompt 結束並回傳目前為止的回覆", async (t) => {
+  const { agent, sent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  const reply = agent.prompt("慢慢做", () => {});
+  await new Promise((r) => setTimeout(r, 200));
+  agent.cancel();
+  assert.equal(await reply, "做到一半");
+  assert.deepEqual(sent().find((m) => m.method === "session/cancel")?.params, { sessionId: agent.sessionId });
+});
+
+test("cancel 時，還沒回答的權限請求回答 cancelled（只回答一次）", async (t) => {
+  let release: (id: string) => void = () => {};
+  const { agent, sent } = makeAgent("ok", { onPermission: () => new Promise((r) => (release = r)) });
+  t.after(() => agent.close());
+  await agent.start();
+  const reply = agent.prompt("需要權限的事", () => {});
+  await new Promise((r) => setTimeout(r, 200));
+  agent.cancel();
+  release("allow-once"); // too late: cancel already answered
+  await reply;
+  const answers = sent().filter((m) => m.id === 1000);
+  assert.deepEqual(answers.map((m) => m.result), [{ outcome: { outcome: "cancelled" } }]);
+});

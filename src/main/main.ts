@@ -100,8 +100,8 @@ function start() {
     tray,
     actions: {
       openSettings,
-      // #8 moves this into the 夥伴核心 (feedback, and closing the old session).
-      newConversation: () => void agent.newSession().catch((err) => console.error("開新對話失敗", err)),
+      // The 夥伴核心 ends a running 指令 or question, opens a new session and tells the teacher.
+      newConversation: () => void buddy.newConversation(),
       quit: () => app.quit(),
     },
   });
