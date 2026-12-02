@@ -48,6 +48,24 @@ test("prompt 回傳完整回覆；工具呼叫變成步驟（不含 ToolSearch�
   assert.deepEqual(steps, ["date"]);
 });
 
+test("工具呼叫之前的話是旁白：在工具呼叫出現時依順序回報；結果只有最後一次工具呼叫之後的話", async (t) => {
+  const { agent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  const events: string[] = [];
+  const reply = await agent.prompt("畫一張圖（旁白）", (s) => events.push(`步驟 ${s.title}`), (n) => events.push(`旁白 ${n}`));
+  assert.equal(reply, "畫好了。");
+  assert.deepEqual(events, ["步驟 date", "旁白 正在打開小畫家。", "步驟 open paint", "步驟 click", "旁白 正在畫圖。", "步驟 draw"]);
+});
+
+test("最後一次工具呼叫之後沒有話時，結果是「完成了。」", async (t) => {
+  const { agent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  const reply = await agent.prompt("畫一張圖（旁白、沒結果）", () => {});
+  assert.equal(reply, "完成了。");
+});
+
 test("連續兩個指令在同一個 session 裡", async (t) => {
   const { agent, sent } = makeAgent();
   t.after(() => agent.close());

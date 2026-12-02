@@ -14,8 +14,11 @@ export interface AgentStep { title: string }
 export interface AgentPort {
   /** Start Claude Code and open a new 對話. Rejects with a reason the teacher can read. */
   start(): Promise<void>;
-  /** Send one 指令 in the current 對話. Resolves with the reply text when the turn ends. */
-  prompt(text: string, onStep: (step: AgentStep) => void): Promise<string>;
+  /**
+   * Send one 指令 in the current 對話. Steps and 旁白 (onNarration) arrive in the order they come.
+   * Resolves with the result when the turn ends: only what the model said after its last tool call.
+   */
+  prompt(text: string, onStep: (step: AgentStep) => void, onNarration?: (text: string) => void): Promise<string>;
   /** Stop the running prompt. The open prompt() then resolves with the reply so far. */
   cancel(): void;
   /** Open a new 對話 (開新對話) and close the old one. */
