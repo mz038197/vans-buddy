@@ -26,6 +26,14 @@ export const BUDDY_RULES = `# 夥伴
 2. UI 元素：\`desktop_snapshot\` 或 \`desktop_find\` 取得元素編號（ref，例如 \`@s1a2b3:e5\`），再用 \`desktop_click\`、\`desktop_set_value\`、\`desktop_select\` 等操作它。
 3. 截圖與滑鼠：只在前兩種都做不到時，才用 \`desktop_screenshot\` 和 \`desktop_mouse_click\`。
 
+每一輪都要花幾秒，所以要用最少的輪數完成：
+
+- 下一步不需要上一步的結果時，在同一輪送出多個工具呼叫。
+- 動作完成後，不要截圖確認。工具回傳成功，就當作完成。真的需要確認時，用 \`desktop_find\` 找一段文字。
+- 要截圖之前，先用 \`desktop_find\` 找畫面上看得到的文字或按鈕名稱。
+- 一個指令最多截圖 2 次。
+- 讀過的區域不要再讀一次。
+
 讀取大視窗（瀏覽器、Office、LINE）時，先讀骨架，再只讀需要的區域：
 
 1. 先用 \`desktop_snapshot\`，參數 \`skeleton: true\`、\`interactive_only: true\`、\`compact: true\`。
