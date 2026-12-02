@@ -21,6 +21,8 @@ interface RunningCommand {
   next: string | null;
   /** 開新對話 cancelled it: say nothing when it ends. */
   quiet: boolean;
+  /** The newest 旁白 of the 指令, or null before the first one. */
+  narration: string | null;
 }
 
 /** What the voice speaks now and what waits. stopVoice() replaces the whole queue. */
@@ -271,10 +273,10 @@ export class Buddy {
     if (isNewConversation(text)) return this.newConversation();
     const clock = this.ports.clock;
     const record = this.commands.begin(text, clock.now());
-    const current: RunningCommand = { record, cancelled: false, next: null, quiet: false };
+    const current: RunningCommand = { record, cancelled: false, next: null, quiet: false, narration: null };
     this.current = current;
     this.setState("processing");
-    this.tell("transcript", text);
+    this.showWork(current);
     let reply = "";
     let failure: string | null = null;
     try {
@@ -322,9 +324,30 @@ export class Buddy {
    */
   private narrated(current: RunningCommand, text: string) {
     current.record.steps.push({ narration: text, at: this.ports.clock.now() });
+    current.narration = text;
     if (current.cancelled || this.current !== current) return;
     if (this.interrupting || this.state !== "processing") return;
     this.tell("narration", text, NARRATION_MS);
+  }
+
+  /**
+   * While a 指令 runs, the bubble shows its newest 旁白, or the 指令 itself before the first 旁白.
+   * The 指令 stays until the first 旁白 comes; it does not hide after BUBBLE_MS.
+   */
+  private showWork(current: RunningCommand) {
+    const before = current.narration === null;
+    const shown = before
+      ? present("transcript", current.record.text, this.output).bubble
+      : present("narration", current.narration!, this.output).bubble;
+    if (shown === null) this.hideBubble();
+    else this.showBubble(shown, before ? null : NARRATION_MS);
+  }
+
+  /** Go to a state. Back in processing with a running 指令, the bubble shows the work again. */
+  private resume(state: BuddyState) {
+    this.setState(state);
+    const current = this.current;
+    if (state === "processing" && current && !current.cancelled) this.showWork(current);
   }
 
   /** The 指令 ended while the teacher spoke or answered: go to idle after that, not back to processing. */
@@ -356,7 +379,7 @@ export class Buddy {
       return this.resumeQuestions();
     }
     if (verdict === "stop") return this.cancelCommand(current, null);
-    this.setState("processing");
+    this.resume("processing");
     if (verdict === "continue") return this.resumeQuestions();
     const answer = await this.askTeacher({ question: SWITCH_QUESTION, kind: "confirm" });
     if (answer.kind !== "agree") return;
@@ -481,7 +504,7 @@ export class Buddy {
     const open = this.asking;
     if (!open) {
       // The question ended (cancelled) while the teacher spoke.
-      this.setState(this.afterAnswer);
+      this.resume(this.afterAnswer);
       return;
     }
     const verdict = open.question.kind === "ask_back" ? (text ? "reply" : "unclear") : classifyAnswer(text);
@@ -518,7 +541,7 @@ export class Buddy {
     // While the teacher still speaks, recordedAnswer() sets the state when the audio arrives.
     if (!this.answering) {
       this.hideBubble();
-      this.setState(open.after);
+      this.resume(open.after);
     }
     open.resolve(answer);
     this.nextQuestion();
@@ -565,9 +588,11 @@ export class Buddy {
     this.ports.speech.stop();
   }
 
-  private showBubble(text: string, ms: number, then?: () => void) {
+  /** Show the bubble. It hides itself after `ms`; with null it stays until the next bubble. */
+  private showBubble(text: string, ms: number | null, then?: () => void) {
     this.hideBubble();
     this.ports.view.showBubble(text);
+    if (ms === null) return;
     this.bubbleTimer = this.ports.clock.setTimeout(() => {
       this.bubbleTimer = null;
       this.ports.view.hideBubble();
