@@ -72,6 +72,22 @@ async function handle(msg: { id?: number; method: string; params: any }) {
         await new Promise<void>((resolve) => cancelWaiters.set(sid, resolve));
         return send({ id, result: { stopReason: "cancelled" } });
       }
+      if (text.includes("旁白")) {
+        // A long 指令: the model writes before each tool call, and the result after the last one.
+        const say = (t: string) => update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: t } });
+        const tool = (n: number, title: string) =>
+          update(sid, { sessionUpdate: "tool_call", toolCallId: `n${n}`, title, kind: "execute", status: "pending", _meta: { claudeCode: { toolName: "Bash" } } });
+        say("正在打開");
+        say("小畫家。");
+        tool(2, "open paint");
+        update(sid, { sessionUpdate: "tool_call_update", toolCallId: "n2", status: "completed" });
+        say("  \n");
+        tool(3, "click");
+        say("正在畫圖。");
+        tool(4, "draw");
+        if (!text.includes("沒結果")) say("畫好了。");
+        return send({ id, result: { stopReason: "end_turn" } });
+      }
       if (text.includes("權限")) {
         const answer = (await ask("session/request_permission", {
           sessionId: sid,
