@@ -170,8 +170,8 @@ test("指令紀錄依順序記下旁白和步驟", async () => {
   agent.step("畫圖");
   await agent.reply("畫好了。");
   await first;
-  const steps = buddy.history()[0].steps.map((s) => ("narration" in s ? `旁白:${s.narration}` : s.title));
-  assert.deepEqual(steps, ["列出視窗", "旁白:正在打開小畫家。", "打開小畫家", "旁白:正在畫貓。", "畫圖"]);
+  const entries = buddy.history()[0].entries.map((e) => (e.kind === "narration" ? `旁白:${e.text}` : e.title));
+  assert.deepEqual(entries, ["列出視窗", "旁白:正在打開小畫家。", "打開小畫家", "旁白:正在畫貓。", "畫圖"]);
 });
 
 /** One 旁白 speaks and one waits. */

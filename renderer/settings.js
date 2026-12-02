@@ -117,9 +117,9 @@ async function showHistory() {
     const li = el("li", "", "");
     li.append(el("div", "", `${time(r.startedAt)}「${r.text}」`));
     // A step is a tool call; a 旁白 shows in 「」.
-    for (const s of r.steps) {
-      const what = s.narration !== undefined ? `旁白「${s.narration}」` : s.title;
-      li.append(el("div", "steps", `+${secs(r.startedAt, s.at)} ${what}`));
+    for (const e of r.entries) {
+      const what = e.kind === "narration" ? `旁白「${e.text}」` : e.title;
+      li.append(el("div", "steps", `+${secs(r.startedAt, e.at)} ${what}`));
     }
     if (r.error) li.append(el("div", "error", `錯誤：${r.error}（${secs(r.startedAt, r.finishedAt)}）`));
     else if (r.result !== undefined) li.append(el("div", "", `結果：${r.result}（${secs(r.startedAt, r.finishedAt)}）`));

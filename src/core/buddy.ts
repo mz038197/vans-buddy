@@ -272,7 +272,7 @@ export class Buddy {
 
   /** One tool call of the 指令. The 指令紀錄 keeps it; the bubble does not show it. */
   private stepDone(current: RunningCommand, title: string) {
-    current.record.steps.push({ title, at: this.ports.clock.now() });
+    current.record.entries.push({ kind: "step", title, at: this.ports.clock.now() });
   }
 
   /**
@@ -280,7 +280,7 @@ export class Buddy {
    * and the teacher does not talk to it, the bubble shows it and the voice queue gets it.
    */
   private narrated(current: RunningCommand, text: string) {
-    current.record.steps.push({ narration: text, at: this.ports.clock.now() });
+    current.record.entries.push({ kind: "narration", text, at: this.ports.clock.now() });
     current.narration = text;
     if (current.cancelled || this.current !== current) return;
     if (this.interrupting || this.state !== "processing") return;
