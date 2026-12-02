@@ -1,7 +1,7 @@
 // 夥伴一邊念旁白一邊做事 (VC-10), tested at the 夥伴核心 with fakes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Buddy } from "../core/buddy";
+import { Buddy, STILL_STARTING } from "../core/buddy";
 import { audio, FakeAgent, flush, makeFakes } from "./fakes";
 
 /** A 夥伴 that runs the 指令 「畫一隻貓」 and waits in Claude Code. */
@@ -247,4 +247,20 @@ test("開新對話：語音立刻停，等著的旁白清掉", async () => {
   speech.end();
   await flush();
   assert.deepEqual(speech.spoken, ["正在打開小畫家。", "好，開始新的對話。"]);
+});
+
+test("準備中連按喚醒鍵：「我還在準備」只念一次，不會一直排隊", async () => {
+  const agent = new FakeAgent();
+  const f = makeFakes({ agent });
+  const buddy = new Buddy(f.ports);
+  void buddy.start();
+  for (let i = 0; i < 3; i++) {
+    buddy.wakeKeyDown();
+    buddy.wakeKeyUp();
+  }
+  assert.equal(f.speech.now, STILL_STARTING);
+  f.speech.end();
+  await flush();
+  assert.equal(f.speech.now, null);
+  assert.deepEqual(f.speech.spoken, [STILL_STARTING]);
 });

@@ -27,15 +27,15 @@ interface RunningCommand {
 
 /** What the voice speaks now and what waits. stopVoice() replaces the whole queue. */
 interface VoiceQueue {
-  /** A sentence speaks now. */
-  sounding: boolean;
+  /** The sentence that speaks now, or null. */
+  sounding: string | null;
   /** The newest 旁白 that waits, or null. */
   narration: string | null;
   /** Results and questions that wait for the current sentence. */
   sentences: string[];
 }
 
-const newVoiceQueue = (): VoiceQueue => ({ sounding: false, narration: null, sentences: [] });
+const newVoiceQueue = (): VoiceQueue => ({ sounding: null, narration: null, sentences: [] });
 
 /** The question that waits for the teacher (確認中). */
 interface OpenQuestion {
@@ -239,14 +239,15 @@ export class Buddy {
    */
   private say(text: string, narration: boolean) {
     if (narration) {
-      if (this.voice.sounding) {
+      if (this.voice.sounding !== null) {
         this.voice.narration = text;
         return;
       }
     } else {
       this.voice.narration = null;
-      if (this.voice.sounding) {
-        this.voice.sentences.push(text);
+      if (this.voice.sounding !== null) {
+        // The same sentence does not pile up, for example 「我還在準備」 after each 喚醒鍵 press.
+        if (this.voice.sounding !== text && !this.voice.sentences.includes(text)) this.voice.sentences.push(text);
         return;
       }
     }
@@ -255,10 +256,10 @@ export class Buddy {
 
   private sound(text: string) {
     const voice = this.voice;
-    voice.sounding = true;
+    voice.sounding = text;
     void this.ports.speech.speak(text).then(() => {
       if (this.voice !== voice) return; // stopped: the old queue is gone
-      voice.sounding = false;
+      voice.sounding = null;
       let next = voice.sentences.shift();
       if (next === undefined && voice.narration !== null) {
         next = voice.narration;
