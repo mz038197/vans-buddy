@@ -139,7 +139,7 @@ img.addEventListener("contextmenu", (e) => {
 });
 
 // ---- computer voice (zh-TW) ----
-// One sentence at a time, no queue: the 夥伴核心 decides what to speak and when.
+// One sentence at a time. The voice queue (src/core/voice.ts) in the main process decides what to speak and when.
 // The page tells the main process when a sentence ends by itself. A stopped sentence needs no report.
 let speaking = null;
 function speak({ id, text }) {

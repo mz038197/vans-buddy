@@ -11,6 +11,7 @@ import {
 } from "./permissions";
 import { ANSWER_TIMEOUT_MS, classifyAnswer, NOT_CLEAR, type TeacherAnswer, type TeacherQuestion } from "./teacher-question";
 import { classifyInterrupt, isNewConversation } from "./interrupt";
+import { VoiceQueue } from "./voice";
 
 /** The 指令 that Claude Code works on now. */
 interface RunningCommand {
@@ -24,18 +25,6 @@ interface RunningCommand {
   /** The newest 旁白 of the 指令, or null before the first one. */
   narration: string | null;
 }
-
-/** What the voice speaks now and what waits. stopVoice() replaces the whole queue. */
-interface VoiceQueue {
-  /** The sentence that speaks now, or null. */
-  sounding: string | null;
-  /** The newest 旁白 that waits, or null. */
-  narration: string | null;
-  /** Results and questions that wait for the current sentence. */
-  sentences: string[];
-}
-
-const newVoiceQueue = (): VoiceQueue => ({ sounding: null, narration: null, sentences: [] });
 
 /** The question that waits for the teacher (確認中). */
 interface OpenQuestion {
@@ -104,9 +93,11 @@ export class Buddy {
   private switches: PermissionSwitches = { ...DEFAULT_PERMISSION_SWITCHES };
   /** The 喚醒鍵 error that waits for the next idle, or null. */
   private lostWakeKey: string | null = null;
-  private voice = newVoiceQueue();
+  private readonly voice: VoiceQueue;
 
-  constructor(private readonly ports: BuddyPorts) {}
+  constructor(private readonly ports: BuddyPorts) {
+    this.voice = new VoiceQueue(ports.speech);
+  }
 
   /** The teacher changed 隱私模式 or the voice setting. It applies to the next output. */
   settingsChanged(patch: Partial<OutputOptions>): void {
@@ -229,44 +220,9 @@ export class Buddy {
         }, ms);
       }
     }
-    if (out.speak !== null) this.say(out.speak, kind === "narration");
-  }
-
-  /**
-   * The voice queue. One sentence speaks at a time; a sentence is never cut by the next one.
-   * A 旁白 waits in the one 旁白 place: a newer 旁白 replaces the waiting one.
-   * Any other sentence (a result, a question) drops the waiting 旁白 and waits for the current sentence.
-   */
-  private say(text: string, narration: boolean) {
-    if (narration) {
-      if (this.voice.sounding !== null) {
-        this.voice.narration = text;
-        return;
-      }
-    } else {
-      this.voice.narration = null;
-      if (this.voice.sounding !== null) {
-        // The same sentence does not pile up, for example 「我還在準備」 after each 喚醒鍵 press.
-        if (this.voice.sounding !== text && !this.voice.sentences.includes(text)) this.voice.sentences.push(text);
-        return;
-      }
-    }
-    this.sound(text);
-  }
-
-  private sound(text: string) {
-    const voice = this.voice;
-    voice.sounding = text;
-    void this.ports.speech.speak(text).then(() => {
-      if (this.voice !== voice) return; // stopped: the old queue is gone
-      voice.sounding = null;
-      let next = voice.sentences.shift();
-      if (next === undefined && voice.narration !== null) {
-        next = voice.narration;
-        voice.narration = null;
-      }
-      if (next !== undefined) this.sound(next);
-    });
+    if (out.speak === null) return;
+    if (kind === "narration") this.voice.narrate(out.speak);
+    else this.voice.say(out.speak);
   }
 
   /** Send one 指令 to Claude Code, then show and speak the reply. 開新對話 never goes to Claude Code. */
@@ -307,7 +263,7 @@ export class Buddy {
     // The teacher talks to the 夥伴 now (喚醒鍵 while working): do not cover it. The 指令紀錄 keeps the result.
     if (this.interrupting || this.state !== "processing") return this.commandEndedMeanwhile();
     if (failure !== null) {
-      this.stopVoice();
+      this.voice.stop();
       return this.showError(`Claude Code 出錯：${failure}`);
     }
     this.tell("result", reply);
@@ -390,7 +346,7 @@ export class Buddy {
 
   /** Stop the voice and send ACP cancel (「停」 or 換指令). Open and waiting questions of this 指令 end as 不同意. */
   private cancelCommand(current: RunningCommand, next: string | null) {
-    this.stopVoice();
+    this.voice.stop();
     current.cancelled = true;
     current.next = next;
     this.cancelQuestions();
@@ -417,7 +373,7 @@ export class Buddy {
   async newConversation(): Promise<void> {
     if (this.state === "starting") return this.tell("notice", STILL_STARTING);
     if (this.state === "listening") return; // the teacher speaks now: that comes first
-    this.stopVoice();
+    this.voice.stop();
     this.cancelQuestions();
     const current = this.current;
     if (current) {
@@ -555,7 +511,7 @@ export class Buddy {
 
   /** The microphone must not record the 夥伴's own voice. */
   private startListening() {
-    this.stopVoice();
+    this.voice.stop();
     this.hideBubble();
     this.setState("listening");
     this.listenStartedAt = this.ports.clock.now();
@@ -581,12 +537,6 @@ export class Buddy {
   private showError(message: string, kind: "error" | "notice" = "error") {
     this.setState("error");
     this.tell(kind, message, ERROR_MS, () => this.setState("idle"));
-  }
-
-  /** Stop the voice at once and clear what waits in the voice queue. */
-  private stopVoice() {
-    this.voice = newVoiceQueue();
-    this.ports.speech.stop();
   }
 
   /** Show the bubble. It hides itself after `ms`; with null it stays until the next bubble. */

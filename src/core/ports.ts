@@ -25,8 +25,8 @@ export interface AgentPort {
   newConversation(): Promise<void>;
 }
 /**
- * Computer voice (zh-TW). It speaks one sentence at a time and keeps no queue of its own.
- * A new sentence replaces the one that sounds now.
+ * Computer voice (zh-TW). It speaks one sentence at a time. The voice queue (core/voice.ts) decides
+ * what it speaks and when. A new sentence replaces the one that sounds now.
  */
 export interface SpeechPort {
   /** Speak one sentence. Resolves when it ends: by itself, by stop(), or when a new sentence replaces it. */

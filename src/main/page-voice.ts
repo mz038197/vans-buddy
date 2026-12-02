@@ -1,7 +1,7 @@
 import type { SpeechPort } from "../core/ports";
 
 /**
- * The speech port on the 夥伴 page. The page speaks one sentence at a time and keeps no queue.
+ * The speech port on the 夥伴 page. The page speaks one sentence at a time; the voice queue (core/voice.ts) decides what.
  * Each sentence has an id: the page reports its end with that id, so a late end of an old sentence
  * cannot end the new one.
  */
