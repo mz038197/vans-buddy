@@ -227,12 +227,13 @@ test("新指令取代舊指令：舊指令等著的旁白清掉，不再念", as
   await Promise.all([first, switching]);
 });
 
-test("指令失敗：語音立刻停，等著的旁白清掉", async () => {
-  const { agent, first, speech } = await workingBuddy();
+test("指令失敗：語音立刻停，等著的旁白清掉，顯示出錯", async () => {
+  const { f, agent, first, speech } = await workingBuddy();
   twoNarrations(agent);
   await agent.fail("連線中斷");
   await first;
   assert.equal(speech.now, null);
+  assert.equal(f.view.state, "error");
   speech.end();
   await flush();
   assert.deepEqual(speech.spoken, ["正在打開小畫家。"]);
