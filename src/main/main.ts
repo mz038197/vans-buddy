@@ -72,8 +72,10 @@ function start() {
     windows: { list: () => listOpenWindows(() => app.getAppMetrics().map((m) => m.pid)) },
     agent: {
       start: () => timed(log, "agent.start", () => agent.start()),
-      prompt: (text, onStep, onNarration) =>
-        timed(log, "agent.prompt", () => agent.prompt(text, (step) => (log(`step ${step.title}`), onStep(step)), onNarration)),
+      prompt: (text, progress) =>
+        timed(log, "agent.prompt", () =>
+          agent.prompt(text, { ...progress, onStep: (step) => (log(`step ${step.title}`), progress.onStep(step)) }),
+        ),
       cancel: () => (log("agent.cancel"), agent.cancel()),
       newConversation: () => timed(log, "agent.newConversation", () => agent.newConversation()),
     },

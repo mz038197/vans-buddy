@@ -239,11 +239,10 @@ export class Buddy {
     try {
       this.ports.permissions?.apply(permissionRules(this.switches));
       reply = (
-        await this.ports.agent.prompt(
-          text,
-          (step) => this.stepDone(current, step.title),
-          (narration) => this.narrated(current, narration),
-        )
+        await this.ports.agent.prompt(text, {
+          onStep: (step) => this.stepDone(current, step.title),
+          onNarration: (narration) => this.narrated(current, narration),
+        })
       ).trim();
     } catch (err) {
       failure = reason(err);

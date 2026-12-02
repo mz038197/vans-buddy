@@ -3,7 +3,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { PermissionOptionKind } from "../core/permissions";
-import type { AgentPort, AgentStep } from "../core/ports";
+import type { AgentPort, AgentProgress } from "../core/ports";
 
 /** An MCP server for session/new, in the ACP shape. */
 export type McpServer =
@@ -45,7 +45,7 @@ const HIDDEN_TOOLS = new Set(["ToolSearch"]);
 export const EMPTY_RESULT = "完成了。";
 
 /** One running prompt. `text`: what the model wrote since the last tool call. */
-interface Turn { text: string; onStep: (step: AgentStep) => void; onNarration?: (text: string) => void }
+interface Turn { text: string; progress: AgentProgress }
 
 export class AcpAgent implements AgentPort {
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -91,12 +91,12 @@ export class AcpAgent implements AgentPort {
   }
 
   /**
-   * Send one 指令. Text before a tool call is a 旁白: it goes to onNarration when the tool call arrives.
+   * Send one 指令. Text before a tool call is a 旁白: it goes to progress.onNarration when the tool call arrives.
    * Resolves with the result: the text after the last tool call, or 「完成了。」 when there is none.
    */
-  async prompt(text: string, onStep: (step: AgentStep) => void, onNarration?: (text: string) => void): Promise<string> {
+  async prompt(text: string, progress: AgentProgress): Promise<string> {
     if (!this.sessionId) throw new Error("Claude Code 還沒準備好");
-    const turn: Turn = { text: "", onStep, onNarration };
+    const turn: Turn = { text: "", progress };
     this.turn = turn;
     try {
       const note = this.opts.promptContext?.(text);
@@ -176,9 +176,9 @@ export class AcpAgent implements AgentPort {
     if (u.sessionUpdate === "tool_call") {
       const narration = turn.text.trim();
       turn.text = "";
-      if (narration) turn.onNarration?.(narration);
+      if (narration) turn.progress.onNarration(narration);
       const toolName: string = u._meta?.claudeCode?.toolName ?? u.title ?? "";
-      if (!HIDDEN_TOOLS.has(toolName)) turn.onStep({ title: String(u.title ?? toolName) });
+      if (!HIDDEN_TOOLS.has(toolName)) turn.progress.onStep({ title: String(u.title ?? toolName) });
     }
   }
 

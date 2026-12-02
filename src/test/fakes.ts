@@ -1,4 +1,4 @@
-import type { AgentStep, BuddyPorts, BuddyState, Clock, OpenWindow, TranscribeRequest } from "../core/ports";
+import type { AgentProgress, BuddyPorts, BuddyState, Clock, OpenWindow, TranscribeRequest } from "../core/ports";
 
 /** A clock that only moves when the test calls advance(). */
 export class FakeClock implements Clock {
@@ -109,7 +109,7 @@ export class FakeAgent {
   /** The reply so far: a cancelled prompt resolves with it, like ACP (stopReason "cancelled"). */
   partial = "";
   private startWaiter: { resolve: () => void; reject: (e: Error) => void } | null = null;
-  private promptWaiter: { resolve: (text: string) => void; reject: (e: Error) => void; onStep: (s: AgentStep) => void; onNarration?: (text: string) => void } | null = null;
+  private promptWaiter: { resolve: (text: string) => void; reject: (e: Error) => void; progress: AgentProgress } | null = null;
 
   constructor(private readonly autoReply?: (text: string) => string) {}
 
@@ -118,10 +118,10 @@ export class FakeAgent {
     if (this.autoReply) return Promise.resolve();
     return new Promise((resolve, reject) => (this.startWaiter = { resolve, reject }));
   }
-  prompt(text: string, onStep: (step: AgentStep) => void, onNarration?: (text: string) => void): Promise<string> {
+  prompt(text: string, progress: AgentProgress): Promise<string> {
     this.prompts.push(text);
     if (this.autoReply) return Promise.resolve(this.autoReply(text));
-    return new Promise((resolve, reject) => (this.promptWaiter = { resolve, reject, onStep, onNarration }));
+    return new Promise((resolve, reject) => (this.promptWaiter = { resolve, reject, progress }));
   }
 
   cancel(): void {
@@ -137,9 +137,9 @@ export class FakeAgent {
   /** Settle start(), then let the 夥伴 react. */
   async ready() { this.startWaiter?.resolve(); await flush(); }
   async failStart(message: string) { this.startWaiter?.reject(new Error(message)); await flush(); }
-  step(title: string) { this.promptWaiter?.onStep({ title }); }
+  step(title: string) { this.promptWaiter?.progress.onStep({ title }); }
   /** A 旁白: text the model wrote before a tool call. */
-  narrate(text: string) { this.promptWaiter?.onNarration?.(text); }
+  narrate(text: string) { this.promptWaiter?.progress.onNarration(text); }
   async reply(text: string) { this.promptWaiter?.resolve(text); this.promptWaiter = null; await flush(); }
   async fail(message: string) { this.promptWaiter?.reject(new Error(message)); this.promptWaiter = null; await flush(); }
 }

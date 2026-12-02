@@ -10,15 +10,20 @@ export interface Clock {
 }
 /** One step that Claude Code took for a 指令, for example a tool call. */
 export interface AgentStep { title: string }
+/** What Claude Code reports while it works on a 指令: steps and 旁白, in the order they come. */
+export interface AgentProgress {
+  onStep(step: AgentStep): void;
+  onNarration(text: string): void;
+}
 /** The connection to Claude Code (the agent connection). One 對話 lives inside it. */
 export interface AgentPort {
   /** Start Claude Code and open a new 對話. Rejects with a reason the teacher can read. */
   start(): Promise<void>;
   /**
-   * Send one 指令 in the current 對話. Steps and 旁白 (onNarration) arrive in the order they come.
+   * Send one 指令 in the current 對話. Steps and 旁白 go to `progress` in the order they come.
    * Resolves with the result when the turn ends: only what the model said after its last tool call.
    */
-  prompt(text: string, onStep: (step: AgentStep) => void, onNarration?: (text: string) => void): Promise<string>;
+  prompt(text: string, progress: AgentProgress): Promise<string>;
   /** Stop the running prompt. The open prompt() then resolves with the reply so far. */
   cancel(): void;
   /** Open a new 對話 (開新對話) and close the old one. */
