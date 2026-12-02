@@ -17,6 +17,7 @@ import { askTeacherTool } from "./teacher-tools";
 import { RouterTranscriber } from "./transcriber";
 import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog, timed } from "./log";
+import { PageVoice } from "./page-voice";
 import { listOpenWindows } from "./windows";
 import { BUDDY_RULES, ensureWorkspace } from "./workspace";
 
@@ -39,7 +40,8 @@ function start() {
   const apiKeys = new ApiKeyStore(dataDir, safeStorage);
 
   buddyWindow = createBuddyWindow(settings);
-  const send = (channel: string, value: unknown) => buddyWindow?.webContents.send(channel, value);
+  const send = (channel: string, value?: unknown) => buddyWindow?.webContents.send(channel, value);
+  const voice = new PageVoice(send);
 
   const clock: Clock = {
     now: () => Date.now(),
@@ -76,7 +78,7 @@ function start() {
     },
     desktop,
     permissions: askRulesFile(workDir),
-    speech: { speak: (text) => send("buddy:speak", text) },
+    speech: voice,
     view: {
       setState: (s) => (log(`state ${s}`), send("buddy:state", s)),
       showBubble: (text) => send("buddy:bubble", text),
@@ -91,6 +93,7 @@ function start() {
   buddyWindow.webContents.once("did-finish-load", () => void mcpReady.then(() => buddy.start()));
 
   ipcMain.on("buddy:click", () => buddy.click());
+  ipcMain.on("buddy:spoken", (_e, id: number) => voice.ended(id));
   // The page's warnings and errors (for example 麥克風無法使用) go into the log too.
   buddyWindow.webContents.on("console-message", (e) => {
     if (e.level === "warning" || e.level === "error") log(`page ${e.level}: ${e.message}`);

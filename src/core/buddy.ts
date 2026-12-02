@@ -216,7 +216,7 @@ export class Buddy {
         }, ms);
       }
     }
-    if (out.speak !== null) this.ports.speech.speak(out.speak);
+    if (out.speak !== null) void this.ports.speech.speak(out.speak);
   }
 
   /** Send one 指令 to Claude Code, then show and speak the reply. 開新對話 never goes to Claude Code. */
@@ -250,7 +250,10 @@ export class Buddy {
     else record.result = reply;
     // The teacher talks to the 夥伴 now (喚醒鍵 while working): do not cover it. The 指令紀錄 keeps the result.
     if (this.interrupting || this.state !== "processing") return this.commandEndedMeanwhile();
-    if (failure !== null) return this.showError(`Claude Code 出錯：${failure}`);
+    if (failure !== null) {
+      this.stopVoice();
+      return this.showError(`Claude Code 出錯：${failure}`);
+    }
     this.tell("result", reply);
     this.setState("idle");
   }
@@ -301,8 +304,9 @@ export class Buddy {
     else if (!this.current && this.state === "idle") await this.runCommand(text);
   }
 
-  /** Send ACP cancel. Open and waiting questions of this 指令 end as 不同意. */
+  /** Stop the voice and send ACP cancel (「停」 or 換指令). Open and waiting questions of this 指令 end as 不同意. */
   private cancelCommand(current: RunningCommand, next: string | null) {
+    this.stopVoice();
     current.cancelled = true;
     current.next = next;
     this.cancelQuestions();
@@ -329,6 +333,7 @@ export class Buddy {
   async newConversation(): Promise<void> {
     if (this.state === "starting") return this.tell("notice", STILL_STARTING);
     if (this.state === "listening") return; // the teacher speaks now: that comes first
+    this.stopVoice();
     this.cancelQuestions();
     const current = this.current;
     if (current) {
@@ -464,7 +469,9 @@ export class Buddy {
     return this.commands.list();
   }
 
+  /** The microphone must not record the 夥伴's own voice. */
   private startListening() {
+    this.stopVoice();
     this.hideBubble();
     this.setState("listening");
     this.listenStartedAt = this.ports.clock.now();
@@ -490,6 +497,11 @@ export class Buddy {
   private showError(message: string, kind: "error" | "notice" = "error") {
     this.setState("error");
     this.tell(kind, message, ERROR_MS, () => this.setState("idle"));
+  }
+
+  /** Stop the voice at once. */
+  private stopVoice() {
+    this.ports.speech.stop();
   }
 
   private showBubble(text: string, ms: number, then?: () => void) {

@@ -33,7 +33,8 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
   const transcribeCalls: TranscribeRequest[] = [];
   // Default agent: an echo that replies at once, so tests about listening and transcription stay simple.
   const agent = opts.agent ?? new FakeAgent((text) => text);
-  const spoken: string[] = [];
+  const speech = new FakeSpeech();
+  const spoken = speech.spoken;
   const permissionRules: string[][] = [];
   const ports: BuddyPorts = {
     permissions: { apply: (rules) => void permissionRules.push([...rules]) },
@@ -51,7 +52,7 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
     },
     windows: { list: async () => opts.windows ?? [] },
     agent,
-    speech: { speak: (text) => { spoken.push(text); } },
+    speech,
     view: {
       setState: (s) => { view.state = s; },
       showBubble: (text) => { view.bubble = text; },
@@ -59,7 +60,41 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
       playCue: (cue) => log.push(`cue:${cue}`),
     },
   };
-  return { ports, clock, log, view, transcribeCalls, agent, spoken, permissionRules };
+  return { ports, clock, log, view, transcribeCalls, agent, spoken, speech, permissionRules };
+}
+
+/**
+ * The page voice. One sentence sounds at a time. `now` is what the teacher hears now.
+ * `log` keeps "speak:<text>" and "stop" in order. end() lets the current sentence end by itself.
+ */
+export class FakeSpeech {
+  spoken: string[] = [];
+  log: string[] = [];
+  now: string | null = null;
+  private ended: (() => void) | null = null;
+
+  speak(text: string): Promise<void> {
+    this.silence();
+    this.spoken.push(text);
+    this.log.push(`speak:${text}`);
+    this.now = text;
+    return new Promise((resolve) => (this.ended = resolve));
+  }
+  stop(): void {
+    this.log.push("stop");
+    this.silence();
+  }
+  /** The current sentence ends by itself. */
+  end(): void {
+    this.silence();
+  }
+
+  private silence() {
+    this.now = null;
+    const ended = this.ended;
+    this.ended = null;
+    ended?.();
+  }
 }
 
 /**

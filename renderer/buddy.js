@@ -139,13 +139,29 @@ img.addEventListener("contextmenu", (e) => {
 });
 
 // ---- computer voice (zh-TW) ----
-function speak(text) {
-  speechSynthesis.cancel();
+// One sentence at a time, no queue: the 夥伴核心 decides what to speak and when.
+// The page tells the main process when a sentence ends by itself. A stopped sentence needs no report.
+let speaking = null;
+function speak({ id, text }) {
+  stopSpeech();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = "zh-TW";
   const voice = speechSynthesis.getVoices().find((v) => v.lang === "zh-TW");
   if (voice) u.voice = voice;
+  const done = () => {
+    if (speaking !== u) return; // stopped or replaced: main already knows
+    speaking = null;
+    window.buddy.spoken(id);
+  };
+  u.onend = done;
+  u.onerror = done;
+  speaking = u;
   speechSynthesis.speak(u);
+}
+function stopSpeech() {
+  speaking = null;
+  speechSynthesis.cancel();
 }
 speechSynthesis.getVoices(); // Load the voice list early.
 window.buddy.onSpeak(speak);
+window.buddy.onSpeechStop(stopSpeech);

@@ -21,6 +21,16 @@ export interface AgentPort {
   /** Open a new 對話 (開新對話) and close the old one. */
   newConversation(): Promise<void>;
 }
+/**
+ * Computer voice (zh-TW). It speaks one sentence at a time and keeps no queue of its own.
+ * A new sentence replaces the one that sounds now.
+ */
+export interface SpeechPort {
+  /** Speak one sentence. Resolves when it ends: by itself, by stop(), or when a new sentence replaces it. */
+  speak(text: string): Promise<void>;
+  /** Stop the voice at once. Does nothing when the voice is silent. */
+  stop(): void;
+}
 export interface BuddyPorts {
   clock: Clock;
   recorder: { start(): void; stop(): void };
@@ -31,8 +41,7 @@ export interface BuddyPorts {
   desktop?: { prepare(): Promise<void> };
   /** Claude Code permission settings (權限開關, #9). The 夥伴 applies the rules before each 指令. */
   permissions?: { apply(askRules: string[]): void };
-  /** Computer voice (zh-TW). */
-  speech: { speak(text: string): void };
+  speech: SpeechPort;
   view: {
     setState(state: BuddyState): void;
     showBubble(text: string): void;
