@@ -23,6 +23,18 @@ interface RunningCommand {
   quiet: boolean;
 }
 
+/** What the voice speaks now and what waits. stopVoice() replaces the whole queue. */
+interface VoiceQueue {
+  /** A sentence speaks now. */
+  sounding: boolean;
+  /** The newest 旁白 that waits, or null. */
+  narration: string | null;
+  /** Results and questions that wait for the current sentence. */
+  sentences: string[];
+}
+
+const newVoiceQueue = (): VoiceQueue => ({ sounding: false, narration: null, sentences: [] });
+
 /** The question that waits for the teacher (確認中). */
 interface OpenQuestion {
   question: TeacherQuestion;
@@ -48,10 +60,8 @@ export const HOLD_TO_TALK_MS = 400;
 export const MAX_LISTEN_MS = 15_000;
 /** What the 夥伴 says when the teacher calls it before Claude Code is ready. */
 export const STILL_STARTING = "我還在準備，請稍等一下。";
-/** A 指令 shows its progress only when it has more steps than this. */
-export const PROGRESS_AFTER_STEPS = 2;
-/** A progress line stays until the next step, but not longer than this. */
-export const PROGRESS_MS = 60_000;
+/** A 旁白 stays in the bubble until the next one or the result, but not longer than this. */
+export const NARRATION_MS = 60_000;
 /** What the 夥伴 says when a listening gave no sound data. */
 export const NO_SOUND = "沒有收到聲音，請檢查麥克風。";
 /** What the 夥伴 says after 「停」 stopped a 指令. */
@@ -92,6 +102,7 @@ export class Buddy {
   private switches: PermissionSwitches = { ...DEFAULT_PERMISSION_SWITCHES };
   /** The 喚醒鍵 error that waits for the next idle, or null. */
   private lostWakeKey: string | null = null;
+  private voice = newVoiceQueue();
 
   constructor(private readonly ports: BuddyPorts) {}
 
@@ -216,7 +227,43 @@ export class Buddy {
         }, ms);
       }
     }
-    if (out.speak !== null) void this.ports.speech.speak(out.speak);
+    if (out.speak !== null) this.say(out.speak, kind === "narration");
+  }
+
+  /**
+   * The voice queue. One sentence speaks at a time; a sentence is never cut by the next one.
+   * A 旁白 waits in the one 旁白 place: a newer 旁白 replaces the waiting one.
+   * Any other sentence (a result, a question) drops the waiting 旁白 and waits for the current sentence.
+   */
+  private say(text: string, narration: boolean) {
+    if (narration) {
+      if (this.voice.sounding) {
+        this.voice.narration = text;
+        return;
+      }
+    } else {
+      this.voice.narration = null;
+      if (this.voice.sounding) {
+        this.voice.sentences.push(text);
+        return;
+      }
+    }
+    this.sound(text);
+  }
+
+  private sound(text: string) {
+    const voice = this.voice;
+    voice.sounding = true;
+    void this.ports.speech.speak(text).then(() => {
+      if (this.voice !== voice) return; // stopped: the old queue is gone
+      voice.sounding = false;
+      let next = voice.sentences.shift();
+      if (next === undefined && voice.narration !== null) {
+        next = voice.narration;
+        voice.narration = null;
+      }
+      if (next !== undefined) this.sound(next);
+    });
   }
 
   /** Send one 指令 to Claude Code, then show and speak the reply. 開新對話 never goes to Claude Code. */
@@ -232,7 +279,13 @@ export class Buddy {
     let failure: string | null = null;
     try {
       this.ports.permissions?.apply(permissionRules(this.switches));
-      reply = (await this.ports.agent.prompt(text, (step) => this.stepDone(current, step.title))).trim();
+      reply = (
+        await this.ports.agent.prompt(
+          text,
+          (step) => this.stepDone(current, step.title),
+          (narration) => this.narrated(current, narration),
+        )
+      ).trim();
     } catch (err) {
       failure = reason(err);
     }
@@ -258,13 +311,20 @@ export class Buddy {
     this.setState("idle");
   }
 
-  /** One tool call of the 指令. After 2 steps the bubble shows the progress. */
+  /** One tool call of the 指令. The 指令紀錄 keeps it; the bubble does not show it. */
   private stepDone(current: RunningCommand, title: string) {
-    const steps = current.record.steps;
-    steps.push({ title, at: this.ports.clock.now() });
+    current.record.steps.push({ title, at: this.ports.clock.now() });
+  }
+
+  /**
+   * A 旁白 of the 指令. The 指令紀錄 keeps it in order with the steps. While the 夥伴 works
+   * and the teacher does not talk to it, the bubble shows it and the voice queue gets it.
+   */
+  private narrated(current: RunningCommand, text: string) {
+    current.record.steps.push({ narration: text, at: this.ports.clock.now() });
     if (current.cancelled || this.current !== current) return;
-    if (steps.length <= PROGRESS_AFTER_STEPS || this.interrupting || this.state !== "processing") return;
-    this.tell("progress", `第 ${steps.length} 步：${title}`, PROGRESS_MS);
+    if (this.interrupting || this.state !== "processing") return;
+    this.tell("narration", text, NARRATION_MS);
   }
 
   /** The 指令 ended while the teacher spoke or answered: go to idle after that, not back to processing. */
@@ -499,8 +559,9 @@ export class Buddy {
     this.tell(kind, message, ERROR_MS, () => this.setState("idle"));
   }
 
-  /** Stop the voice at once. */
+  /** Stop the voice at once and clear what waits in the voice queue. */
   private stopVoice() {
+    this.voice = newVoiceQueue();
     this.ports.speech.stop();
   }
 

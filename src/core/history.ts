@@ -2,7 +2,8 @@
 export interface CommandRecord {
   text: string;
   startedAt: number;
-  steps: { title: string; at: number }[];
+  /** The steps (tool calls) and the 旁白 of the 指令, in the order they came. */
+  steps: ({ title: string; at: number } | { narration: string; at: number })[];
   finishedAt?: number;
   result?: string;
   error?: string;

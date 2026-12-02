@@ -19,9 +19,9 @@ export const PRIVATE_FAILED = "失敗";
  * - `error`: why something failed.
  * - `notice`: a fixed sentence of the 夥伴 itself, with no 指令 content (for example 「我還在準備」).
  * - `question`: the question of a 確認點. 隱私模式 and the voice setting do not change it.
- * - `progress`: the step that a long 指令 does now. Never spoken. 隱私模式 hides it.
+ * - `narration`: a 旁白, what the 夥伴 is about to do in a 指令. 隱私模式 hides it and does not speak it.
  */
-export type MessageKind = "transcript" | "result" | "error" | "notice" | "question" | "progress";
+export type MessageKind = "transcript" | "result" | "error" | "notice" | "question" | "narration";
 
 /** What the bubble shows and what the voice says. `null` means nothing. */
 export interface Presentation {
@@ -38,8 +38,9 @@ export function present(kind: MessageKind, text: string, options: OutputOptions)
     case "notice":
       return { bubble: text, speak: voice(text) };
     case "transcript":
-    case "progress":
       return { bubble: options.privacyMode ? null : text, speak: null };
+    case "narration":
+      return options.privacyMode ? { bubble: null, speak: null } : { bubble: text, speak: voice(text) };
     case "result": {
       const shown = options.privacyMode ? PRIVATE_DONE : text;
       return { bubble: shown, speak: voice(shown) };

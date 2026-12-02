@@ -43,3 +43,13 @@ test("夥伴規則：表單欄位先用 set_value，不用 type", () => {
   const section = BUDDY_RULES.slice(BUDDY_RULES.indexOf("## 操作畫面"), BUDDY_RULES.indexOf("## 工作方式"));
   assert.match(section, /表單欄位.*desktop_set_value.*desktop_type/);
 });
+
+test("夥伴規則：旁白只用繁體中文、最多 15 字、只在看得出來的事之前、不重複、一步的指令不說", () => {
+  const section = BUDDY_RULES.slice(BUDDY_RULES.indexOf("## 旁白"));
+  assert.ok(BUDDY_RULES.includes("## 旁白"));
+  assert.match(section, /繁體中文/);
+  assert.match(section, /最多 15 個字/);
+  assert.match(section, /看得出來/);
+  assert.match(section, /不要重複/);
+  assert.match(section, /只要一步.*不說旁白/);
+});
