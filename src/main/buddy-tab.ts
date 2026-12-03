@@ -252,7 +252,7 @@ function setClipboard(command: DesktopCommand, text: string): Promise<unknown> {
 /** adopt_tab gives up after this time when the tab only joins the 夥伴 tab group in the same Chrome window. */
 export const ADOPT_LIMIT_MS = 5_000;
 /** adopt_tab gives up after this time when the tab must leave an old group or move to the Chrome window of the 夥伴 tab group. */
-export const ADOPT_MOVE_LIMIT_MS = 8_000;
+export const ADOPT_MOVE_LIMIT_MS = 10_000;
 
 export interface AdoptResult {
   /** The tab title without Chrome's group note. */
