@@ -85,9 +85,10 @@ export const BUDDY_RULES = `# 夥伴
 
 1. 新的網站或搜尋：先用 tabs_context_mcp 取得分頁，再用 tabs_create_mcp 開一個新的夥伴分頁。
 2. 用 navigate 打開網址。搜尋就打開 Google 搜尋的網址，例如 https://www.google.com/search?q=關鍵字。
-3. 後面的指令（例如「往下捲」「點第二個」）在最新的夥伴分頁做，不要再開新分頁。
-4. 用 find 找元素，用 computer 點擊、捲動或輸入。
-5. 讀網頁的文字用 get_page_text 或 read_page，同一頁只讀一次。
+3. 網頁工作開始時，呼叫 mcp__vans__show_buddy_tab 一次，輸入夥伴分頁標題的一部分。它把 Chrome 拉到前面，切到這個夥伴分頁，讓學生看到每一步。新的夥伴分頁在 navigate 之後呼叫；後面的指令在開始時呼叫。
+4. 後面的指令（例如「往下捲」「點第二個」）在最新的夥伴分頁做，不要再開新分頁。
+5. 用 find 找元素，用 computer 點擊、捲動或輸入。
+6. 讀網頁的文字用 get_page_text 或 read_page，同一頁只讀一次。
 
 - 做完不關夥伴分頁，讓學生繼續看。只有老師要求時才關。這一條蓋過工具說明裡的「做完就關」。
 - 老師說「用 Edge」時照做，用 agent-desktop 在 Edge 裡操作。

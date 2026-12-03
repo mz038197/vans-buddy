@@ -84,6 +84,16 @@ test("夥伴規則：網頁一律在夥伴分頁用 Claude in Chrome 做，open_
   assert.match(section, /下載.*上傳.*列印.*對話框.*Windows 程式.*agent-desktop/);
 });
 
+test("夥伴規則：網頁工作開始時，先用 mcp__vans__show_buddy_tab 讓學生看到夥伴分頁", () => {
+  const section = rulesSection("## 網頁");
+  assert.match(section, /網頁工作開始時.*mcp__vans__show_buddy_tab/);
+  assert.match(section, /show_buddy_tab.*夥伴分頁標題/);
+  assert.ok(
+    section.indexOf("mcp__vans__show_buddy_tab") < section.indexOf("用 find 找元素"),
+    "the tool comes before the clicks and reads",
+  );
+});
+
 test("夥伴規則：捷徑網址和搜尋不再直接用 open_url、web_search", () => {
   const section = rulesSection("## 捷徑清單");
   assert.doesNotMatch(section, /網址用 mcp__vans__open_url/);
