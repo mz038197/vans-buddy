@@ -285,3 +285,20 @@ test("加入夥伴分頁：要移到別的視窗時，時限是 8 秒", async ()
   await run;
   assert.equal(outcome, "加入夥伴分頁超過 8 秒，放棄了。");
 });
+
+test("加入夥伴分頁：要先離開舊群組時，時限也是 8 秒", async () => {
+  const clock = new FakeClock();
+  const d = fakeChrome([{ id: "w-1", tabs: [inGroup("Example Domain", "✅夥伴 14:01"), inGroup("IANA", "✅夥伴 14:01"), BUDDY] }], { hang: "get" });
+  let outcome: unknown = "running";
+  const run = adopt(d.command, clock)("Example").then(
+    () => (outcome = "done"),
+    (err: Error) => (outcome = err.message),
+  );
+  await settle();
+  clock.advance(7_999);
+  await settle();
+  assert.equal(outcome, "running");
+  clock.advance(1);
+  await run;
+  assert.equal(outcome, "加入夥伴分頁超過 8 秒，放棄了。");
+});

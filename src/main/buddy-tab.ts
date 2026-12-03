@@ -249,9 +249,9 @@ function setClipboard(command: DesktopCommand, text: string): Promise<unknown> {
   return command(["clipboard-set", "--headed", ...(text.startsWith("-") ? ["--"] : []), text]);
 }
 
-/** adopt_tab gives up after this time when the tab and the 夥伴 tab group are in the same Chrome window. */
+/** adopt_tab gives up after this time when the tab only joins the 夥伴 tab group in the same Chrome window. */
 export const ADOPT_LIMIT_MS = 5_000;
-/** adopt_tab gives up after this time when it must move the tab to the Chrome window of the 夥伴 tab group. */
+/** adopt_tab gives up after this time when the tab must leave an old group or move to the Chrome window of the 夥伴 tab group. */
 export const ADOPT_MOVE_LIMIT_MS = 8_000;
 
 export interface AdoptResult {
@@ -280,7 +280,7 @@ type OpenMenu = "tab menu" | "submenu";
 class Adoption {
   /** True after the time limit. Then no new command starts. */
   late = false;
-  /** Called once when the tab must move to another window, before the move. adoptTab gives more time then. */
+  /** Called once when the tab must leave an old group or move to another window. adoptTab gives more time then. */
   onMove: () => void = () => {};
   /** The Chrome menus that this run opened and that are still open, the outer one first. */
   private openMenus: OpenMenu[] = [];
@@ -311,7 +311,8 @@ class Adoption {
     // 夥伴 tab group in a new window, so the tab may first have to move there.
     const buddyWin = await windowWithGroup(this.step, windows, this.name, win);
     if (!buddyWin) throw new Error(REASON.noLiveGroup(this.name));
-    if (buddyWin !== win) this.onMove();
+    // Leaving an old group or moving to another window takes more steps, so give more time.
+    if (buddyWin !== win || group) this.onMove();
     let current = group ? await this.leaveOldGroup(win, tab) : tab;
     if (buddyWin !== win) current = await this.moveToWindow(win, current, buddyWin, windows.length);
     await this.joinBuddyGroup(buddyWin, current);
@@ -520,7 +521,7 @@ function windowItem(items: MenuItem[], to: WindowInfo, windowCount: number): Men
  * front Chrome window. Searches the front Chrome window first and stops at the first match.
  * A tab in an old Claude group leaves it first. A tab in a group of the teacher's own is not taken out.
  * When the 夥伴 tab group is in another Chrome window, the tab moves there first.
- * Rejects with a short reason, and gives up after `limitMs` (`moveLimitMs` when the tab must move).
+ * Rejects with a short reason, and gives up after `limitMs` (`moveLimitMs` when the tab must leave an old group or move).
  */
 export async function adoptTab(
   command: DesktopCommand,
