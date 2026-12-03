@@ -81,6 +81,15 @@ test("隱私模式：確認點結束後泡泡不顯示指令", async () => {
   assert.equal(f.view.bubble, null);
 });
 
+test("隱私模式：反問結束後泡泡不顯示老師的回答", async () => {
+  const { f, buddy, say } = await workingBuddy({ privacyMode: true });
+  const answer = buddy.askTeacher({ question: "要畫哪一種貓？", kind: "ask_back" });
+  say("橘貓");
+  await speak(f, buddy);
+  await answer;
+  assert.equal(f.view.bubble, null);
+});
+
 test("旁白排隊：一次念一句，不切斷；最多留最新的一句等著，舊的跳過", async () => {
   const { agent, speech } = await workingBuddy();
   const logStart = speech.log.length;

@@ -24,8 +24,8 @@ interface RunningCommand {
   quiet: boolean;
   /** The newest 旁白 of the 指令, or null before the first one and after an answer to a question. */
   narration: string | null;
-  /** The teacher's newest words for this 指令: the 指令 itself, or the last answer to a question. */
-  heard: string;
+  /** What the teacher said last for this 指令: the 指令 itself, or the last answer to a question. */
+  teacherWords: string;
 }
 
 /** The question that waits for the teacher (確認中). */
@@ -232,7 +232,7 @@ export class Buddy {
     if (isNewConversation(text)) return this.newConversation();
     const clock = this.ports.clock;
     const record = this.commands.begin(text, clock.now());
-    const current: RunningCommand = { record, cancelled: false, next: null, quiet: false, narration: null, heard: text };
+    const current: RunningCommand = { record, cancelled: false, next: null, quiet: false, narration: null, teacherWords: text };
     this.current = current;
     this.setState("processing");
     this.showWork(current);
@@ -276,6 +276,12 @@ export class Buddy {
     current.record.entries.push({ kind: "step", title, at: this.ports.clock.now() });
   }
 
+  /** The teacher answered a question: the bubble shows the answer, not an older 旁白, until the next 旁白. */
+  private answered(current: RunningCommand, text: string) {
+    current.teacherWords = text;
+    current.narration = null;
+  }
+
   /**
    * A 旁白 of the 指令. The 指令紀錄 keeps it in order with the steps. While the 夥伴 works
    * and the teacher does not talk to it, the bubble shows it and the voice queue gets it.
@@ -295,7 +301,7 @@ export class Buddy {
   private showWork(current: RunningCommand) {
     const before = current.narration === null;
     const shown = before
-      ? present("transcript", current.heard, this.output).bubble
+      ? present("transcript", current.teacherWords, this.output).bubble
       : present("narration", current.narration!, this.output).bubble;
     if (shown === null) this.hideBubble();
     else this.showBubble(shown, before ? null : NARRATION_MS);
@@ -466,11 +472,7 @@ export class Buddy {
       return;
     }
     const verdict = open.question.kind === "ask_back" ? (text ? "reply" : "unclear") : classifyAnswer(text);
-    if (verdict !== "unclear" && this.current) {
-      // The answer is newer than the last 旁白: the bubble shows the answer until the next 旁白.
-      this.current.heard = text;
-      this.current.narration = null;
-    }
+    if (verdict !== "unclear" && this.current) this.answered(this.current, text);
     if (verdict === "agree") this.endQuestion({ kind: "agree" });
     else if (verdict === "disagree") this.endQuestion({ kind: "disagree", reason: "said" });
     else if (verdict === "reply") this.endQuestion({ kind: "reply", text });
