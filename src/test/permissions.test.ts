@@ -100,6 +100,13 @@ test("權限開關：關掉「瀏覽器」後，顯示夥伴分頁（show_buddy_
   assert.ok(rules.includes("mcp__claude-in-chrome"));
   assert.ok(rules.includes("mcp__vans__show_buddy_tab"));
 });
+test("權限開關：關掉「瀏覽器」後，加入夥伴分頁（adopt_tab）也變成確認點", async () => {
+  const { f, buddy } = await readyBuddy();
+  buddy.permissionsChanged({ browser: false });
+  await speak(f, buddy);
+  assert.ok(f.permissionRules.at(-1)!.includes("mcp__vans__adopt_tab"));
+});
+
 
 test("權限請求：顯示夥伴分頁的確認點說出「瀏覽器」，不是「操作畫面」", async () => {
   const { f, buddy } = await busyBuddy();

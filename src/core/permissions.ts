@@ -45,7 +45,7 @@ export const SWITCH_RULES: Record<PermissionSwitch, string[]> = {
   files: ["Edit", "Write", "NotebookEdit"],
   desktop: ["mcp__agent-desktop"],
   // The 夥伴分頁 tools of the 夥伴 MCP drive Chrome too (ADR-0004), so they count as 瀏覽器, not as 操作畫面.
-  browser: ["mcp__claude-in-chrome", "mcp__vans__show_buddy_tab"],
+  browser: ["mcp__claude-in-chrome", "mcp__vans__show_buddy_tab", "mcp__vans__adopt_tab"],
   // The 夥伴 MCP tools that reach the web count as 上網. open_file and find_files stay outside every switch:
   // they only open or find a file on this computer, and none of the five switches in spec #9 covers that.
   web: ["WebSearch", "WebFetch", "mcp__vans__web_search", "mcp__vans__open_url"],

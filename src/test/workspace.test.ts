@@ -93,6 +93,13 @@ test("夥伴規則：網頁工作開始時，先用 mcp__vans__show_buddy_tab �
     "the tool comes before the clicks and reads",
   );
 });
+test("夥伴規則：老師自己的分頁先用 mcp__vans__adopt_tab 加入夥伴分頁，失敗才用 agent-desktop 做同樣的步驟", () => {
+  const section = rulesSection("## 網頁");
+  assert.match(section, /老師自己開的分頁.*mcp__vans__adopt_tab/);
+  assert.match(section, /adopt_tab.*失敗.*agent-desktop.*右鍵.*將分頁加入群組/);
+  assert.ok(section.indexOf("mcp__vans__adopt_tab") < section.indexOf("用 find 找元素"), "the tab joins before the clicks and reads");
+});
+
 
 test("夥伴規則：捷徑網址和搜尋不再直接用 open_url、web_search", () => {
   const section = rulesSection("## 捷徑清單");
