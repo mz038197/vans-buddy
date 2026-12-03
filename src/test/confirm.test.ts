@@ -40,14 +40,14 @@ test("確認點：念出問題、圖案進入確認中；老師說「好」→ �
   assert.equal(f.view.state, "processing");
 });
 
-test("確認點：老師說「不要」→ 回傳不同意，問題收起，回到處理中，泡泡再顯示指令", async () => {
+test("確認點：老師說「不要」→ 回傳不同意，問題收起，回到處理中，泡泡顯示老師的回答", async () => {
   const { f, buddy, say } = await busyBuddy();
   const answer = buddy.askTeacher({ question: "要送出表單嗎？", kind: "confirm" });
   say("不要");
   await answerByVoice(f, buddy);
   assert.deepEqual(await answer, { kind: "disagree", reason: "said" });
   assert.equal(f.view.state, "processing");
-  assert.equal(f.view.bubble, "幫我填好報名表");
+  assert.equal(f.view.bubble, "不要");
 });
 
 test("確認點：聽不清楚時再問一次，不猜；第二次說「可以」才回傳同意", async () => {
@@ -148,6 +148,22 @@ test("反問：回傳老師說的話", async () => {
   say("有 YouTube 的那個");
   await answerByVoice(f, buddy);
   assert.deepEqual(await answer, { kind: "reply", text: "有 YouTube 的那個" });
+  assert.equal(f.view.state, "processing");
+  assert.equal(f.view.bubble, "有 YouTube 的那個");
+});
+
+test("回答後泡泡顯示老師的回答，不顯示問題前的舊旁白；下一句旁白再取代它", async () => {
+  const { f, buddy, agent, say } = await busyBuddy();
+  agent.narrate("正在找視窗。");
+  await flush();
+  const answer = buddy.askTeacher({ question: "要關哪一個 Chrome 視窗？", kind: "ask_back" });
+  say("有 YouTube 的那個");
+  await answerByVoice(f, buddy);
+  await answer;
+  assert.equal(f.view.bubble, "有 YouTube 的那個");
+  agent.narrate("正在關掉視窗。");
+  await flush();
+  assert.equal(f.view.bubble, "正在關掉視窗。");
 });
 
 test("Claude Code 取消呼叫時，問題結束並回傳不同意", async () => {
