@@ -109,6 +109,14 @@ test("夥伴規則：退回 agent-desktop 時，只把舊的 Claude 群組裡的
   assert.doesNotMatch(section, /夥伴的群組/, "one name: 夥伴的分頁群組");
 });
 
+test("夥伴規則：adopt_tab 之前用 tabs_context_mcp（createIfEmpty: true）；夥伴的分頁群組在別的視窗時，分頁先移過去", () => {
+  const section = rulesSection("## 網頁");
+  assert.match(section, /tabs_context_mcp（createIfEmpty: true）.*mcp__vans__adopt_tab/);
+  assert.match(section, /adopt_tab.*別的 Chrome 視窗.*移到那個視窗/);
+  assert.match(section, /失敗.*agent-desktop.*將分頁移到其他視窗.*夥伴的分頁群組所在的視窗.*將分頁加入群組/);
+  assert.match(section, /不要點「新群組」/);
+});
+
 test("夥伴規則：捷徑網址和搜尋不再直接用 open_url、web_search", () => {
   const section = rulesSection("## 捷徑清單");
   assert.doesNotMatch(section, /網址用 mcp__vans__open_url/);

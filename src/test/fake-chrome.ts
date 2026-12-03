@@ -15,8 +15,13 @@ export interface FakeWindow {
 }
 
 export interface FakeChromeOptions {
-  /** The tab groups that the 「將分頁加入群組」 menu lists after 「新群組」, oldest first. */
+  /**
+   * The tab groups that the 「將分頁加入群組」 submenu lists after 「新群組」. Default: as real Chrome, the groups of
+   * the tabs in the same window, in tab order. Give it to make the submenu differ from the tabs.
+   */
   groups?: string[];
+  /** How the 「將分頁移到其他視窗」 submenu names a window: its active tab title (default), or "N 個分頁". */
+  windowItems?: "title" | "count";
   /** The focused window. Default: none, for example when the 夥伴 or another program is in front. */
   focused?: string;
   /** Chrome without the 「將分頁加入群組」 item (for example another UI language). */
@@ -32,11 +37,11 @@ export const inGroup = (title: string, group: string) => `${title} - 屬於「${
 
 const GROUP_NOTE = / - 屬於「[^」]*」群組$/;
 
-/** One open Chrome menu: the tab menu of a tab, and then its group submenu. */
+/** One open Chrome menu: the tab menu of a tab, and then its group submenu or its move submenu. */
 interface OpenMenu {
   win: FakeWindow;
   tab: number;
-  level: "tab" | "group";
+  level: "tab" | "group" | "move";
 }
 
 /**
@@ -44,7 +49,6 @@ interface OpenMenu {
  * A tab in a group has Chrome's note in its name: `<title> - 屬於「<group>」群組`.
  */
 export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) {
-  const groups = opts.groups ?? ["✅Claude", "Claude"];
   let focused: string | null = opts.focused ?? null;
   let menu: OpenMenu | null = null;
   /** What a click on a ref does. */
@@ -64,13 +68,30 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
     const i = args.indexOf(name);
     return i < 0 ? undefined : args[i + 1];
   };
+  const chromeWindows = () => windows.filter(isChrome);
+  const plain = (t: string) => t.replace(GROUP_NOTE, "");
+  /** The groups of the tabs of a window, in tab order. */
+  const groupsOf = (win: FakeWindow) => [...new Set(win.tabs.map((t) => /「([^」]*)」群組$/.exec(t)?.[1]).filter((g): g is string => !!g))];
   const tabMenu = (t: string) => [
     "在右側新增分頁",
     ...(opts.noAddToGroup ? [] : GROUP_NOTE.test(t) ? ["將分頁加入新群組", "從群組中移除"] : ["將分頁加入群組"]),
-    "將分頁移到新視窗",
+    // With one Chrome window, Chrome offers only a new window; with more, a submenu of the windows.
+    chromeWindows().length > 1 ? "將分頁移到其他視窗" : "將分頁移到新視窗",
     "重新載入 Ctrl+R",
     "複製",
   ];
+  /** The other Chrome windows, as the move submenu lists them. */
+  const moveTargets = (from: FakeWindow) =>
+    chromeWindows()
+      .filter((w) => w !== from)
+      .map((w) => ({ win: w, name: opts.windowItems === "count" ? `${w.tabs.length} 個分頁` : plain(w.tabs[selectedOf(w)] ?? "") }));
+  /** Move a tab to the end of another window and select it there. It leaves its group. */
+  const moveTab = (from: FakeWindow, tab: number, to: FakeWindow) => {
+    const [name] = from.tabs.splice(tab, 1);
+    if (selectedOf(from) >= from.tabs.length) from.selected = Math.max(0, from.tabs.length - 1);
+    to.tabs.push(plain(name!));
+    to.selected = to.tabs.length - 1;
+  };
   /** Return all matches, or only the first or the last one, as the real find does. */
   const answer = <T>(args: string[], hits: T[], id: string) => {
     if (args.includes("--last")) return { match: hits.at(-1) ?? null, snapshot_id: id };
@@ -84,14 +105,28 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
     assert.equal(flag(args, "--role"), "menuitem");
     const open = menu;
     const id = `s${++snap}`;
-    const names = open.level === "tab" ? tabMenu(open.win.tabs[open.tab]!) : ["新群組", ...groups];
+    const targets = moveTargets(open.win);
+    const names =
+      open.level === "tab"
+        ? tabMenu(open.win.tabs[open.tab]!)
+        : open.level === "move"
+          ? ["新視窗", ...targets.map((t) => t.name)]
+          : ["新群組", ...(opts.groups ?? groupsOf(open.win))];
     const items = names.map((name, i) => {
       const ref = `@${id}:e${i + 1}`;
       refs.set(ref, () => {
-        if (open.level === "tab" && name === "將分頁加入群組") {
-          open.level = "group";
+        if (open.level === "tab" && (name === "將分頁加入群組" || name === "將分頁移到其他視窗")) {
+          open.level = name === "將分頁加入群組" ? "group" : "move";
           return;
         }
+        if (open.level === "move") {
+          // Real Chrome: 「新視窗」 opens a window that agent-desktop cannot read at once.
+          if (name === "新視窗") throw new Error("UI Automation could not resolve a window root");
+          moveTab(open.win, open.tab, targets[i - 1]!.win);
+          menu = null;
+          return;
+        }
+        if (open.level === "group" && name === "新群組") throw new Error("UI Automation could not resolve a window root");
         if (open.level === "tab" && name === "從群組中移除") open.win.tabs[open.tab] = open.win.tabs[open.tab]!.replace(GROUP_NOTE, "");
         if (open.level === "group" && name !== "新群組") open.win.tabs[open.tab] = inGroup(open.win.tabs[open.tab]!, name);
         menu = null;
@@ -149,7 +184,7 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
           .map((w) => ({
             app_name: w.app ?? "chrome.exe",
             id: w.id,
-            title: isChrome(w) ? `${w.tabs[selectedOf(w)]} - Google Chrome` : w.tabs[0] ?? "",
+            title: isChrome(w) ? `${plain(w.tabs[selectedOf(w)] ?? "")} - Google Chrome` : w.tabs[0] ?? "",
             is_focused: w.id === focused,
             minimized: false,
             visible: true,
@@ -182,7 +217,7 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
       }
       case "press":
         assert.equal(args[1], "escape");
-        if (menu?.level === "group") menu.level = "tab";
+        if (menu?.level === "group" || menu?.level === "move") menu.level = "tab";
         else menu = null;
         return { action: "press" };
     }

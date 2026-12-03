@@ -11,8 +11,6 @@ import { defineTool, type BuddyTool } from "./buddy-mcp";
  */
 export type DesktopCommand = (args: string[]) => Promise<unknown>;
 
-/** The part of the clock that the 夥伴分頁 tools use: the time limit and the short waits for a menu. */
-export type Timer = Pick<Clock, "setTimeout" | "clearTimeout">;
 
 /** The texts of zh-TW Chrome that the 夥伴分頁 tools read. Keep them in this one place. */
 export const CHROME_TEXT = {
@@ -23,6 +21,17 @@ export const CHROME_TEXT = {
   addToGroup: "將分頁加入群組",
   /** The item of the tab context menu of a tab in a group that takes the tab out of the group. */
   removeFromGroup: "從群組中移除",
+  /**
+   * The item of the tab context menu that opens a submenu of the other Chrome windows. Only seen with more than one
+   * window; the exact text is not checked on real Chrome yet, so match its start and leave out the new-window item.
+   */
+  moveToWindow: /^將分頁移到/,
+  /** The tab menu item that moves the tab to a new window (the only move item with one Chrome window). */
+  moveToNewWindow: "將分頁移到新視窗",
+  /** The item of the move submenu that opens a new window. */
+  newWindow: /新視窗/,
+  /** The end of a Chrome window title: `<active tab title> - Google Chrome`. */
+  windowTitleEnd: / - Google Chrome$/,
   /**
    * The name of the 夥伴 tab group: the tab group of the live Claude in Chrome session, exactly 「Claude」.
    * A group with a mark in front (「✅Claude」 finished, 「⌛Claude」 waiting) belongs to an old session, and
@@ -39,7 +48,9 @@ export const REASON = {
   noBuddyTab: (title: string) => `Chrome 裡找不到標題有「${title}」的夥伴分頁（在夥伴的分頁群組「${CHROME_TEXT.buddyGroup}」裡）。`,
   teacherGroup: (group: string) => `這個分頁在老師自己的分頁群組「${group}」裡，夥伴不把它移出來。先問老師。`,
   noBounds: "讀不到分頁在螢幕上的位置。",
-  lostTab: "分頁移出群組後，找不到這個分頁。",
+  lostTab: "分頁移動後，找不到這個分頁。",
+  noMove: "Chrome 的分頁選單裡沒有「將分頁移到其他視窗」。",
+  noBuddyWindowItem: "「將分頁移到其他視窗」裡認不出夥伴的分頁群組所在的視窗。",
   noRemove: `Chrome 的分頁選單裡沒有「${CHROME_TEXT.removeFromGroup}」。`,
   noAddToGroup: `Chrome 的分頁選單裡沒有「${CHROME_TEXT.addToGroup}」。`,
   noBuddyGroup: `「${CHROME_TEXT.addToGroup}」裡沒有夥伴的分頁群組（${CHROME_TEXT.buddyGroup}）。先用 tabs_context_mcp 建立夥伴的分頁群組。`,
@@ -111,8 +122,10 @@ export async function showBuddyTab(command: DesktopCommand, title: string): Prom
   throw new Error(REASON.noBuddyTab(title));
 }
 
-/** adopt_tab gives up after this time. */
+/** adopt_tab gives up after this time when the tab and the 夥伴 tab group are in the same Chrome window. */
 export const ADOPT_LIMIT_MS = 5_000;
+/** adopt_tab gives up after this time when it must move the tab to the Chrome window of the 夥伴 tab group. */
+export const ADOPT_MOVE_LIMIT_MS = 8_000;
 
 export interface AdoptResult {
   /** The tab title without Chrome's group note. */
@@ -133,21 +146,23 @@ interface MenuItem {
   ref_id: string;
 }
 
-/** A Chrome menu that adopt_tab opened: the tab context menu, and the group submenu in it. */
-type OpenMenu = "tab menu" | "group submenu";
+/** A Chrome menu that adopt_tab opened: the tab context menu, and a submenu in it (the groups or the windows). */
+type OpenMenu = "tab menu" | "submenu";
 
 /** One run of adopt_tab: the steps, and the menus that are open now. */
 class Adoption {
   /** True after the time limit. Then no new command starts. */
   late = false;
+  /** Called once when the tab must move to another window, before the move. adoptTab gives more time then. */
+  onMove: () => void = () => {};
   /** The Chrome menus that this run opened and that are still open, the outer one first. */
   private openMenus: OpenMenu[] = [];
 
   constructor(
     private readonly command: DesktopCommand,
-    private readonly timer: Timer,
+    private readonly timer: Clock,
     private readonly title: string | undefined,
-    readonly limitMs: number,
+    public limitMs: number,
   ) {}
 
   tooLate = () => new Error(REASON.tooLate(this.limitMs));
@@ -156,14 +171,22 @@ class Adoption {
   private step: DesktopCommand = (args) => (this.late ? Promise.reject(this.tooLate()) : this.command(args));
 
   async run(): Promise<AdoptResult> {
-    const { win, tab } = await this.findTarget();
+    const windows = await chromeWindows(this.step);
+    if (!windows.length) throw new Error(REASON.noChrome);
+    const { win, tab } = await this.findTarget(windows);
     const group = groupOf(tab.name);
     if (group === CHROME_TEXT.buddyGroup) return { title: tabTitle(tab.name), already: true };
     // Only an old group of Claude in Chrome may lose the tab. A group of the teacher's own stays as it is.
     if (group && !isClaudeGroup(group)) throw new Error(REASON.teacherGroup(group));
-    const free = group ? await this.leaveOldGroup(win, tab) : tab;
-    await this.joinBuddyGroup(win, free);
-    return { title: tabTitle(free.name), already: false };
+    // The 「將分頁加入群組」 submenu lists only the groups of the same window. Claude in Chrome can make the
+    // 夥伴 tab group in a new window, so the tab may first have to move there.
+    const buddyWin = await this.findBuddyWindow(windows, win);
+    if (!buddyWin) throw new Error(REASON.noBuddyGroup);
+    if (buddyWin !== win) this.onMove();
+    let current = group ? await this.leaveOldGroup(win, tab) : tab;
+    if (buddyWin !== win) current = await this.moveToWindow(win, current, buddyWin, windows.length);
+    await this.joinBuddyGroup(buddyWin, current);
+    return { title: tabTitle(current.name), already: false };
   }
 
   /** Press Escape once for each menu that is open. A failure here changes nothing for the teacher, so it is ignored. */
@@ -179,9 +202,7 @@ class Adoption {
   }
 
   /** With a title: the first window that has the tab, the front one first. Without: the selected tab of the front window. */
-  private async findTarget(): Promise<{ win: WindowInfo; tab: TabMatch }> {
-    const windows = await chromeWindows(this.step);
-    if (!windows.length) throw new Error(REASON.noChrome);
+  private async findTarget(windows: WindowInfo[]): Promise<{ win: WindowInfo; tab: TabMatch }> {
     for (const win of this.title ? windows : windows.slice(0, 1)) {
       const tab = await this.findTabIn(win);
       if (tab) return { win, tab };
@@ -191,6 +212,34 @@ class Adoption {
 
   private findTabIn(win: WindowInfo): Promise<TabMatch | null> {
     return this.title ? findTab(this.step, win.id, this.title) : selectedTab(this.step, win.id);
+  }
+
+  /** The Chrome window that has the 夥伴 tab group (a tab with the 「Claude」 group note). `first` is searched first. */
+  private async findBuddyWindow(windows: WindowInfo[], first: WindowInfo): Promise<WindowInfo | null> {
+    const note = `屬於「${CHROME_TEXT.buddyGroup}」群組`;
+    for (const win of [first, ...windows.filter((w) => w !== first)]) {
+      const data = (await this.step(["find", "--window-id", win.id, "--role", "tab", "--name", note, "--first"])) as { match?: TabMatch | null };
+      if (data?.match?.ref_id && groupOf(data.match.name) === CHROME_TEXT.buddyGroup) return win;
+    }
+    return null;
+  }
+
+  /** Move the tab to the window `to` with the tab menu. Returns the tab as it is in `to`. */
+  private async moveToWindow(from: WindowInfo, tab: TabMatch, to: WindowInfo, windowCount: number): Promise<TabMatch> {
+    const items = await this.openTabMenu(from, tab);
+    const move = items.find((m) => CHROME_TEXT.moveToWindow.test(m.name) && m.name !== CHROME_TEXT.moveToNewWindow);
+    if (!move) throw new Error(REASON.noMove);
+    await this.step(["click", move.ref_id]);
+    this.openMenus.push("submenu");
+    // Until the submenu opens, the menu that agent-desktop reads is the tab menu.
+    const targets = await this.menuItems((list) => list.length > 0 && !list.some((m) => m.name === move.name));
+    const target = windowItem(targets, to, windowCount);
+    if (!target) throw new Error(REASON.noBuddyWindowItem);
+    await this.step(["click", target.ref_id]);
+    this.openMenus = [];
+    const moved = await findTab(this.step, to.id, tabTitle(tab.name));
+    if (!moved) throw new Error(REASON.lostTab);
+    return moved;
   }
 
   /** Take the tab out of an old Claude group (「✅Claude」, 「⌛Claude」). Returns the tab with its new name. */
@@ -212,7 +261,7 @@ class Adoption {
     const add = items.find((m) => m.name === CHROME_TEXT.addToGroup);
     if (!add) throw new Error(REASON.noAddToGroup);
     await this.step(["click", add.ref_id]);
-    this.openMenus.push("group submenu");
+    this.openMenus.push("submenu");
     // Until the submenu opens, the menu that agent-desktop reads is the tab menu.
     const groups = await this.menuItems((list) => list.length > 0 && !list.some((m) => m.name === CHROME_TEXT.addToGroup));
     // Only the group named exactly 「Claude」. If there are two, the newest is the last one.
@@ -266,22 +315,54 @@ class Adoption {
 }
 
 /**
+ * The item of the move submenu for the window `to`. Chrome names a window by its active tab title (maybe cut with
+ * 「…」), or maybe by its tab count. With only two Chrome windows, the one item that is not a new window is `to`.
+ */
+function windowItem(items: MenuItem[], to: WindowInfo, windowCount: number): MenuItem | null {
+  const others = items.filter((m) => !CHROME_TEXT.newWindow.test(m.name));
+  const active = tabTitle((to.title ?? "").replace(CHROME_TEXT.windowTitleEnd, "")).trim();
+  const byTitle = others.find((m) => {
+    const name = m.name.replace(/…$/, "").trim();
+    return !!active && !!name && (name === active || name.includes(active) || active.startsWith(name));
+  });
+  if (byTitle) return byTitle;
+  return windowCount === 2 && others.length === 1 ? others[0]! : null;
+}
+
+/**
  * Add a Chrome tab to the 夥伴 tab group, so that Claude in Chrome can use it: right-click the tab, click
  * 「將分頁加入群組」, click the 夥伴 tab group. `title` is a part of the tab title; without it, the selected tab of the
  * front Chrome window. Searches the front Chrome window first and stops at the first match.
  * A tab in an old Claude group leaves it first. A tab in a group of the teacher's own is not taken out.
- * Rejects with a short reason, and gives up after `limitMs`.
+ * When the 夥伴 tab group is in another Chrome window, the tab moves there first.
+ * Rejects with a short reason, and gives up after `limitMs` (`moveLimitMs` when the tab must move).
  */
-export async function adoptTab(command: DesktopCommand, timer: Timer, title?: string, limitMs = ADOPT_LIMIT_MS): Promise<AdoptResult> {
-  const adoption = new Adoption(command, timer, title, limitMs);
-  const run = adoption.run();
+export async function adoptTab(
+  command: DesktopCommand,
+  clock: Clock,
+  title?: string,
+  limitMs = ADOPT_LIMIT_MS,
+  moveLimitMs = ADOPT_MOVE_LIMIT_MS,
+): Promise<AdoptResult> {
+  const adoption = new Adoption(command, clock, title, limitMs);
+  const start = clock.now();
   let handle: unknown;
-  const limit = new Promise<never>((_, reject) => {
-    handle = timer.setTimeout(() => {
+  let fail: (err: Error) => void = () => {};
+  const limit = new Promise<never>((_, reject) => (fail = reject));
+  /** Give up `ms` after the start. */
+  const giveUpAt = (ms: number) => {
+    clock.clearTimeout(handle);
+    adoption.limitMs = ms;
+    handle = clock.setTimeout(() => {
       adoption.late = true;
-      reject(adoption.tooLate());
-    }, limitMs);
-  });
+      fail(adoption.tooLate());
+    }, ms - (clock.now() - start));
+  };
+  giveUpAt(limitMs);
+  adoption.onMove = () => {
+    if (!adoption.late) giveUpAt(moveLimitMs);
+  };
+  const run = adoption.run();
   try {
     return await Promise.race([run, limit]);
   } catch (err) {
@@ -294,11 +375,11 @@ export async function adoptTab(command: DesktopCommand, timer: Timer, title?: st
     if (!adoption.late) await close;
     throw err;
   } finally {
-    timer.clearTimeout(handle);
+    clock.clearTimeout(handle);
   }
 }
 
-export function buddyTabTools(command: DesktopCommand, timer: Timer): BuddyTool[] {
+export function buddyTabTools(command: DesktopCommand, clock: Clock): BuddyTool[] {
   return [
     defineTool({
       name: "show_buddy_tab",
@@ -316,13 +397,14 @@ export function buddyTabTools(command: DesktopCommand, timer: Timer): BuddyTool[
       description:
         "Make a tab that the teacher opened a 夥伴分頁: add it to the 夥伴 tab group (the group named exactly Claude), so " +
         "that the Claude in Chrome tools can use it. The login and the half-filled forms of the tab stay. Call " +
-        "tabs_context_mcp before it, so that the group exists. Without a title it takes the selected tab of the front " +
-        "Chrome window. It does not take a tab out of a group of the teacher's own. Done or given up within 5 seconds.",
+        "tabs_context_mcp (createIfEmpty: true) before it, so that the group exists. Without a title it takes the selected " +
+        "tab of the front Chrome window. When the 夥伴 tab group is in another Chrome window, it moves the tab there first. " +
+        "It does not take a tab out of a group of the teacher's own. Done or given up within 5 seconds (8 with a move).",
       inputSchema: {
         title: z.string().min(1).optional().describe("A part of the tab title, for example 法國鬥牛犬. Leave it out for the tab in front"),
       },
       run: async ({ title }) => {
-        const tab = await adoptTab(command, timer, title);
+        const tab = await adoptTab(command, clock, title);
         return tab.already ? `「${tab.title}」已經是夥伴分頁。` : `已加入夥伴分頁「${tab.title}」。`;
       },
     }),
