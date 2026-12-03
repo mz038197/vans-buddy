@@ -74,6 +74,13 @@ export interface AdoptResult {
   already: boolean;
 }
 
+interface Bounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 interface MenuItem {
   name: string;
   ref_id: string;
@@ -141,9 +148,15 @@ export async function adoptTab(command: DesktopCommand, title?: string, limitMs 
     const { win, tab } = found;
     if (CHROME_TEXT.buddyGroup.test(groupOf(tab.name))) return { title: tabTitle(tab.name), already: true };
 
-    // The right-click is physical input, so the Chrome window must be in front.
-    if (!win.is_focused) await step(["focus-window", "--window-id", win.id, "--headed"]);
-    await step(["right-click", tab.ref_id, "--headed"]);
+    // A tab in the tab strip does not take a right-click by ref ("occluded by group"), so right-click its center
+    // with the mouse. That is physical input on the screen, so the Chrome window must be in front.
+    const box = ((await step(["get", tab.ref_id, "--property", "bounds"])) as { value?: Bounds } | null)?.value;
+    if (!box) throw new Error("讀不到分頁在螢幕上的位置。");
+    await step(["focus-window", "--window-id", win.id, "--headed"]);
+    const x = Math.round(box.x + box.width / 2);
+    const y = Math.round(box.y + box.height / 2);
+    // The --xy= form, because a screen left of or above the main screen has negative coordinates.
+    await step(["mouse-click", "--headed", "--button", "right", `--xy=${x},${y}`]);
     menus = 1;
     const add = (await menuItems(step, (items) => items.length > 0)).find((m) => m.name === CHROME_TEXT.addToGroup);
     if (!add) throw new Error(`Chrome 的分頁選單裡沒有「${CHROME_TEXT.addToGroup}」。`);

@@ -8,6 +8,9 @@ interface FakeWindow {
   tabs: string[];
   /** The index of the selected tab. */
   selected: number;
+  /** The screen position of the window. Windows without it lie on top of each other at 0,0. */
+  x?: number;
+  y?: number;
 }
 
 interface FakeOptions {
@@ -32,6 +35,9 @@ function fakeChrome(windows: FakeWindow[], opts: FakeOptions = {}) {
   let menu: { win: FakeWindow; tab: number; level: "tab" | "group" } | null = null;
   const refs = new Map<string, () => void>();
   const log: string[] = [];
+  /** The screen bounds of a tab in the tab strip. */
+  const bounds = (win: FakeWindow, tab: number) => ({ x: (win.x ?? 0) + 10 + tab * 200, y: (win.y ?? 0) + 5, width: 180, height: 40 });
+  const refTabs = new Map<string, { win: FakeWindow; tab: number }>();
   let snap = 0;
   const flag = (args: string[], name: string) => {
     const i = args.indexOf(name);
@@ -96,7 +102,7 @@ function fakeChrome(windows: FakeWindow[], opts: FakeOptions = {}) {
       const toMatch = ({ t, i }: { t: string; i: number }) => {
         const ref = `@${id}:e${i + 1}`;
         refs.set(ref, () => void (win.selected = i));
-        refs.set(`right:${ref}`, () => void (menu = { win, tab: i, level: "tab" }));
+        refTabs.set(ref, { win, tab: i });
         return { name: t, ref_id: ref, role: "tab", states: i === win.selected ? ["selected"] : [] };
       };
       if (args.includes("--last")) return { match: hits.length ? toMatch(hits.at(-1)!) : null, snapshot_id: id };
@@ -104,11 +110,29 @@ function fakeChrome(windows: FakeWindow[], opts: FakeOptions = {}) {
       return { matches: hits.map(toMatch), snapshot_id: id, total_matches: hits.length };
     }
     if (cmd === "right-click") {
-      assert.ok(args.includes("--headed"), "a context menu needs physical input (--headed)");
-      const open = refs.get(`right:${args[1]}`);
-      if (!open) throw new Error("Stored ref does not match any live element");
-      open();
-      return { action: "right-click" };
+      // Real Chrome: a tab in the tab strip does not take a right-click by ref.
+      throw new Error("Target is not actionable: receives_events (occluded by group)");
+    }
+    if (cmd === "get") {
+      const target = refTabs.get(args[1]!);
+      if (!target) throw new Error("Stored ref does not match any live element");
+      assert.equal(flag(args, "--property"), "bounds");
+      return { property: "bounds", value: bounds(target.win, target.tab) };
+    }
+    if (cmd === "mouse-click") {
+      assert.ok(args.includes("--headed"), "mouse-click needs --headed");
+      assert.equal(flag(args, "--button"), "right");
+      const xy = args.find((a) => a.startsWith("--xy="))?.slice(5);
+      assert.ok(xy, "the point is given as --xy=<x>,<y>, so that a negative value works");
+      const [px, py] = xy.split(",").map(Number) as [number, number];
+      // The click lands on the window in front: the focused one, or the first one.
+      const top = windows.find((w) => w.id === focused) ?? windows[0];
+      const tab = top?.tabs.findIndex((_, i) => {
+        const b = bounds(top, i);
+        return px >= b.x && px < b.x + b.width && py >= b.y && py < b.y + b.height;
+      });
+      if (top && tab !== undefined && tab >= 0) menu = { win: top, tab, level: "tab" };
+      return { action: "mouse-click" };
     }
     if (cmd === "click") {
       const target = refs.get(args[1]!);
@@ -186,7 +210,7 @@ test("加入夥伴分頁：分頁已經在夥伴的群組裡時，馬上成功�
   const d = fakeChrome([{ id: "w-1", tabs: ["法國鬥牛犬 - 维基百科 - 屬於「✅Claude」群組"], selected: 0 }]);
   const reply = await adopt(d.command)("鬥牛犬");
   assert.match(reply, /「法國鬥牛犬 - 维基百科」已經是夥伴分頁/);
-  assert.ok(!d.log.some((c) => c.startsWith("right-click")));
+  assert.ok(!d.log.some((c) => c.startsWith("mouse-click")));
 });
 
 test("加入夥伴分頁：有好幾個夥伴的群組時，加進最新的一個（選單裡的最後一個）", async () => {
@@ -203,7 +227,7 @@ test("加入夥伴分頁：沒有 Chrome 視窗時，回傳簡短原因", async 
 test("加入夥伴分頁：找不到分頁時，回傳簡短原因，不按右鍵", async () => {
   const d = fakeChrome([{ id: "w-1", tabs: ["Gmail"], selected: 0 }]);
   await assert.rejects(adopt(d.command)("法國鬥牛犬"), { message: "Chrome 裡找不到標題有「法國鬥牛犬」的分頁。" });
-  assert.ok(!d.log.some((c) => c.startsWith("right-click")));
+  assert.ok(!d.log.some((c) => c.startsWith("mouse-click")));
 });
 
 test("加入夥伴分頁：選單裡沒有夥伴的群組時，說明原因，並關掉打開的選單", async () => {
@@ -220,7 +244,7 @@ test("加入夥伴分頁：分頁選單裡沒有「將分頁加入群組」時�
 });
 
 test("加入夥伴分頁：agent-desktop 一直沒有回應時，在時限內放棄，並說明原因", async () => {
-  const d = fakeChrome([{ id: "w-1", tabs: ["Example Domain"], selected: 0 }], { hang: "right-click" });
+  const d = fakeChrome([{ id: "w-1", tabs: ["Example Domain"], selected: 0 }], { hang: "mouse-click" });
   const start = Date.now();
   await assert.rejects(adoptTab(d.command, undefined, 50), { message: "加入夥伴分頁超過 0.05 秒，放棄了。" });
   assert.ok(Date.now() - start < 1_000);
@@ -240,4 +264,11 @@ test("加入夥伴分頁：工具的時限是 5 秒", async () => {
     globalThis.setTimeout = t.setTimeout;
   }
   assert.equal(limit, 5_000);
+});
+
+test("加入夥伴分頁：Chrome 在左邊的螢幕（座標是負的）時，也在分頁的中心按右鍵", async () => {
+  const d = fakeChrome([{ id: "w-1", tabs: ["Gmail", "Example Domain"], selected: 1, x: -2900, y: -300 }]);
+  await adopt(d.command)();
+  assert.equal(d.tabs("w-1")[1], "Example Domain - 屬於「✅Claude」群組");
+  assert.ok(d.log.includes("mouse-click --headed --button right --xy=-2600,-275"), d.log.join("\n"));
 });
