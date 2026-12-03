@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { AcpAgent, type AcpAgentOptions } from "../main/acp";
+import { AcpAgent, lastChineseLine, type AcpAgentOptions } from "../main/acp";
 import type { AgentProgress } from "../core/ports";
 
 /** Progress that a test does not look at. */
@@ -63,6 +63,14 @@ test("工具呼叫之前的話是旁白：在工具呼叫出現時依順序回�
   });
   assert.equal(reply, "畫好了。");
   assert.deepEqual(events, ["步驟 date", "旁白 正在打開小畫家。", "步驟 open paint", "步驟 click", "旁白 正在畫圖。", "步驟 draw"]);
+});
+
+test("中文的一行可以帶英文名稱；英文的工作筆記帶幾個中文字仍然丟掉", () => {
+  assert.equal(lastChineseLine("我的分頁裡沒有 Example Domain。"), "我的分頁裡沒有 Example Domain。");
+  assert.equal(lastChineseLine("正在用 Microsoft Edge 打開 Google Chrome 說明。"), "正在用 Microsoft Edge 打開 Google Chrome 說明。");
+  assert.equal(lastChineseLine("Now read the 歷史 section heading and following text."), "");
+  assert.equal(lastChineseLine("Resize dialog is Ctrl+W in Paint."), "");
+  assert.equal(lastChineseLine("Now unchecked. Set width and height.\n\n正在輸入寬和高。"), "正在輸入寬和高。");
 });
 
 test("旁白和結果只留中文：英文的工作筆記丟掉；結果只有最後一段", async (t) => {
