@@ -32,9 +32,10 @@ export interface FakeChromeOptions {
   hold?: string;
   /**
    * The 「要移除分頁並刪除群組嗎？」 dialog: "uia" (default) answers find with its buttons; "slow" times out on every
-   * find, as real Chrome did, so only a mouse click on the button works.
+   * find, as real Chrome did, so only a mouse click on the button works. "no-focus": as "slow", and focus-window on the
+   * dialog also fails, as real Chrome did ("Target window did not become foreground"). A mouse click still works.
    */
-  dialog?: "uia" | "slow";
+  dialog?: "uia" | "slow" | "no-focus";
   /** The teacher's clipboard: text, or null for something that is not text (for example a picture). Default: "老師的文字". */
   clipboard?: string | null;
   /** A right-click on a group chip opens no editor (for example Chrome changed). */
@@ -262,7 +263,7 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
         }
         if (flag(args, "--window-id") === DELETE_GROUP_DIALOG.id) {
           if (!dialog) throw new Error("window not found");
-          if (opts.dialog === "slow") throw new Error("UI Automation timed out");
+          if (opts.dialog === "slow" || opts.dialog === "no-focus") throw new Error("UI Automation timed out");
           assert.equal(flag(args, "--role"), "button");
           const id = `s${++snap}`;
           const name = flag(args, "--name");
@@ -293,6 +294,7 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
       }
       case "focus-window": {
         if (flag(args, "--window-id") === DELETE_GROUP_DIALOG.id && dialog) {
+          if (opts.dialog === "no-focus") throw new Error("Target window did not become foreground before headed delivery");
           focused = DELETE_GROUP_DIALOG.id;
           return { focused: true };
         }

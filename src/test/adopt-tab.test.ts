@@ -206,6 +206,13 @@ test("加入夥伴分頁：刪除群組的對話框讀不到按鈕時，用滑�
   assert.ok(d.log.includes(`mouse-click --headed --button left --xy=${b.x + 564},${b.y + 325}`), d.log.join(" | "));
 });
 
+test("加入夥伴分頁：刪除群組的對話框不能拉到前面時，仍然用滑鼠點「刪除群組」", async () => {
+  const d = fakeChrome([{ id: "w-1", tabs: ["Gmail", inGroup("Example Domain", "✅夥伴 14:01"), BUDDY], selected: 1 }], { dialog: "no-focus" });
+  await adopt(d.command)();
+  assert.equal(d.tabs("w-1")[1], inGroup("Example Domain", LIVE));
+  assert.deepEqual(d.dialogClicks, ["刪除群組"]);
+});
+
 test("加入夥伴分頁：分頁在等待中的「⌛Claude」群組裡時，也先移出再加進「Claude」（用標題找）", async () => {
   const d = fakeChrome([{ id: "w-1", tabs: ["Gmail", inGroup("成績單", "⌛Claude"), BUDDY] }]);
   await adopt(d.command)("成績單");

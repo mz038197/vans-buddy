@@ -426,7 +426,12 @@ class Adoption {
     const at = CHROME_TEXT.deleteGroupDialog.deleteAt;
     const x = Math.round(box.x + box.width * at.x);
     const y = Math.round(box.y + box.height * at.y);
-    await this.step(["focus-window", "--window-id", dialog.id, "--headed"]);
+    // Real Chrome sometimes does not let the dialog come to the front, but the dialog is on top and takes the click.
+    try {
+      await this.step(["focus-window", "--window-id", dialog.id, "--headed"]);
+    } catch (err) {
+      if (this.late) throw err;
+    }
     await this.step(["mouse-click", "--headed", "--button", "left", `--xy=${x},${y}`]);
   }
 
