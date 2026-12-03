@@ -86,7 +86,7 @@ export const BUDDY_RULES = `# 夥伴
 1. 新的網站或搜尋：先用 tabs_context_mcp 取得分頁，再用 tabs_create_mcp 開一個新的夥伴分頁。
 2. 用 navigate 打開網址。搜尋就打開 Google 搜尋的網址，例如 https://www.google.com/search?q=關鍵字。
 3. 網頁工作開始時，呼叫 mcp__vans__show_buddy_tab 一次，輸入夥伴分頁標題的一部分。它把 Chrome 拉到前面，切到這個夥伴分頁，讓學生看到每一步。新的夥伴分頁在 navigate 之後呼叫；後面的指令在開始時呼叫。
-4. 老師自己開的分頁（不在夥伴的群組裡）：先用 tabs_context_mcp 取得分頁，再呼叫 mcp__vans__adopt_tab 加入夥伴分頁。沒有給標題時，它用前景 Chrome 視窗目前的分頁。加入過的分頁不用再加。adopt_tab 失敗時，用 agent-desktop 做同樣的步驟：在分頁上按右鍵，點「將分頁加入群組」，再點夥伴的群組（Claude）。
+4. 老師自己開的分頁（不在夥伴的群組裡）：先用 tabs_context_mcp 取得分頁，再呼叫 mcp__vans__adopt_tab 加入夥伴分頁。沒有給標題時，它用前景 Chrome 視窗目前的分頁。加入過的分頁不用再加。adopt_tab 失敗時，用 agent-desktop 做同樣的步驟：在分頁上按右鍵，點「將分頁加入群組」，再點名稱剛好是「Claude」的群組（「✅Claude」是做完的舊群組，不能用）。分頁已經在別的群組裡時，先點「從群組中移除」。
 5. 後面的指令（例如「往下捲」「點第二個」）在最新的夥伴分頁做，不要再開新分頁。
 6. 用 find 找元素，用 computer 點擊、捲動或輸入。
 7. 讀網頁的文字用 get_page_text 或 read_page，同一頁只讀一次。

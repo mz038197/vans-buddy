@@ -15,13 +15,15 @@ export const CHROME_TEXT = {
   app: "chrome.exe",
   /** The note that Chrome adds to the name of a tab in a group, for example ` - 屬於「✅Claude」群組`. */
   groupNote: /\s*-\s*屬於「([^」]*)」群組$/,
-  /** The item of the tab context menu that opens the group submenu. */
+  /** The item of the tab context menu that opens the group submenu. Only a tab in no group has it. */
   addToGroup: "將分頁加入群組",
+  /** The item of the tab context menu of a tab in a group that takes the tab out of the group. */
+  removeFromGroup: "從群組中移除",
   /**
-   * The name of the 夥伴 group: the tab group of Claude in Chrome. Chrome shows it as 「Claude」, with a status mark
-   * in front when a task is done (「✅Claude」).
+   * The name of the 夥伴 group: the tab group of the live Claude in Chrome session, exactly 「Claude」.
+   * A group with a mark in front (「✅Claude」) belongs to a finished session, and Claude in Chrome does not see it.
    */
-  buddyGroup: /^[^\p{L}\p{N}]*Claude$/u,
+  buddyGroup: "Claude",
 } as const;
 
 interface WindowInfo {
@@ -145,27 +147,45 @@ export async function adoptTab(command: DesktopCommand, title?: string, limitMs 
       }
     }
     if (!found) throw new Error(title ? `Chrome 裡找不到標題有「${title}」的分頁。` : "Chrome 裡找不到目前的分頁。");
-    const { win, tab } = found;
-    if (CHROME_TEXT.buddyGroup.test(groupOf(tab.name))) return { title: tabTitle(tab.name), already: true };
+    const { win } = found;
+    let { tab } = found;
+    if (groupOf(tab.name) === CHROME_TEXT.buddyGroup) return { title: tabTitle(tab.name), already: true };
 
-    // A tab in the tab strip does not take a right-click by ref ("occluded by group"), so right-click its center
-    // with the mouse. That is physical input on the screen, so the Chrome window must be in front.
-    const box = ((await step(["get", tab.ref_id, "--property", "bounds"])) as { value?: Bounds } | null)?.value;
-    if (!box) throw new Error("讀不到分頁在螢幕上的位置。");
-    await step(["focus-window", "--window-id", win.id, "--headed"]);
-    const x = Math.round(box.x + box.width / 2);
-    const y = Math.round(box.y + box.height / 2);
-    // The --xy= form, because a screen left of or above the main screen has negative coordinates.
-    await step(["mouse-click", "--headed", "--button", "right", `--xy=${x},${y}`]);
-    menus = 1;
-    const add = (await menuItems(step, (items) => items.length > 0)).find((m) => m.name === CHROME_TEXT.addToGroup);
+    /** Right-click the tab and return the items of its context menu. */
+    const openTabMenu = async (): Promise<MenuItem[]> => {
+      // A tab in the tab strip does not take a right-click by ref ("occluded by group"), so right-click its center
+      // with the mouse. That is physical input on the screen, so the Chrome window must be in front.
+      const box = ((await step(["get", tab.ref_id, "--property", "bounds"])) as { value?: Bounds } | null)?.value;
+      if (!box) throw new Error("讀不到分頁在螢幕上的位置。");
+      await step(["focus-window", "--window-id", win.id, "--headed"]);
+      const x = Math.round(box.x + box.width / 2);
+      const y = Math.round(box.y + box.height / 2);
+      // The --xy= form, because a screen left of or above the main screen has negative coordinates.
+      await step(["mouse-click", "--headed", "--button", "right", `--xy=${x},${y}`]);
+      menus = 1;
+      return menuItems(step, (list) => list.length > 0);
+    };
+
+    let items = await openTabMenu();
+    const remove = items.find((m) => m.name === CHROME_TEXT.removeFromGroup);
+    if (remove && !items.some((m) => m.name === CHROME_TEXT.addToGroup)) {
+      // A tab in another group (for example 「✅Claude」 of a finished session) leaves that group first.
+      await step(["click", remove.ref_id]);
+      menus = 0;
+      // The tab name loses its group note, so find the tab again.
+      const again = title ? await findTab(step, win.id, title) : await selectedTab(step, win.id);
+      if (!again) throw new Error("分頁移出群組後，找不到這個分頁。");
+      tab = again;
+      items = await openTabMenu();
+    }
+    const add = items.find((m) => m.name === CHROME_TEXT.addToGroup);
     if (!add) throw new Error(`Chrome 的分頁選單裡沒有「${CHROME_TEXT.addToGroup}」。`);
     await step(["click", add.ref_id]);
     menus = 2;
     // Until the submenu opens, the menu that agent-desktop reads is the tab menu.
-    const groups = await menuItems(step, (items) => items.length > 0 && !items.some((m) => m.name === CHROME_TEXT.addToGroup));
-    // The newest 夥伴 group is the last one.
-    const group = groups.filter((m) => CHROME_TEXT.buddyGroup.test(m.name)).at(-1);
+    const groups = await menuItems(step, (list) => list.length > 0 && !list.some((m) => m.name === CHROME_TEXT.addToGroup));
+    // Only the group named exactly 「Claude」. If there are two, the newest is the last one.
+    const group = groups.filter((m) => m.name === CHROME_TEXT.buddyGroup).at(-1);
     if (!group) throw new Error(`「${CHROME_TEXT.addToGroup}」裡沒有夥伴的群組（Claude）。先用 tabs_context_mcp 建立夥伴的群組。`);
     await step(["click", group.ref_id]);
     menus = 0;
