@@ -154,5 +154,9 @@ test("指令進行中 hook 程式停止：不打斷指令，指令做完後才�
   await agent.reply("LINE 已打開。");
   await done;
   assert.equal(f.view.state, "error");
+  // The error sentence waits until the result ends: the voice does not cut the result.
+  assert.deepEqual(f.spoken, ["LINE 已打開。"]);
+  f.speech.end();
+  await flush();
   assert.match(f.spoken.join(""), /喚醒鍵/);
 });

@@ -61,3 +61,11 @@ test("ACP 權限請求：工具名稱取自 _meta.claudeCode.toolName，標題�
 test("設定視窗有五個權限開關，包含瀏覽器（Claude in Chrome 透過 ACP 可以用）", () => {
   assert.deepEqual(PERMISSION_SWITCHES.map((s) => s.name), ["commands", "files", "desktop", "browser", "web"]);
 });
+
+test("設定視窗的「瀏覽器」開關也說出它管顯示夥伴分頁和加入夥伴分頁", () => {
+  const browser = PERMISSION_SWITCHES.find((s) => s.name === "browser")!;
+  assert.match(browser.label, /^瀏覽器/);
+  assert.match(browser.label, /Claude in Chrome/);
+  assert.match(browser.label, /顯示夥伴分頁/);
+  assert.match(browser.label, /加入夥伴分頁/);
+});

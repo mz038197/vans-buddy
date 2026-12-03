@@ -3,7 +3,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { PermissionOptionKind } from "../core/permissions";
-import type { AgentPort, AgentStep } from "../core/ports";
+import type { AgentPort, AgentProgress } from "../core/ports";
 
 /** An MCP server for session/new, in the ACP shape. */
 export type McpServer =
@@ -34,6 +34,8 @@ export interface AcpAgentOptions {
   promptContext?: (text: string) => string | null;
   /** Answers session/request_permission. Default: allow once (權限開關 default: all on). */
   onPermission?: PermissionHandler;
+  /** Called with the id of each new session (a new 對話): at start() and at newConversation(). */
+  onSession?: (sessionId: string) => void;
 }
 
 /** JSON-RPC error code of ACP authRequired. */
@@ -41,7 +43,23 @@ const AUTH_REQUIRED = -32000;
 /** Tool calls that are not real steps of a 指令. */
 const HIDDEN_TOOLS = new Set(["ToolSearch"]);
 
-interface Turn { reply: string; onStep: (step: AgentStep) => void }
+/** The result when the model says nothing after its last tool call. */
+export const EMPTY_RESULT = "完成了。";
+
+/**
+ * The last line of the text that is Chinese: it has more Chinese characters than English words.
+ * The model sometimes writes English work notes; the 夥伴 speaks only Chinese. A Chinese line can still
+ * hold English names, such as 「Example Domain」. "" when no line is Chinese.
+ */
+export function lastChineseLine(text: string): string {
+  const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
+  const lines = text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  const chinese = lines.filter((l) => count(l, /\p{Script=Han}/gu) > count(l, /[A-Za-z]+/g));
+  return chinese.at(-1) ?? "";
+}
+
+/** One running prompt. `text`: what the model wrote since the last tool call. */
+interface Turn { text: string; progress: AgentProgress }
 
 export class AcpAgent implements AgentPort {
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -83,25 +101,30 @@ export class AcpAgent implements AgentPort {
       _meta: { claudeCode: { options: { settingSources: ["project", "local"], ...this.opts.claudeOptions?.() } } },
     });
     this.sessionId = result.sessionId as string;
+    this.opts.onSession?.(this.sessionId);
     await this.request("session/set_mode", { sessionId: this.sessionId, modeId: "bypassPermissions" });
   }
 
-  async prompt(text: string, onStep: (step: AgentStep) => void): Promise<string> {
+  /**
+   * Send one 指令. The last Chinese line before a tool call is a 旁白: it goes to progress.onNarration when the tool call arrives.
+   * Resolves with the result: the last Chinese line after the last tool call, or 「完成了。」 when there is none.
+   */
+  async prompt(text: string, progress: AgentProgress): Promise<string> {
     if (!this.sessionId) throw new Error("Claude Code 還沒準備好");
-    const turn: Turn = { reply: "", onStep };
+    const turn: Turn = { text: "", progress };
     this.turn = turn;
     try {
       const note = this.opts.promptContext?.(text);
       const prompt = [{ type: "text", text }, ...(note ? [{ type: "text", text: note }] : [])];
       await this.request("session/prompt", { sessionId: this.sessionId, prompt });
-      return turn.reply;
+      return lastChineseLine(turn.text) || EMPTY_RESULT;
     } finally {
       if (this.turn === turn) this.turn = null;
     }
   }
 
   /**
-   * Stop the running prompt. The open prompt() then resolves (stopReason "cancelled") with the reply so far.
+   * Stop the running prompt. The open prompt() then resolves (stopReason "cancelled") with the text since the last tool call.
    * ACP requires an answer "cancelled" to every open session/request_permission.
    */
   cancel(): void {
@@ -164,10 +187,13 @@ export class AcpAgent implements AgentPort {
     const turn = this.turn;
     if (!turn || params.sessionId !== this.sessionId) return;
     const u = params.update;
-    if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") turn.reply += u.content.text;
+    if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") turn.text += u.content.text;
     if (u.sessionUpdate === "tool_call") {
+      const narration = lastChineseLine(turn.text);
+      turn.text = "";
+      if (narration) turn.progress.onNarration(narration);
       const toolName: string = u._meta?.claudeCode?.toolName ?? u.title ?? "";
-      if (!HIDDEN_TOOLS.has(toolName)) turn.onStep({ title: String(u.title ?? toolName) });
+      if (!HIDDEN_TOOLS.has(toolName)) turn.progress.onStep({ title: String(u.title ?? toolName) });
     }
   }
 

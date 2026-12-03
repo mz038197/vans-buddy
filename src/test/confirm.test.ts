@@ -40,14 +40,14 @@ test("確認點：念出問題、圖案進入確認中；老師說「好」→ �
   assert.equal(f.view.state, "processing");
 });
 
-test("確認點：老師說「不要」→ 回傳不同意，對話框收起，回到處理中", async () => {
+test("確認點：老師說「不要」→ 回傳不同意，問題收起，回到處理中，泡泡再顯示指令", async () => {
   const { f, buddy, say } = await busyBuddy();
   const answer = buddy.askTeacher({ question: "要送出表單嗎？", kind: "confirm" });
   say("不要");
   await answerByVoice(f, buddy);
   assert.deepEqual(await answer, { kind: "disagree", reason: "said" });
   assert.equal(f.view.state, "processing");
-  assert.equal(f.view.bubble, null);
+  assert.equal(f.view.bubble, "幫我填好報名表");
 });
 
 test("確認點：聽不清楚時再問一次，不猜；第二次說「可以」才回傳同意", async () => {

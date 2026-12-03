@@ -8,6 +8,7 @@ import { AcpAgent, type McpServer, type PermissionHandler } from "./acp";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
 import { shortcutContext, wireBuddyMcp } from "./buddy-mcp-wiring";
+import { buddyGroupName, buddyTabTools } from "./buddy-tab";
 import { BUDDY_WINDOW_STYLE } from "./look";
 import { wireLook } from "./look-ipc";
 import { askRulesFile, wirePermissions } from "./permission-ipc";
@@ -17,6 +18,7 @@ import { askTeacherTool } from "./teacher-tools";
 import { RouterTranscriber } from "./transcriber";
 import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog, timed } from "./log";
+import { PageVoice } from "./page-voice";
 import { listOpenWindows } from "./windows";
 import { BUDDY_RULES, ensureWorkspace } from "./workspace";
 
@@ -39,7 +41,8 @@ function start() {
   const apiKeys = new ApiKeyStore(dataDir, safeStorage);
 
   buddyWindow = createBuddyWindow(settings);
-  const send = (channel: string, value: unknown) => buddyWindow?.webContents.send(channel, value);
+  const send = (channel: string, value?: unknown) => buddyWindow?.webContents.send(channel, value);
+  const voice = new PageVoice(send);
 
   const clock: Clock = {
     now: () => Date.now(),
@@ -50,14 +53,23 @@ function start() {
   // The 夥伴 MCP runs in this process. Claude Code gets it at every session/new.
   let vans: McpServer | null = null;
   // ask_teacher (#7) reaches the 夥伴核心. Claude Code calls it only after buddy.start(), so `buddy` exists then.
-  const mcpReady = wireBuddyMcp(settings, [askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) })])
+  // The 夥伴分頁 tools, show_buddy_tab (VC-13) and adopt_tab (VC-14), run fixed agent-desktop steps through the
+  // agent-desktop command port. adopt_tab takes its time limit from the clock. Each 對話 gets its own 夥伴 tab group
+  // name, 「夥伴 時:分」 from the time its ACP session started (ADR-0004).
+  let groupName = buddyGroupName(clock.now());
+  const tabTools = buddyTabTools(desktop.command, clock, () => groupName);
+  const mcpReady = wireBuddyMcp(settings, [askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) }), ...tabTools])
     .then((mcp) => void (vans = mcp.entry()))
     .catch((err) => console.error("夥伴 MCP did not start:", err));
   // agent-desktop (#5) and the 夥伴 MCP (#6) both reach every ACP session.
   const workDir = ensureWorkspace(path.join(dataDir, "work"));
   // 權限開關 (#9): a permission request becomes a 確認點 in the 夥伴核心.
-  const agent = createAgent(workDir, settings, () => [...desktop.mcpServers(), ...(vans ? [vans] : [])], (req) =>
-    buddy.permissionRequest(permissionAsk(req)),
+  const agent = createAgent(
+    workDir,
+    settings,
+    () => [...desktop.mcpServers(), ...(vans ? [vans] : [])],
+    (req) => buddy.permissionRequest(permissionAsk(req)),
+    () => void (groupName = buddyGroupName(clock.now())),
   );
   app.on("will-quit", () => agent.close());
   const log = fileLog(dataDir);
@@ -70,13 +82,16 @@ function start() {
     windows: { list: () => listOpenWindows(() => app.getAppMetrics().map((m) => m.pid)) },
     agent: {
       start: () => timed(log, "agent.start", () => agent.start()),
-      prompt: (text, onStep) => timed(log, "agent.prompt", () => agent.prompt(text, (step) => (log(`step ${step.title}`), onStep(step)))),
+      prompt: (text, progress) =>
+        timed(log, "agent.prompt", () =>
+          agent.prompt(text, { ...progress, onStep: (step) => (log(`step ${step.title}`), progress.onStep(step)) }),
+        ),
       cancel: () => (log("agent.cancel"), agent.cancel()),
       newConversation: () => timed(log, "agent.newConversation", () => agent.newConversation()),
     },
     desktop,
     permissions: askRulesFile(workDir),
-    speech: { speak: (text) => send("buddy:speak", text) },
+    speech: voice,
     view: {
       setState: (s) => (log(`state ${s}`), send("buddy:state", s)),
       showBubble: (text) => send("buddy:bubble", text),
@@ -91,6 +106,7 @@ function start() {
   buddyWindow.webContents.once("did-finish-load", () => void mcpReady.then(() => buddy.start()));
 
   ipcMain.on("buddy:click", () => buddy.click());
+  ipcMain.on("buddy:spoken", (_e, id: number) => voice.ended(id));
   // The page's warnings and errors (for example 麥克風無法使用) go into the log too.
   buddyWindow.webContents.on("console-message", (e) => {
     if (e.level === "warning" || e.level === "error") log(`page ${e.level}: ${e.message}`);
@@ -132,7 +148,13 @@ function start() {
 }
 
 /** Claude Code over ACP: the adapter runs on the Node inside Electron, in the 夥伴 work folder. */
-function createAgent(workDir: string, settings: SettingsStore, mcpServers: () => McpServer[], onPermission: PermissionHandler): AcpAgent {
+function createAgent(
+  workDir: string,
+  settings: SettingsStore,
+  mcpServers: () => McpServer[],
+  onPermission: PermissionHandler,
+  onSession: () => void,
+): AcpAgent {
   const adapterDir = path.dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json"));
   return new AcpAgent({
     command: process.execPath,
@@ -145,6 +167,7 @@ function createAgent(workDir: string, settings: SettingsStore, mcpServers: () =>
     // CHROME_OPTIONS turns on Claude in Chrome (the 瀏覽器 switch).
     claudeOptions: () => ({ disallowedTools: [...DESKTOP_DISALLOWED_TOOLS], ...CHROME_OPTIONS }),
     onPermission,
+    onSession,
     promptContext: shortcutContext(settings),
   });
 }

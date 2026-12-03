@@ -104,9 +104,9 @@ test("指令紀錄：轉錄文字、每一步、時間與結果", async () => {
     {
       text: "把 LINE 關掉",
       startedAt: 1500,
-      steps: [
-        { title: "agent-desktop: desktop_list_windows", at: 2000 },
-        { title: "agent-desktop: desktop_close_window", at: 2700 },
+      entries: [
+        { kind: "step", title: "agent-desktop: desktop_list_windows", at: 2000 },
+        { kind: "step", title: "agent-desktop: desktop_close_window", at: 2700 },
       ],
       finishedAt: 3000,
       result: "LINE 已關掉。",

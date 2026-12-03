@@ -1,8 +1,14 @@
+/** One line of a 指令 in the 指令紀錄: a step (a tool call) or a 旁白. */
+export type CommandEntry =
+  | { kind: "step"; title: string; at: number }
+  | { kind: "narration"; text: string; at: number };
+
 /** One 指令 in the 指令紀錄 of the settings window. Times are clock milliseconds. */
 export interface CommandRecord {
   text: string;
   startedAt: number;
-  steps: { title: string; at: number }[];
+  /** The steps and the 旁白 of the 指令, in the order they came. */
+  entries: CommandEntry[];
   finishedAt?: number;
   result?: string;
   error?: string;
@@ -16,7 +22,7 @@ export class CommandHistory {
   private records: CommandRecord[] = [];
 
   begin(text: string, at: number): CommandRecord {
-    const record: CommandRecord = { text, startedAt: at, steps: [] };
+    const record: CommandRecord = { text, startedAt: at, entries: [] };
     this.records.unshift(record);
     this.records.length = Math.min(this.records.length, HISTORY_SIZE);
     return record;

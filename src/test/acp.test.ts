@@ -4,7 +4,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { AcpAgent, type AcpAgentOptions } from "../main/acp";
+import { AcpAgent, lastChineseLine, type AcpAgentOptions } from "../main/acp";
+import type { AgentProgress } from "../core/ports";
+
+/** Progress that a test does not look at. */
+const ignore: AgentProgress = { onStep: () => {}, onNarration: () => {} };
 
 const FAKE = path.join(__dirname, "fake-acp-agent.js");
 
@@ -43,17 +47,56 @@ test("prompt 回傳完整回覆；工具呼叫變成步驟（不含 ToolSearch�
   t.after(() => agent.close());
   await agent.start();
   const steps: string[] = [];
-  const reply = await agent.prompt("現在幾點", (s) => steps.push(s.title));
+  const reply = await agent.prompt("現在幾點", { ...ignore, onStep: (s) => steps.push(s.title) });
   assert.equal(reply, "你說「現在幾點」，之前說過 0 句。");
   assert.deepEqual(steps, ["date"]);
+});
+
+test("工具呼叫之前的話是旁白：在工具呼叫出現時依順序回報；結果只有最後一次工具呼叫之後的話", async (t) => {
+  const { agent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  const events: string[] = [];
+  const reply = await agent.prompt("畫一張圖（旁白）", {
+    onStep: (s) => events.push(`步驟 ${s.title}`),
+    onNarration: (n) => events.push(`旁白 ${n}`),
+  });
+  assert.equal(reply, "畫好了。");
+  assert.deepEqual(events, ["步驟 date", "旁白 正在打開小畫家。", "步驟 open paint", "步驟 click", "旁白 正在畫圖。", "步驟 draw"]);
+});
+
+test("中文的一行可以帶英文名稱；英文的工作筆記帶幾個中文字仍然丟掉", () => {
+  assert.equal(lastChineseLine("我的分頁裡沒有 Example Domain。"), "我的分頁裡沒有 Example Domain。");
+  assert.equal(lastChineseLine("正在用 Microsoft Edge 打開 Google Chrome 說明。"), "正在用 Microsoft Edge 打開 Google Chrome 說明。");
+  assert.equal(lastChineseLine("Now read the 歷史 section heading and following text."), "");
+  assert.equal(lastChineseLine("Resize dialog is Ctrl+W in Paint."), "");
+  assert.equal(lastChineseLine("Now unchecked. Set width and height.\n\n正在輸入寬和高。"), "正在輸入寬和高。");
+});
+
+test("旁白和結果只留中文：英文的工作筆記丟掉；結果只有最後一段", async (t) => {
+  const { agent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  const narrations: string[] = [];
+  const reply = await agent.prompt("畫一張圖（英文）", { onStep: () => {}, onNarration: (n) => narrations.push(n) });
+  assert.deepEqual(narrations, ["正在打開小畫家。"]);
+  assert.equal(reply, "畫好了。");
+});
+
+test("最後一次工具呼叫之後沒有話時，結果是「完成了。」", async (t) => {
+  const { agent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  const reply = await agent.prompt("畫一張圖（旁白、沒結果）", ignore);
+  assert.equal(reply, "完成了。");
 });
 
 test("連續兩個指令在同一個 session 裡", async (t) => {
   const { agent, sent } = makeAgent();
   t.after(() => agent.close());
   await agent.start();
-  await agent.prompt("打開 LINE", () => {});
-  const second = await agent.prompt("把剛剛那個關掉", () => {});
+  await agent.prompt("打開 LINE", ignore);
+  const second = await agent.prompt("把剛剛那個關掉", ignore);
   assert.equal(second, "你說「把剛剛那個關掉」，之前說過 1 句。");
   const prompts = sent().filter((m) => m.method === "session/prompt");
   assert.deepEqual(prompts.map((m) => m.params.sessionId), [agent.sessionId, agent.sessionId]);
@@ -69,11 +112,22 @@ test("每次啟動都是新的 session", async (t) => {
   assert.notEqual(a.agent.sessionId, b.agent.sessionId);
 });
 
+test("每個新的 session（啟動和開新對話）都通知 onSession，夥伴用它給夥伴的分頁群組取新名稱", async (t) => {
+  const ids: string[] = [];
+  const { agent } = makeAgent("ok", { onSession: (id) => ids.push(id) });
+  t.after(() => agent.close());
+  await agent.start();
+  await agent.newConversation();
+  assert.equal(ids.length, 2);
+  assert.notEqual(ids[0], ids[1]);
+  assert.equal(ids[1], agent.sessionId);
+});
+
 test("權限請求預設回答允許一次（權限開關預設全開）", async (t) => {
   const { agent } = makeAgent();
   t.after(() => agent.close());
   await agent.start();
-  const reply = await agent.prompt("需要權限的事", () => {});
+  const reply = await agent.prompt("需要權限的事", ignore);
   assert.match(reply, /^權限=allow-once。/);
 });
 
@@ -108,8 +162,8 @@ test("promptContext 的附註接在指令後面送出；沒有附註時只送指
   const { agent, sent } = makeAgent("ok", { promptContext: (text) => (text.includes("課程網站") ? "課程網站 → https://example.edu" : null) });
   t.after(() => agent.close());
   await agent.start();
-  await agent.prompt("打開課程網站", () => {});
-  await agent.prompt("把 LINE 關掉", () => {});
+  await agent.prompt("打開課程網站", ignore);
+  await agent.prompt("把 LINE 關掉", ignore);
   const prompts = sent().filter((m) => m.method === "session/prompt").map((m) => m.params.prompt);
   assert.deepEqual(prompts, [
     [{ type: "text", text: "打開課程網站" }, { type: "text", text: "課程網站 → https://example.edu" }],
@@ -121,19 +175,19 @@ test("開新對話：建立新的 session，再關掉舊的；之前的指令不
   const { agent, sent } = makeAgent();
   t.after(() => agent.close());
   await agent.start();
-  await agent.prompt("打開 LINE", () => {});
+  await agent.prompt("打開 LINE", ignore);
   const old = agent.sessionId;
   await agent.newConversation();
   assert.notEqual(agent.sessionId, old);
   assert.deepEqual(sent().find((m) => m.method === "session/close")?.params, { sessionId: old });
-  assert.equal(await agent.prompt("把剛剛那個關掉", () => {}), "你說「把剛剛那個關掉」，之前說過 0 句。");
+  assert.equal(await agent.prompt("把剛剛那個關掉", ignore), "你說「把剛剛那個關掉」，之前說過 0 句。");
 });
 
 test("cancel 送出 session/cancel；prompt 結束並回傳目前為止的回覆", async (t) => {
   const { agent, sent } = makeAgent();
   t.after(() => agent.close());
   await agent.start();
-  const reply = agent.prompt("慢慢做", () => {});
+  const reply = agent.prompt("慢慢做", ignore);
   await new Promise((r) => setTimeout(r, 200));
   agent.cancel();
   assert.equal(await reply, "做到一半");
@@ -145,7 +199,7 @@ test("cancel 時，還沒回答的權限請求回答 cancelled（只回答一次
   const { agent, sent } = makeAgent("ok", { onPermission: () => new Promise((r) => (release = r)) });
   t.after(() => agent.close());
   await agent.start();
-  const reply = agent.prompt("需要權限的事", () => {});
+  const reply = agent.prompt("需要權限的事", ignore);
   await new Promise((r) => setTimeout(r, 200));
   agent.cancel();
   release("allow-once"); // too late: cancel already answered

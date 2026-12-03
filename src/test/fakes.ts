@@ -1,4 +1,4 @@
-import type { AgentStep, BuddyPorts, BuddyState, Clock, OpenWindow, TranscribeRequest } from "../core/ports";
+import type { AgentProgress, BuddyPorts, BuddyState, Clock, OpenWindow, TranscribeRequest } from "../core/ports";
 
 /** A clock that only moves when the test calls advance(). */
 export class FakeClock implements Clock {
@@ -33,7 +33,8 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
   const transcribeCalls: TranscribeRequest[] = [];
   // Default agent: an echo that replies at once, so tests about listening and transcription stay simple.
   const agent = opts.agent ?? new FakeAgent((text) => text);
-  const spoken: string[] = [];
+  const speech = new FakeSpeech();
+  const spoken = speech.spoken;
   const permissionRules: string[][] = [];
   const ports: BuddyPorts = {
     permissions: { apply: (rules) => void permissionRules.push([...rules]) },
@@ -51,7 +52,7 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
     },
     windows: { list: async () => opts.windows ?? [] },
     agent,
-    speech: { speak: (text) => { spoken.push(text); } },
+    speech,
     view: {
       setState: (s) => { view.state = s; },
       showBubble: (text) => { view.bubble = text; },
@@ -59,7 +60,41 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
       playCue: (cue) => log.push(`cue:${cue}`),
     },
   };
-  return { ports, clock, log, view, transcribeCalls, agent, spoken, permissionRules };
+  return { ports, clock, log, view, transcribeCalls, agent, spoken, speech, permissionRules };
+}
+
+/**
+ * The page voice. One sentence sounds at a time. `now` is what the teacher hears now.
+ * `log` keeps "speak:<text>" and "stop" in order. end() lets the current sentence end by itself.
+ */
+export class FakeSpeech {
+  spoken: string[] = [];
+  log: string[] = [];
+  now: string | null = null;
+  private ended: (() => void) | null = null;
+
+  speak(text: string): Promise<void> {
+    this.silence();
+    this.spoken.push(text);
+    this.log.push(`speak:${text}`);
+    this.now = text;
+    return new Promise((resolve) => (this.ended = resolve));
+  }
+  stop(): void {
+    this.log.push("stop");
+    this.silence();
+  }
+  /** The current sentence ends by itself. */
+  end(): void {
+    this.silence();
+  }
+
+  private silence() {
+    this.now = null;
+    const ended = this.ended;
+    this.ended = null;
+    ended?.();
+  }
 }
 
 /**
@@ -74,7 +109,7 @@ export class FakeAgent {
   /** The reply so far: a cancelled prompt resolves with it, like ACP (stopReason "cancelled"). */
   partial = "";
   private startWaiter: { resolve: () => void; reject: (e: Error) => void } | null = null;
-  private promptWaiter: { resolve: (text: string) => void; reject: (e: Error) => void; onStep: (s: AgentStep) => void } | null = null;
+  private promptWaiter: { resolve: (text: string) => void; reject: (e: Error) => void; progress: AgentProgress } | null = null;
 
   constructor(private readonly autoReply?: (text: string) => string) {}
 
@@ -83,10 +118,10 @@ export class FakeAgent {
     if (this.autoReply) return Promise.resolve();
     return new Promise((resolve, reject) => (this.startWaiter = { resolve, reject }));
   }
-  prompt(text: string, onStep: (step: AgentStep) => void): Promise<string> {
+  prompt(text: string, progress: AgentProgress): Promise<string> {
     this.prompts.push(text);
     if (this.autoReply) return Promise.resolve(this.autoReply(text));
-    return new Promise((resolve, reject) => (this.promptWaiter = { resolve, reject, onStep }));
+    return new Promise((resolve, reject) => (this.promptWaiter = { resolve, reject, progress }));
   }
 
   cancel(): void {
@@ -102,7 +137,9 @@ export class FakeAgent {
   /** Settle start(), then let the 夥伴 react. */
   async ready() { this.startWaiter?.resolve(); await flush(); }
   async failStart(message: string) { this.startWaiter?.reject(new Error(message)); await flush(); }
-  step(title: string) { this.promptWaiter?.onStep({ title }); }
+  step(title: string) { this.promptWaiter?.progress.onStep({ title }); }
+  /** A 旁白: text the model wrote before a tool call. */
+  narrate(text: string) { this.promptWaiter?.progress.onNarration(text); }
   async reply(text: string) { this.promptWaiter?.resolve(text); this.promptWaiter = null; await flush(); }
   async fail(message: string) { this.promptWaiter?.reject(new Error(message)); this.promptWaiter = null; await flush(); }
 }

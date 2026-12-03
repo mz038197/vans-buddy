@@ -8,7 +8,7 @@ export interface PermissionSwitches {
   files: boolean;
   /** 操作畫面: agent-desktop. */
   desktop: boolean;
-  /** 瀏覽器: Claude in Chrome. */
+  /** 瀏覽器: Claude in Chrome and the 夥伴分頁 tools. */
   browser: boolean;
   /** 上網: web search, read web pages, open a web address. */
   web: boolean;
@@ -21,7 +21,7 @@ export const PERMISSION_SWITCHES: { name: PermissionSwitch; label: string }[] = 
   { name: "commands", label: "執行指令（Bash、PowerShell）" },
   { name: "files", label: "修改檔案" },
   { name: "desktop", label: "操作畫面（agent-desktop）" },
-  { name: "browser", label: "瀏覽器（Claude in Chrome）" },
+  { name: "browser", label: "瀏覽器（Claude in Chrome、顯示夥伴分頁、加入夥伴分頁）" },
   { name: "web", label: "上網（網路搜尋、讀取網頁）" },
 ];
 
@@ -44,7 +44,8 @@ export const SWITCH_RULES: Record<PermissionSwitch, string[]> = {
   commands: ["Bash", "PowerShell"],
   files: ["Edit", "Write", "NotebookEdit"],
   desktop: ["mcp__agent-desktop"],
-  browser: ["mcp__claude-in-chrome"],
+  // The 夥伴分頁 tools of the 夥伴 MCP drive Chrome too (ADR-0004), so they count as 瀏覽器, not as 操作畫面.
+  browser: ["mcp__claude-in-chrome", "mcp__vans__show_buddy_tab", "mcp__vans__adopt_tab"],
   // The 夥伴 MCP tools that reach the web count as 上網. open_file and find_files stay outside every switch:
   // they only open or find a file on this computer, and none of the five switches in spec #9 covers that.
   web: ["WebSearch", "WebFetch", "mcp__vans__web_search", "mcp__vans__open_url"],

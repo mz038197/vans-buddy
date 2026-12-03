@@ -131,25 +131,6 @@ test("老師說話時指令剛好做完：結果記在紀錄裡；說「繼續�
   assert.equal(agent.cancelCalls, 0);
 });
 
-test("進度：前 2 個工具呼叫不顯示，第 3 個開始顯示在對話框，不念出來", async () => {
-  const { f, agent } = await workingBuddy();
-  agent.step("列出視窗");
-  agent.step("讀取 Chrome");
-  assert.equal(f.view.bubble, "幫我填好報名表");
-  const spokenBefore = f.spoken.length;
-  agent.step("填寫姓名");
-  assert.equal(f.view.bubble, "第 3 步：填寫姓名");
-  agent.step("填寫電話");
-  assert.equal(f.view.bubble, "第 4 步：填寫電話");
-  assert.equal(f.spoken.length, spokenBefore);
-});
-
-test("隱私模式不顯示進度內容", async () => {
-  const { f, agent } = await workingBuddy({ privacyMode: true });
-  for (const t of ["一", "二", "三"]) agent.step(t);
-  assert.equal(f.view.bubble, null);
-});
-
 for (const phrase of ["開新對話", "清除對話。"]) {
   test(`說「${phrase}」：不送給 Claude Code，建立新的對話`, async () => {
     const agent = new FakeAgent((t) => `好：${t}`);

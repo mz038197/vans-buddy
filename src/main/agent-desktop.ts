@@ -79,6 +79,16 @@ export class AgentDesktop {
     if (id) await this.call(["session", "end", id]);
   }
 
+  /**
+   * The agent-desktop command port (DesktopCommand in buddy-tab.ts): run one command outside the session and
+   * return `data` of its JSON envelope. The 夥伴分頁 tools use it. Rejects with a reason the teacher can read.
+   * It is an arrow property, not a method, so that main.ts can pass `desktop.command` as a function and `this` stays bound.
+   */
+  command = (args: string[]): Promise<unknown> => {
+    if (!this.opts.exe) return Promise.reject(new Error("找不到 agent-desktop 程式，請重新安裝夥伴（npm install）。"));
+    return this.call(args);
+  };
+
   /** Run one command and return `data` of its JSON envelope. */
   private async call(args: string[]): Promise<unknown> {
     let result: RunResult;

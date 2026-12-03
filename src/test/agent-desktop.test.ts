@@ -122,3 +122,24 @@ test("CLAUDE.md 寫明工具使用順序與「大視窗先讀骨架」的規則"
   assert.match(rules, /skeleton/);
   assert.match(rules, /root/);
 });
+
+test("指令 port：跑一個 agent-desktop 指令，回傳它的 data；不需要先準備 session", async () => {
+  const windows = [{ app_name: "chrome.exe", id: "w-7", title: "CNN - Google Chrome" }];
+  const r = fakeRunner({ "list-windows": () => ok("list-windows", windows) });
+  const desktop = new AgentDesktop({ exe: EXE, run: r.run, overlay: () => true });
+  assert.deepEqual(await desktop.command(["list-windows", "--app", "chrome.exe"]), windows);
+  assert.deepEqual(r.calls, [["list-windows", "--app", "chrome.exe"]]);
+});
+
+test("指令 port：agent-desktop 回報錯誤時，帶出它的錯誤訊息", async () => {
+  const r = fakeRunner({
+    find: () => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code: "WINDOW_NOT_FOUND", message: "No window with id w-9" } }) }),
+  });
+  const desktop = new AgentDesktop({ exe: EXE, run: r.run, overlay: () => true });
+  await assert.rejects(desktop.command(["find", "--window-id", "w-9"]), /No window with id w-9/);
+});
+
+test("指令 port：找不到 agent-desktop 程式時，說明原因", async () => {
+  const desktop = new AgentDesktop({ exe: null, run: fakeRunner().run, overlay: () => true });
+  await assert.rejects(desktop.command(["list-windows"]), /找不到 agent-desktop/);
+});
