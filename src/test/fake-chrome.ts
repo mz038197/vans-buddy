@@ -204,7 +204,8 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
     const [px, py] = xy.split(",").map(Number) as [number, number];
     if (flag(args, "--button") === "left") {
       assert.ok(dialog, "a left click only on the delete-group dialog");
-      assert.equal(focused, DELETE_GROUP_DIALOG.id, "the dialog is in front for a physical click");
+      // The dialog is always on top, so it takes the click even when focus-window on it failed (real Chrome).
+      if (opts.dialog !== "no-focus") assert.equal(focused, DELETE_GROUP_DIALOG.id, "the tool brings the dialog to the front first");
       const b = DELETE_GROUP_DIALOG.bounds;
       const [rx, ry] = [(px - b.x) / b.width, (py - b.y) / b.height];
       const hit = dialogAreas.find((a) => rx >= a.x[0] && rx < a.x[1] && ry >= a.y[0] && ry < a.y[1]);
