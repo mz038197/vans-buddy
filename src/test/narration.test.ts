@@ -49,7 +49,7 @@ test("第一句旁白之前，泡泡一直顯示指令，超過 5 秒也不收�
   assert.equal(f.view.bubble, "畫一隻貓");
 });
 
-test("確認點結束、指令繼續：泡泡再顯示最新的旁白", async () => {
+test("確認點結束、指令繼續：泡泡顯示老師的回答，不顯示問題前的旁白", async () => {
   const { f, buddy, agent, say } = await workingBuddy();
   agent.narrate("正在填寫表單。");
   agent.narrate("正在檢查內容。");
@@ -58,24 +58,33 @@ test("確認點結束、指令繼續：泡泡再顯示最新的旁白", async ()
   await speak(f, buddy);
   assert.deepEqual(await answer, { kind: "agree" });
   assert.equal(f.view.state, "processing");
-  assert.equal(f.view.bubble, "正在檢查內容。");
+  assert.equal(f.view.bubble, "好");
 });
 
-test("反問結束、指令繼續、還沒有旁白：泡泡再顯示指令", async () => {
+test("反問結束、指令繼續、還沒有旁白：泡泡顯示老師的回答，直到下一句旁白", async () => {
   const { f, buddy, say } = await workingBuddy();
   const answer = buddy.askTeacher({ question: "要畫哪一種貓？", kind: "ask_back" });
   say("橘貓");
   await speak(f, buddy);
   assert.deepEqual(await answer, { kind: "reply", text: "橘貓" });
-  assert.equal(f.view.bubble, "畫一隻貓");
+  assert.equal(f.view.bubble, "橘貓");
   f.clock.advance(6000);
-  assert.equal(f.view.bubble, "畫一隻貓");
+  assert.equal(f.view.bubble, "橘貓");
 });
 
 test("隱私模式：確認點結束後泡泡不顯示指令", async () => {
   const { f, buddy, say } = await workingBuddy({ privacyMode: true });
   const answer = buddy.askTeacher({ question: "要送出嗎？", kind: "confirm" });
   say("好");
+  await speak(f, buddy);
+  await answer;
+  assert.equal(f.view.bubble, null);
+});
+
+test("隱私模式：反問結束後泡泡不顯示老師的回答", async () => {
+  const { f, buddy, say } = await workingBuddy({ privacyMode: true });
+  const answer = buddy.askTeacher({ question: "要畫哪一種貓？", kind: "ask_back" });
+  say("橘貓");
   await speak(f, buddy);
   await answer;
   assert.equal(f.view.bubble, null);
