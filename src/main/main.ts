@@ -8,7 +8,7 @@ import { AcpAgent, type McpServer, type PermissionHandler } from "./acp";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
 import { shortcutContext, wireBuddyMcp } from "./buddy-mcp-wiring";
-import { buddyTabTools } from "./buddy-tab";
+import { buddyGroupName, buddyTabTools } from "./buddy-tab";
 import { BUDDY_WINDOW_STYLE } from "./look";
 import { wireLook } from "./look-ipc";
 import { askRulesFile, wirePermissions } from "./permission-ipc";
@@ -54,15 +54,22 @@ function start() {
   let vans: McpServer | null = null;
   // ask_teacher (#7) reaches the 夥伴核心. Claude Code calls it only after buddy.start(), so `buddy` exists then.
   // The 夥伴分頁 tools, show_buddy_tab (VC-13) and adopt_tab (VC-14), run fixed agent-desktop steps through the
-  // agent-desktop command port. adopt_tab takes its time limit from the clock.
-  const mcpReady = wireBuddyMcp(settings, [askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) }), ...buddyTabTools(desktop.command, clock)])
+  // agent-desktop command port. adopt_tab takes its time limit from the clock. Each 對話 gets its own 夥伴 tab group
+  // name, 「夥伴 時:分」 from the time its ACP session started (ADR-0004).
+  let groupName = buddyGroupName(clock.now());
+  const tabTools = buddyTabTools(desktop.command, clock, () => groupName);
+  const mcpReady = wireBuddyMcp(settings, [askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) }), ...tabTools])
     .then((mcp) => void (vans = mcp.entry()))
     .catch((err) => console.error("夥伴 MCP did not start:", err));
   // agent-desktop (#5) and the 夥伴 MCP (#6) both reach every ACP session.
   const workDir = ensureWorkspace(path.join(dataDir, "work"));
   // 權限開關 (#9): a permission request becomes a 確認點 in the 夥伴核心.
-  const agent = createAgent(workDir, settings, () => [...desktop.mcpServers(), ...(vans ? [vans] : [])], (req) =>
-    buddy.permissionRequest(permissionAsk(req)),
+  const agent = createAgent(
+    workDir,
+    settings,
+    () => [...desktop.mcpServers(), ...(vans ? [vans] : [])],
+    (req) => buddy.permissionRequest(permissionAsk(req)),
+    () => void (groupName = buddyGroupName(clock.now())),
   );
   app.on("will-quit", () => agent.close());
   const log = fileLog(dataDir);
@@ -141,7 +148,13 @@ function start() {
 }
 
 /** Claude Code over ACP: the adapter runs on the Node inside Electron, in the 夥伴 work folder. */
-function createAgent(workDir: string, settings: SettingsStore, mcpServers: () => McpServer[], onPermission: PermissionHandler): AcpAgent {
+function createAgent(
+  workDir: string,
+  settings: SettingsStore,
+  mcpServers: () => McpServer[],
+  onPermission: PermissionHandler,
+  onSession: () => void,
+): AcpAgent {
   const adapterDir = path.dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json"));
   return new AcpAgent({
     command: process.execPath,
@@ -154,6 +167,7 @@ function createAgent(workDir: string, settings: SettingsStore, mcpServers: () =>
     // CHROME_OPTIONS turns on Claude in Chrome (the 瀏覽器 switch).
     claudeOptions: () => ({ disallowedTools: [...DESKTOP_DISALLOWED_TOOLS], ...CHROME_OPTIONS }),
     onPermission,
+    onSession,
     promptContext: shortcutContext(settings),
   });
 }

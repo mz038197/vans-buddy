@@ -35,6 +35,10 @@ export interface FakeChromeOptions {
    * find, as real Chrome did, so only a mouse click on the button works.
    */
   dialog?: "uia" | "slow";
+  /** The teacher's clipboard: text, or null for something that is not text (for example a picture). Default: "老師的文字". */
+  clipboard?: string | null;
+  /** A right-click on a group chip opens no editor (for example Chrome changed). */
+  noEditor?: boolean;
 }
 
 /** The dialog that Chrome opens when 「從群組中移除」 takes the last tab out of its group. */
@@ -77,6 +81,14 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
     if (button !== "不再詢問這個問題") dialog = null;
   };
   /** The dialog area of each control, as parts of the dialog size (from a screenshot of real Chrome). */
+  let clipboard: string | null = opts.clipboard === undefined ? "老師的文字" : opts.clipboard;
+  /**
+   * The group title editor that a right-click on a group chip opens. Its title field has the focus at once, as in
+   * real Chrome. `text` is the field text; Enter gives the group this name.
+   */
+  let editor: { win: FakeWindow; group: string; text: string; all: boolean } | null = null;
+  /** Keys that went to a web page because no editor or menu was open. They must never happen. */
+  const pageKeys: string[] = [];
   const dialogAreas = [
     { name: "不再詢問這個問題", x: [0.03, 0.4], y: [0.55, 0.65] },
     { name: "刪除群組", x: [0.52, 0.72], y: [0.7, 0.85] },
@@ -201,6 +213,15 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
     assert.equal(flag(args, "--button"), "right");
     // The click lands on the window in front: the focused one, or the first one.
     const top = windows.find((w) => w.id === focused) ?? windows[0];
+    // A group chip sits just left of the first tab of its group.
+    for (const group of top ? groupsOf(top) : []) {
+      const first = top!.tabs.findIndex((t) => t.endsWith(`「${group}」群組`));
+      const b = bounds(top!, first);
+      if (px >= b.x - 40 && px < b.x - 10 && py >= b.y && py < b.y + b.height) {
+        if (!opts.noEditor) editor = { win: top!, group, text: group, all: false };
+        return { action: "mouse-click" };
+      }
+    }
     const tab = top?.tabs.findIndex((_, i) => {
       const b = bounds(top, i);
       return px >= b.x && px < b.x + b.width && py >= b.y && py < b.y + b.height;
@@ -233,6 +254,12 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
           .concat(extra as never[]);
       }
       case "find":
+        if (flag(args, "--role") === "textfield") {
+          assert.equal(flag(args, "--name"), "分頁群組標題");
+          const id = `s${++snap}`;
+          const field = editor ? [{ name: "分頁群組標題", ref_id: `@${id}:e1`, role: "textfield", states: ["focused"] }] : [];
+          return answer(args, field, id);
+        }
         if (flag(args, "--window-id") === DELETE_GROUP_DIALOG.id) {
           if (!dialog) throw new Error("window not found");
           if (opts.dialog === "slow") throw new Error("UI Automation timed out");
@@ -274,11 +301,36 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
         focused = win.id;
         return { focused: true };
       }
-      case "press":
-        assert.equal(args[1], "escape");
-        if (menu?.level === "group" || menu?.level === "move") menu.level = "tab";
-        else menu = null;
+      case "press": {
+        const key = args[1]!;
+        if (key === "escape") {
+          if (editor) editor = null;
+          else if (menu?.level === "group" || menu?.level === "move") menu.level = "tab";
+          else menu = null;
+          return { action: "press" };
+        }
+        if (!editor) {
+          pageKeys.push(key);
+          return { action: "press" };
+        }
+        if (key === "ctrl+a") editor.all = true;
+        else if (key === "ctrl+v") {
+          editor.text = (editor.all ? "" : editor.text) + (clipboard ?? "");
+          editor.all = false;
+        } else if (key === "return") {
+          const { win, group, text } = editor;
+          win.tabs = win.tabs.map((t) => (t.endsWith(`「${group}」群組`) ? inGroup(plain(t), text) : t));
+          editor = null;
+        } else throw new Error(`fake editor does not know ${key}`);
         return { action: "press" };
+      }
+      case "clipboard-get":
+        if (clipboard === null) throw new Error("The clipboard has no text");
+        return { format: "text", text: clipboard };
+      case "clipboard-set":
+        if (!args.includes("--headed")) throw new Error("POLICY_DENIED: clipboard-set needs --headed");
+        clipboard = args.at(-1)!;
+        return { action: "clipboard-set" };
     }
     throw new Error(`fake agent-desktop does not know ${args.join(" ")}`);
   };
@@ -293,6 +345,9 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
     },
     menuOpen: () => menu !== null,
     dialogOpen: () => dialog !== null,
+    editorOpen: () => editor !== null,
+    clipboard: () => clipboard,
+    pageKeys,
     dialogClicks,
     focused: () => focused,
     /** Let the held command go on. */

@@ -112,6 +112,17 @@ test("每次啟動都是新的 session", async (t) => {
   assert.notEqual(a.agent.sessionId, b.agent.sessionId);
 });
 
+test("每個新的 session（啟動和開新對話）都通知 onSession，夥伴用它給夥伴的分頁群組取新名稱", async (t) => {
+  const ids: string[] = [];
+  const { agent } = makeAgent("ok", { onSession: (id) => ids.push(id) });
+  t.after(() => agent.close());
+  await agent.start();
+  await agent.newConversation();
+  assert.equal(ids.length, 2);
+  assert.notEqual(ids[0], ids[1]);
+  assert.equal(ids[1], agent.sessionId);
+});
+
 test("權限請求預設回答允許一次（權限開關預設全開）", async (t) => {
   const { agent } = makeAgent();
   t.after(() => agent.close());

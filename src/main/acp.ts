@@ -34,6 +34,8 @@ export interface AcpAgentOptions {
   promptContext?: (text: string) => string | null;
   /** Answers session/request_permission. Default: allow once (權限開關 default: all on). */
   onPermission?: PermissionHandler;
+  /** Called with the id of each new session (a new 對話): at start() and at newConversation(). */
+  onSession?: (sessionId: string) => void;
 }
 
 /** JSON-RPC error code of ACP authRequired. */
@@ -99,6 +101,7 @@ export class AcpAgent implements AgentPort {
       _meta: { claudeCode: { options: { settingSources: ["project", "local"], ...this.opts.claudeOptions?.() } } },
     });
     this.sessionId = result.sessionId as string;
+    this.opts.onSession?.(this.sessionId);
     await this.request("session/set_mode", { sessionId: this.sessionId, modeId: "bypassPermissions" });
   }
 
