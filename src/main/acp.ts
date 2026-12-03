@@ -44,6 +44,17 @@ const HIDDEN_TOOLS = new Set(["ToolSearch"]);
 /** The result when the model says nothing after its last tool call. */
 export const EMPTY_RESULT = "完成了。";
 
+/**
+ * The last line of the text that is Chinese: it has more Chinese characters than Latin letters.
+ * The model sometimes writes English work notes; the 夥伴 speaks only Chinese. "" when no line is Chinese.
+ */
+export function lastChineseLine(text: string): string {
+  const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
+  const lines = text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  const chinese = lines.filter((l) => count(l, /\p{Script=Han}/gu) > count(l, /[A-Za-z]/g));
+  return chinese.at(-1) ?? "";
+}
+
 /** One running prompt. `text`: what the model wrote since the last tool call. */
 interface Turn { text: string; progress: AgentProgress }
 
@@ -91,8 +102,8 @@ export class AcpAgent implements AgentPort {
   }
 
   /**
-   * Send one 指令. Text before a tool call is a 旁白: it goes to progress.onNarration when the tool call arrives.
-   * Resolves with the result: the text after the last tool call, or 「完成了。」 when there is none.
+   * Send one 指令. The last Chinese line before a tool call is a 旁白: it goes to progress.onNarration when the tool call arrives.
+   * Resolves with the result: the last Chinese line after the last tool call, or 「完成了。」 when there is none.
    */
   async prompt(text: string, progress: AgentProgress): Promise<string> {
     if (!this.sessionId) throw new Error("Claude Code 還沒準備好");
@@ -102,7 +113,7 @@ export class AcpAgent implements AgentPort {
       const note = this.opts.promptContext?.(text);
       const prompt = [{ type: "text", text }, ...(note ? [{ type: "text", text: note }] : [])];
       await this.request("session/prompt", { sessionId: this.sessionId, prompt });
-      return turn.text.trim() || EMPTY_RESULT;
+      return lastChineseLine(turn.text) || EMPTY_RESULT;
     } finally {
       if (this.turn === turn) this.turn = null;
     }
@@ -174,7 +185,7 @@ export class AcpAgent implements AgentPort {
     const u = params.update;
     if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") turn.text += u.content.text;
     if (u.sessionUpdate === "tool_call") {
-      const narration = turn.text.trim();
+      const narration = lastChineseLine(turn.text);
       turn.text = "";
       if (narration) turn.progress.onNarration(narration);
       const toolName: string = u._meta?.claudeCode?.toolName ?? u.title ?? "";

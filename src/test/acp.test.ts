@@ -65,6 +65,16 @@ test("工具呼叫之前的話是旁白：在工具呼叫出現時依順序回�
   assert.deepEqual(events, ["步驟 date", "旁白 正在打開小畫家。", "步驟 open paint", "步驟 click", "旁白 正在畫圖。", "步驟 draw"]);
 });
 
+test("旁白和結果只留中文：英文的工作筆記丟掉；結果只有最後一段", async (t) => {
+  const { agent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  const narrations: string[] = [];
+  const reply = await agent.prompt("畫一張圖（英文）", { onStep: () => {}, onNarration: (n) => narrations.push(n) });
+  assert.deepEqual(narrations, ["正在打開小畫家。"]);
+  assert.equal(reply, "畫好了。");
+});
+
 test("最後一次工具呼叫之後沒有話時，結果是「完成了。」", async (t) => {
   const { agent } = makeAgent();
   t.after(() => agent.close());
