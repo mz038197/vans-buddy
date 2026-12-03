@@ -25,8 +25,7 @@ import { BUDDY_RULES, ensureWorkspace } from "./workspace";
 const ROOT = path.join(__dirname, "..", "..");
 const ICON = path.join(ROOT, "assets", "fadou-superhero.png");
 const PRELOAD = path.join(__dirname, "preload.js");
-// The 夥伴 window. It fits the 120 px 夥伴圖案 and the bubble above it (renderer/buddy.css): change them together.
-// The picture is 48px inside the right and bottom edges (buddy.css), so the 聽取中 glow is not cut off.
+// The 夥伴 window. It fits the 120 px 夥伴圖案, the bubble above it and the 聽取中 glow (--inset in renderer/buddy.css): change them together.
 const BUDDY_SIZE = { width: 380, height: 300 };
 
 let buddyWindow: BrowserWindow | null = null;
