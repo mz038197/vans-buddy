@@ -43,6 +43,7 @@ export const BUDDY_RULES = `# 夥伴
 - 要截圖之前，先用 \`desktop_find\` 找畫面上看得到的文字或按鈕名稱。
 - 一個指令最多截圖 2 次。
 - 讀過的區域不要再讀一次。
+- 要讀畫面上一段文字（例如某一段的第一句）時，用 \`desktop_snapshot\` 加 \`root\`，把那個區域只讀一次。同一段文字用 \`desktop_find\` 最多用 2 次。
 
 讀取大視窗（瀏覽器、Office、LINE）時，先讀骨架，再只讀需要的區域：
 

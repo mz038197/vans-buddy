@@ -22,6 +22,11 @@ test("夥伴規則：先用捷徑清單，再用夥伴 MCP 的工具，而且不
   for (const tool of ["open_url", "web_search", "find_files", "open_file"]) assert.match(BUDDY_RULES, new RegExp(`mcp__vans__${tool}`));
 });
 
+test("夥伴規則：讀一段文字時，讀那個區域一次，不要一直用 desktop_find 找", () => {
+  assert.match(BUDDY_RULES, /要讀畫面上一段文字.*desktop_snapshot.*root.*只讀一次/);
+  assert.match(BUDDY_RULES, /desktop_find.*最多用 2 次/);
+});
+
 test("每次啟動都用目前版本的 CLAUDE.md 取代舊的", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "ws-test-"));
   writeFileSync(path.join(dir, "CLAUDE.md"), "舊的規則");
