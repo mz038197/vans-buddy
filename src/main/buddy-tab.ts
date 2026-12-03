@@ -33,6 +33,20 @@ export const CHROME_TEXT = {
   /** The end of a Chrome window title: `<active tab title> - Google Chrome`. */
   windowTitleEnd: / - Google Chrome$/,
   /**
+   * The dialog window that Chrome opens when 「從群組中移除」 takes the last tab out of its group. The tab stays in
+   * the group until a button is chosen. The 夥伴 clicks 「刪除群組」 only for an old Claude group, and never checks
+   * 「不再詢問這個問題」 (the teacher decided this on 2026-12-03, ADR-0004).
+   */
+  deleteGroupDialog: {
+    title: "要移除分頁並刪除群組嗎？",
+    deleteButton: "刪除群組",
+    /**
+     * The center of 「刪除群組」 as parts of the dialog size, from a screenshot of real Chrome (about 924×422).
+     * The dialog's UI Automation tree was too slow to read there, so the tool can click this point instead.
+     */
+    deleteAt: { x: 0.61, y: 0.77 },
+  },
+  /**
    * The name of the 夥伴 tab group: the tab group of the live Claude in Chrome session, exactly 「Claude」.
    * A group with a mark in front (「✅Claude」 finished, 「⌛Claude」 waiting) belongs to an old session, and
    * Claude in Chrome does not see it. Every group name of Claude in Chrome ends in 「Claude」.
@@ -49,6 +63,8 @@ export const REASON = {
   teacherGroup: (group: string) => `這個分頁在老師自己的分頁群組「${group}」裡，夥伴不把它移出來。先問老師。`,
   noBounds: "讀不到分頁在螢幕上的位置。",
   lostTab: "分頁移動後，找不到這個分頁。",
+  stillInGroup: "分頁還在舊的群組裡，沒有移出來。",
+  noDialogBounds: "讀不到「要移除分頁並刪除群組嗎？」視窗的位置。",
   noMove: "Chrome 的分頁選單裡沒有「將分頁移到其他視窗」。",
   noBuddyWindowItem: "「將分頁移到其他視窗」裡認不出夥伴的分頁群組所在的視窗。",
   noRemove: `Chrome 的分頁選單裡沒有「${CHROME_TEXT.removeFromGroup}」。`,
@@ -61,6 +77,8 @@ interface WindowInfo {
   id: string;
   title?: string;
   is_focused?: boolean;
+  /** The screen bounds of the window, when agent-desktop gives them. */
+  bounds?: Bounds;
 }
 interface TabMatch {
   name: string;
@@ -75,7 +93,8 @@ interface TabMatch {
  */
 async function chromeWindows(command: DesktopCommand): Promise<WindowInfo[]> {
   const list = ((await command(["list-windows", "--app", CHROME_TEXT.app])) ?? []) as WindowInfo[];
-  return [...list].sort((a, b) => Number(!!b.is_focused) - Number(!!a.is_focused));
+  // The delete-group dialog is a chrome.exe window too, but it has no tabs.
+  return list.filter((w) => w.title !== CHROME_TEXT.deleteGroupDialog.title).sort((a, b) => Number(!!b.is_focused) - Number(!!a.is_focused));
 }
 
 /** The last tab (the newest) whose title has `title` in it, case ignored. */
@@ -244,15 +263,81 @@ class Adoption {
 
   /** Take the tab out of an old Claude group (「✅Claude」, 「⌛Claude」). Returns the tab with its new name. */
   private async leaveOldGroup(win: WindowInfo, tab: TabMatch): Promise<TabMatch> {
+    // Chrome asks before it takes the last tab out of a group, because the group then goes away.
+    const last = (await this.tabsInGroup(win, groupOf(tab.name))) <= 1;
     const items = await this.openTabMenu(win, tab);
     const remove = items.find((m) => m.name === CHROME_TEXT.removeFromGroup);
     if (!remove) throw new Error(REASON.noRemove);
     await this.step(["click", remove.ref_id]);
     this.openMenus = [];
-    // The tab name loses its group note, so find the tab again.
-    const again = await this.findTabIn(win);
-    if (!again) throw new Error(REASON.lostTab);
-    return again;
+    if (last) await this.deleteOldGroup();
+    return this.freedTab(win);
+  }
+
+  /** The number of tabs of a window in the group `group`. */
+  private async tabsInGroup(win: WindowInfo, group: string): Promise<number> {
+    const note = `屬於「${group}」群組`;
+    const data = (await this.step(["find", "--window-id", win.id, "--role", "tab", "--name", note, "--limit", "0"])) as { matches?: TabMatch[] };
+    return (data?.matches ?? []).filter((t) => groupOf(t.name) === group).length;
+  }
+
+  /**
+   * Answer 「要移除分頁並刪除群組嗎？」 with 「刪除群組」. Only called for an old Claude group. When Chrome does not ask
+   * (the question was turned off before), there is nothing to do.
+   */
+  private async deleteOldGroup(): Promise<void> {
+    const dialog = await this.deleteGroupDialog();
+    if (!dialog) return;
+    if (await this.clickDeleteByName(dialog)) return;
+    await this.clickDeleteByPosition(dialog);
+  }
+
+  /** The delete-group dialog. It opens a moment after the click, so look a few times. */
+  private async deleteGroupDialog(): Promise<WindowInfo | null> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (attempt) await this.pause(100);
+      const list = ((await this.step(["list-windows", "--app", CHROME_TEXT.app])) ?? []) as WindowInfo[];
+      const dialog = list.find((w) => w.title === CHROME_TEXT.deleteGroupDialog.title);
+      if (dialog) return dialog;
+    }
+    return null;
+  }
+
+  /** Click 「刪除群組」 by its name. False when the dialog cannot be read in a short time. */
+  private async clickDeleteByName(dialog: WindowInfo): Promise<boolean> {
+    try {
+      const data = (await this.step([
+        "find", "--window-id", dialog.id, "--role", "button", "--name", CHROME_TEXT.deleteGroupDialog.deleteButton, "--first", "--timeout-ms", "1000",
+      ])) as { match?: TabMatch | null };
+      if (!data?.match?.ref_id) return false;
+      await this.step(["click", data.match.ref_id]);
+      return true;
+    } catch (err) {
+      if (this.late) throw err;
+      return false;
+    }
+  }
+
+  /** Click the 「刪除群組」 point of the dialog with the mouse. The point comes from CHROME_TEXT.deleteGroupDialog. */
+  private async clickDeleteByPosition(dialog: WindowInfo): Promise<void> {
+    const box = dialog.bounds;
+    if (!box) throw new Error(REASON.noDialogBounds);
+    const at = CHROME_TEXT.deleteGroupDialog.deleteAt;
+    const x = Math.round(box.x + box.width * at.x);
+    const y = Math.round(box.y + box.height * at.y);
+    await this.step(["focus-window", "--window-id", dialog.id, "--headed"]);
+    await this.step(["mouse-click", "--headed", "--button", "left", `--xy=${x},${y}`]);
+  }
+
+  /** The tab after 「從群組中移除」: its name loses the group note a moment later, so find it again until it has. */
+  private async freedTab(win: WindowInfo): Promise<TabMatch> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (attempt) await this.pause(100);
+      const tab = await this.findTabIn(win);
+      if (!tab) throw new Error(REASON.lostTab);
+      if (!groupOf(tab.name)) return tab;
+    }
+    throw new Error(REASON.stillInGroup);
   }
 
   /** Click 「將分頁加入群組」 and then the 夥伴 tab group. */

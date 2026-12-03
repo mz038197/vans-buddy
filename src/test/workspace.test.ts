@@ -117,6 +117,13 @@ test("夥伴規則：adopt_tab 之前用 tabs_context_mcp（createIfEmpty: true�
   assert.match(section, /不要點「新群組」/);
 });
 
+test("夥伴規則：退回 agent-desktop 時，只有舊的 Claude 群組可以點「刪除群組」，不勾「不再詢問這個問題」", () => {
+  const section = rulesSection("## 網頁");
+  assert.match(section, /從群組中移除.*要移除分頁並刪除群組嗎？.*刪除群組/);
+  assert.match(section, /不要勾「不再詢問這個問題」/);
+  assert.match(section, /只有舊的 Claude 群組可以這樣刪除/);
+});
+
 test("夥伴規則：捷徑網址和搜尋不再直接用 open_url、web_search", () => {
   const section = rulesSection("## 捷徑清單");
   assert.doesNotMatch(section, /網址用 mcp__vans__open_url/);

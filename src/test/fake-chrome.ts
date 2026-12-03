@@ -30,7 +30,15 @@ export interface FakeChromeOptions {
   hang?: string;
   /** A command that waits until the test calls release(), and then does its work. */
   hold?: string;
+  /**
+   * The 「要移除分頁並刪除群組嗎？」 dialog: "uia" (default) answers find with its buttons; "slow" times out on every
+   * find, as real Chrome did, so only a mouse click on the button works.
+   */
+  dialog?: "uia" | "slow";
 }
+
+/** The dialog that Chrome opens when 「從群組中移除」 takes the last tab out of its group. */
+export const DELETE_GROUP_DIALOG = { id: "dlg-1", title: "要移除分頁並刪除群組嗎？", bounds: { x: 100, y: 200, width: 924, height: 422 } };
 
 /** The name that Chrome gives a tab in a group. */
 export const inGroup = (title: string, group: string) => `${title} - 屬於「${group}」群組`;
@@ -59,6 +67,21 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
   let snap = 0;
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
+  /** The open delete-group dialog: the tab that leaves its group when the teacher (or the tool) clicks 「刪除群組」. */
+  let dialog: { win: FakeWindow; tab: number } | null = null;
+  /** What was clicked in the dialog, for example 「刪除群組」. */
+  const dialogClicks: string[] = [];
+  const answerDialog = (button: string) => {
+    dialogClicks.push(button);
+    if (button === "刪除群組" && dialog) dialog.win.tabs[dialog.tab] = dialog.win.tabs[dialog.tab]!.replace(GROUP_NOTE, "");
+    if (button !== "不再詢問這個問題") dialog = null;
+  };
+  /** The dialog area of each control, as parts of the dialog size (from a screenshot of real Chrome). */
+  const dialogAreas = [
+    { name: "不再詢問這個問題", x: [0.03, 0.4], y: [0.55, 0.65] },
+    { name: "刪除群組", x: [0.52, 0.72], y: [0.7, 0.85] },
+    { name: "取消", x: [0.76, 0.94], y: [0.7, 0.85] },
+  ];
 
   const selectedOf = (win: FakeWindow) => win.selected ?? 0;
   const isChrome = (win: FakeWindow) => (win.app ?? "chrome.exe") === "chrome.exe";
@@ -127,7 +150,13 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
           return;
         }
         if (open.level === "group" && name === "新群組") throw new Error("UI Automation could not resolve a window root");
-        if (open.level === "tab" && name === "從群組中移除") open.win.tabs[open.tab] = open.win.tabs[open.tab]!.replace(GROUP_NOTE, "");
+        if (open.level === "tab" && name === "從群組中移除") {
+          const group = /「([^」]*)」群組$/.exec(open.win.tabs[open.tab]!)?.[1];
+          const inSameGroup = open.win.tabs.filter((t) => t.endsWith(`「${group}」群組`)).length;
+          // The last tab of a group: Chrome asks first, and the tab stays until the dialog is answered.
+          if (inSameGroup === 1) dialog = { win: open.win, tab: open.tab };
+          else open.win.tabs[open.tab] = open.win.tabs[open.tab]!.replace(GROUP_NOTE, "");
+        }
         if (open.level === "group" && name !== "新群組") open.win.tabs[open.tab] = inGroup(open.win.tabs[open.tab]!, name);
         menu = null;
       });
@@ -157,10 +186,19 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
 
   const mouseClick = (args: string[]) => {
     assert.ok(args.includes("--headed"), "mouse-click needs --headed");
-    assert.equal(flag(args, "--button"), "right");
     const xy = args.find((a) => a.startsWith("--xy="))?.slice(5);
     assert.ok(xy, "the point is given as --xy=<x>,<y>, so that a negative value works");
     const [px, py] = xy.split(",").map(Number) as [number, number];
+    if (flag(args, "--button") === "left") {
+      assert.ok(dialog, "a left click only on the delete-group dialog");
+      assert.equal(focused, DELETE_GROUP_DIALOG.id, "the dialog is in front for a physical click");
+      const b = DELETE_GROUP_DIALOG.bounds;
+      const [rx, ry] = [(px - b.x) / b.width, (py - b.y) / b.height];
+      const hit = dialogAreas.find((a) => rx >= a.x[0] && rx < a.x[1] && ry >= a.y[0] && ry < a.y[1]);
+      if (hit) answerDialog(hit.name);
+      return { action: "mouse-click" };
+    }
+    assert.equal(flag(args, "--button"), "right");
     // The click lands on the window in front: the focused one, or the first one.
     const top = windows.find((w) => w.id === focused) ?? windows[0];
     const tab = top?.tabs.findIndex((_, i) => {
@@ -179,6 +217,9 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
     switch (cmd) {
       case "list-windows": {
         const app = flag(args, "--app");
+        const extra = dialog && (!app || app === "chrome.exe")
+          ? [{ app_name: "chrome.exe", id: DELETE_GROUP_DIALOG.id, title: DELETE_GROUP_DIALOG.title, bounds: DELETE_GROUP_DIALOG.bounds, is_focused: focused === DELETE_GROUP_DIALOG.id, minimized: false, visible: true }]
+          : [];
         return windows
           .filter((w) => !app || (w.app ?? "chrome.exe").toLowerCase() === app.toLowerCase())
           .map((w) => ({
@@ -188,9 +229,23 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
             is_focused: w.id === focused,
             minimized: false,
             visible: true,
-          }));
+          }))
+          .concat(extra as never[]);
       }
       case "find":
+        if (flag(args, "--window-id") === DELETE_GROUP_DIALOG.id) {
+          if (!dialog) throw new Error("window not found");
+          if (opts.dialog === "slow") throw new Error("UI Automation timed out");
+          assert.equal(flag(args, "--role"), "button");
+          const id = `s${++snap}`;
+          const name = flag(args, "--name");
+          const buttons = ["刪除群組", "取消"].filter((b) => !name || b.includes(name)).map((b, i) => {
+            const ref = `@${id}:e${i + 1}`;
+            refs.set(ref, () => answerDialog(b));
+            return { name: b, ref_id: ref, role: "button", states: [] };
+          });
+          return answer(args, buttons, id);
+        }
         return flag(args, "--surface") === "menu" ? findMenuItems(args) : findTabs(args);
       case "right-click":
         // Real Chrome: a tab in the tab strip does not take a right-click by ref.
@@ -210,6 +265,10 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
         return { effect: "observed" };
       }
       case "focus-window": {
+        if (flag(args, "--window-id") === DELETE_GROUP_DIALOG.id && dialog) {
+          focused = DELETE_GROUP_DIALOG.id;
+          return { focused: true };
+        }
         const win = windows.find((w) => w.id === flag(args, "--window-id"));
         if (!win) throw new Error("window not found");
         focused = win.id;
@@ -233,6 +292,8 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
       return w.tabs[selectedOf(w)];
     },
     menuOpen: () => menu !== null,
+    dialogOpen: () => dialog !== null,
+    dialogClicks,
     focused: () => focused,
     /** Let the held command go on. */
     release: () => release(),

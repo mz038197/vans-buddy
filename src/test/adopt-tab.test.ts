@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { adoptTab, buddyTabTools, REASON, type DesktopCommand } from "../main/buddy-tab";
-import { fakeChrome, inGroup } from "./fake-chrome";
+import { DELETE_GROUP_DIALOG, fakeChrome, inGroup } from "./fake-chrome";
 import { FakeClock } from "./fakes";
 
 function adopt(command: DesktopCommand, clock = new FakeClock()) {
@@ -152,17 +152,38 @@ test("加入夥伴分頁：Chrome 在左邊的螢幕（座標是負的）時，�
 });
 
 test("加入夥伴分頁：分頁在做完的「✅Claude」群組裡時，先從群組中移除，再加進「Claude」", async () => {
-  const d = fakeChrome([{ id: "w-1", tabs: ["Gmail", inGroup("Example Domain", "✅Claude"), BUDDY], selected: 1 }]);
+  const d = fakeChrome([{ id: "w-1", tabs: ["Gmail", inGroup("Example Domain", "✅Claude"), inGroup("舊的", "✅Claude"), BUDDY], selected: 1 }]);
   const reply = await adopt(d.command)();
   assert.equal(d.tabs("w-1")[1], inGroup("Example Domain", "Claude"));
   assert.match(reply, /已加入夥伴分頁「Example Domain」/);
   assert.equal(d.menuOpen(), false);
+  assert.deepEqual(d.dialogClicks, [], "not the last tab of its group: Chrome does not ask");
+  assert.equal(d.log.filter((c) => c.startsWith("list-windows")).length, 1, "no wait for a dialog");
+});
+
+test("加入夥伴分頁：分頁是舊的「✅Claude」群組的最後一個分頁時，Chrome 問要不要刪除群組，夥伴點「刪除群組」", async () => {
+  const d = fakeChrome([{ id: "w-1", tabs: ["Gmail", inGroup("Example Domain", "✅Claude"), BUDDY], selected: 1 }]);
+  const reply = await adopt(d.command)();
+  assert.match(reply, /已加入夥伴分頁「Example Domain」/);
+  assert.equal(d.tabs("w-1")[1], inGroup("Example Domain", "Claude"));
+  assert.deepEqual(d.dialogClicks, ["刪除群組"], "never 取消, never 「不再詢問這個問題」");
+  assert.equal(d.dialogOpen(), false);
+});
+
+test("加入夥伴分頁：刪除群組的對話框讀不到按鈕時，用滑鼠點「刪除群組」按鈕的位置", async () => {
+  const d = fakeChrome([{ id: "w-1", tabs: ["Gmail", inGroup("Example Domain", "✅Claude"), BUDDY], selected: 1 }], { dialog: "slow" });
+  await adopt(d.command)();
+  assert.equal(d.tabs("w-1")[1], inGroup("Example Domain", "Claude"));
+  assert.deepEqual(d.dialogClicks, ["刪除群組"]);
+  const b = DELETE_GROUP_DIALOG.bounds;
+  assert.ok(d.log.includes(`mouse-click --headed --button left --xy=${b.x + 564},${b.y + 325}`), d.log.join(" | "));
 });
 
 test("加入夥伴分頁：分頁在等待中的「⌛Claude」群組裡時，也先移出再加進「Claude」（用標題找）", async () => {
   const d = fakeChrome([{ id: "w-1", tabs: ["Gmail", inGroup("成績單", "⌛Claude"), BUDDY] }]);
   await adopt(d.command)("成績單");
   assert.equal(d.tabs("w-1")[1], inGroup("成績單", "Claude"));
+  assert.deepEqual(d.dialogClicks, ["刪除群組"]);
 });
 
 test("加入夥伴分頁：分頁在老師自己的分頁群組裡時，不移出來，說明原因，不按右鍵", async () => {
@@ -197,6 +218,8 @@ test("加入夥伴分頁：分頁在別的視窗的「✅Claude」群組裡時�
   assert.deepEqual(d.tabs("w-1"), ["Gmail"]);
   assert.deepEqual(d.tabs("w-2"), ["YouTube"]);
   assert.deepEqual(d.tabs("w-3"), [BUDDY, inGroup("成績單", "Claude")]);
+  assert.deepEqual(d.dialogClicks, ["刪除群組"]);
+  assert.equal(d.dialogOpen(), false);
 });
 
 test("加入夥伴分頁：移動選單只寫「N 個分頁」、但只有一個別的視窗時，選那一個", async () => {
