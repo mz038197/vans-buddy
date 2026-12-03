@@ -21,7 +21,7 @@ export const PERMISSION_SWITCHES: { name: PermissionSwitch; label: string }[] = 
   { name: "commands", label: "執行指令（Bash、PowerShell）" },
   { name: "files", label: "修改檔案" },
   { name: "desktop", label: "操作畫面（agent-desktop）" },
-  { name: "browser", label: "瀏覽器（Claude in Chrome）" },
+  { name: "browser", label: "瀏覽器（Claude in Chrome、顯示夥伴分頁、加入夥伴分頁）" },
   { name: "web", label: "上網（網路搜尋、讀取網頁）" },
 ];
 

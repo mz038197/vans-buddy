@@ -53,8 +53,9 @@ function start() {
   // The 夥伴 MCP runs in this process. Claude Code gets it at every session/new.
   let vans: McpServer | null = null;
   // ask_teacher (#7) reaches the 夥伴核心. Claude Code calls it only after buddy.start(), so `buddy` exists then.
-  // The 夥伴分頁 tools (VC-13) run fixed agent-desktop steps through the agent-desktop command port.
-  const mcpReady = wireBuddyMcp(settings, [askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) }), ...buddyTabTools(desktop.command)])
+  // The 夥伴分頁 tools, show_buddy_tab (VC-13) and adopt_tab (VC-14), run fixed agent-desktop steps through the
+  // agent-desktop command port. adopt_tab takes its time limit from the clock.
+  const mcpReady = wireBuddyMcp(settings, [askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) }), ...buddyTabTools(desktop.command, clock)])
     .then((mcp) => void (vans = mcp.entry()))
     .catch((err) => console.error("夥伴 MCP did not start:", err));
   // agent-desktop (#5) and the 夥伴 MCP (#6) both reach every ACP session.

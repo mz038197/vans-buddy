@@ -93,6 +93,7 @@ test("夥伴規則：網頁工作開始時，先用 mcp__vans__show_buddy_tab �
     "the tool comes before the clicks and reads",
   );
 });
+
 test("夥伴規則：老師自己的分頁先用 mcp__vans__adopt_tab 加入夥伴分頁，失敗才用 agent-desktop 做同樣的步驟", () => {
   const section = rulesSection("## 網頁");
   assert.match(section, /老師自己開的分頁.*mcp__vans__adopt_tab/);
@@ -100,6 +101,13 @@ test("夥伴規則：老師自己的分頁先用 mcp__vans__adopt_tab 加入夥�
   assert.ok(section.indexOf("mcp__vans__adopt_tab") < section.indexOf("用 find 找元素"), "the tab joins before the clicks and reads");
 });
 
+test("夥伴規則：退回 agent-desktop 時，只把舊的 Claude 群組裡的分頁移出來；老師自己的分頁群組不動，先問老師", () => {
+  const section = rulesSection("## 網頁");
+  assert.match(section, /結尾是「Claude」.*✅Claude.*⌛Claude.*從群組中移除/);
+  assert.match(section, /老師自己的分頁群組.*不要.*移出來.*問老師/);
+  assert.match(section, /夥伴的分頁群組/);
+  assert.doesNotMatch(section, /夥伴的群組/, "one name: 夥伴的分頁群組");
+});
 
 test("夥伴規則：捷徑網址和搜尋不再直接用 open_url、web_search", () => {
   const section = rulesSection("## 捷徑清單");
