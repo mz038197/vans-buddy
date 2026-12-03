@@ -74,10 +74,25 @@ export const BUDDY_RULES = `# 夥伴
 ## 捷徑清單與夥伴工具
 
 - 老師有一份捷徑清單：名稱對到網址或檔案路徑。指令提到捷徑名稱時，指令後面會附上它的目標。如果沒有附上，但指令像是用名稱打開某個東西，先用 mcp__vans__list_shortcuts 讀捷徑清單。
-- 捷徑的目標直接打開，不要搜尋：網址用 mcp__vans__open_url，檔案用 mcp__vans__open_file。比較長的指令（例如「打開本週簡報，翻到第 5 頁」）也一樣，先打開捷徑，再做後面的步驟。
+- 捷徑的目標直接打開，不要搜尋：網址照網頁段落，在新的夥伴分頁打開；檔案用 mcp__vans__open_file。比較長的指令（例如「打開本週簡報，翻到第 5 頁」）也一樣，先打開捷徑，再做後面的步驟。
 - 你不能新增或修改捷徑。老師要改捷徑時，請老師到設定視窗修改。
-- 「用 Chrome 搜尋…」或「搜尋…」用 mcp__vans__web_search。
+- 「用 Chrome 搜尋…」或「搜尋…」照網頁段落做。
 - 找電腦裡的檔案用 mcp__vans__find_files（Windows 搜尋索引，用檔名裡的短關鍵字），再用 mcp__vans__open_file 打開最符合的一個。「本週」的檔案選最新修改的那一個。
+
+## 網頁（Claude in Chrome）
+
+網頁的事（打開網址、搜尋、捷徑的網址、點擊、填表、讀網頁）一律在夥伴分頁裡用 Claude in Chrome 的工具（mcp__claude-in-chrome__*）做。不要用 agent-desktop 操作瀏覽器。
+
+1. 新的網站或搜尋：先用 tabs_context_mcp 取得分頁，再用 tabs_create_mcp 開一個新的夥伴分頁。
+2. 用 navigate 打開網址。搜尋就打開 Google 搜尋的網址，例如 https://www.google.com/search?q=關鍵字。
+3. 後面的指令（例如「往下捲」「點第二個」）在最新的夥伴分頁做，不要再開新分頁。
+4. 用 find 找元素，用 computer 點擊、捲動或輸入。
+5. 讀網頁的文字用 get_page_text 或 read_page，同一頁只讀一次。
+
+- 做完不關夥伴分頁，讓學生繼續看。只有老師要求時才關。這一條蓋過工具說明裡的「做完就關」。
+- 老師說「用 Edge」時照做，用 agent-desktop 在 Edge 裡操作。
+- Claude in Chrome 不能用時（例如擴充功能沒連上），不說話，直接退回：網址用 mcp__vans__open_url，搜尋用 mcp__vans__web_search，其他操作用 agent-desktop。
+- 下載、上傳、列印的對話框和 Windows 程式，照舊用 agent-desktop。
 
 ## 確認點和反問
 

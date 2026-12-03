@@ -5,6 +5,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { BUDDY_RULES, ensureWorkspace } from "../main/workspace";
 
+/** One "## " section of the rules, up to the next "## " heading. */
+function rulesSection(heading: string): string {
+  const start = BUDDY_RULES.indexOf(heading);
+  assert.ok(start >= 0, `the rules have a ${heading} section`);
+  const end = BUDDY_RULES.indexOf("\n## ", start + 1);
+  return BUDDY_RULES.slice(start, end < 0 ? undefined : end);
+}
+
 test("夥伴的工作資料夾與 CLAUDE.md 會自動建立", () => {
   const dir = path.join(mkdtempSync(path.join(tmpdir(), "ws-test-")), "work");
   const cwd = ensureWorkspace(dir);
@@ -58,4 +66,27 @@ test("夥伴規則：旁白只用繁體中文、最多 15 字、只在看得出�
   assert.match(section, /看得出來/);
   assert.match(section, /不要重複/);
   assert.match(section, /只要一步.*不說旁白/);
+});
+
+test("夥伴規則：網頁一律在夥伴分頁用 Claude in Chrome 做，open_url 和 web_search 只是退回", () => {
+  const section = rulesSection("## 網頁");
+  assert.match(section, /打開網址.*搜尋.*捷徑.*點擊.*填表.*讀網頁/);
+  assert.match(section, /夥伴分頁/);
+  assert.match(section, /mcp__claude-in-chrome__/);
+  assert.match(section, /不要用 agent-desktop 操作瀏覽器/);
+  assert.match(section, /新的網站或搜尋.*開一個新的夥伴分頁/);
+  assert.match(section, /往下捲.*點第二個.*最新的夥伴分頁/);
+  assert.match(section, /做完不關夥伴分頁.*老師要求.*才關/);
+  assert.match(section, /蓋過.*做完就關/);
+  assert.match(section, /用 Edge.*agent-desktop/);
+  assert.match(section, /Claude in Chrome 不能用時.*不說話.*mcp__vans__open_url.*mcp__vans__web_search.*agent-desktop/);
+  assert.match(section, /只讀一次/);
+  assert.match(section, /下載.*上傳.*列印.*對話框.*Windows 程式.*agent-desktop/);
+});
+
+test("夥伴規則：捷徑網址和搜尋不再直接用 open_url、web_search", () => {
+  const section = rulesSection("## 捷徑清單");
+  assert.doesNotMatch(section, /網址用 mcp__vans__open_url/);
+  assert.doesNotMatch(section, /搜尋…」用 mcp__vans__web_search/);
+  assert.match(section, /網址.*網頁段落/);
 });
