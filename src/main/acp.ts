@@ -45,13 +45,14 @@ const HIDDEN_TOOLS = new Set(["ToolSearch"]);
 export const EMPTY_RESULT = "完成了。";
 
 /**
- * The last line of the text that is Chinese: it has more Chinese characters than Latin letters.
- * The model sometimes writes English work notes; the 夥伴 speaks only Chinese. "" when no line is Chinese.
+ * The last line of the text that is Chinese: it has more Chinese characters than English words.
+ * The model sometimes writes English work notes; the 夥伴 speaks only Chinese. A Chinese line can still
+ * hold English names, such as 「Example Domain」. "" when no line is Chinese.
  */
 export function lastChineseLine(text: string): string {
   const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
   const lines = text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
-  const chinese = lines.filter((l) => count(l, /\p{Script=Han}/gu) > count(l, /[A-Za-z]/g));
+  const chinese = lines.filter((l) => count(l, /\p{Script=Han}/gu) > count(l, /[A-Za-z]+/g));
   return chinese.at(-1) ?? "";
 }
 
