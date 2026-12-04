@@ -103,6 +103,9 @@ export class Buddy {
   private wakeKeyHeld = false;
   private pressAt = 0;
   private pressStartedListening = false;
+  private dictationKeyHeld = false;
+  private dictationPressAt = 0;
+  private dictationPressStarted = false;
   private readonly commands = new CommandHistory();
   private output: OutputOptions = { ...DEFAULT_OUTPUT };
   private asking: OpenQuestion | null = null;
@@ -187,12 +190,40 @@ export class Buddy {
   }
 
   /**
+   * The teacher pressed the 聽寫鍵. The same rules as the 喚醒鍵 (按住說話 or 短按切換), but for 聽寫.
+   * While the 夥伴 listens for a 指令 or waits at a 確認點, the 聽寫鍵 does nothing.
+   */
+  dictationKeyDown(): void {
+    if (this.dictationKeyHeld) return; // auto-repeat while the key is held
+    this.dictationKeyHeld = true;
+    this.dictationPressAt = this.ports.clock.now();
+    this.dictationPressStarted = false;
+    if (this.resting()) {
+      this.startDictation();
+      this.dictationPressStarted = true;
+    } else if (this.state === "dictating") {
+      this.stopListening();
+    }
+  }
+
+  /** The teacher released the 聽寫鍵. */
+  dictationKeyUp(): void {
+    this.dictationKeyHeld = false;
+    const held = this.ports.clock.now() - this.dictationPressAt;
+    if (this.state === "dictating" && this.dictationPressStarted && held > HOLD_TO_TALK_MS) this.stopListening();
+    this.dictationPressStarted = false;
+  }
+
+  /**
    * The recorder heard the teacher speak and then stay quiet for a short time (說完自動結束;
    * the 夥伴 page measures it, see SPEECH_END_SILENCE_MS in renderer/buddy.js).
    * It ends a listening that a click started. A held 喚醒鍵 (按住說話) ends only on release.
    */
   speechEnded(): void {
-    if (this.state === "dictating") return this.stopListening();
+    if (this.state === "dictating") {
+      if (!this.dictationKeyHeld) this.stopListening();
+      return;
+    }
     if (this.state !== "listening" || this.wakeKeyHeld) return;
     this.stopListening();
   }
