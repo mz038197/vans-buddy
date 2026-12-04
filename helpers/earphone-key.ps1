@@ -3,6 +3,8 @@
 # The helper registers a "now playing" SMTC session, so Windows sends the play key of a Bluetooth
 # earphone to it. It reports each SMTC button as a line.
 # The helper exits when stdin closes. Windows removes the session when the process ends.
+# Silence: AirPods send stem presses to Windows only while audio streams to them. So the helper loops a
+# silent WAV on the default output until it exits. If that fails, presses still work while other audio plays.
 #
 # Threads: powershell.exe -File runs the main thread as STA with no message loop, and the main thread
 # waits on stdin. So the SMTC objects live on a dedicated MTA thread, which stays alive (the MTA must
@@ -14,6 +16,8 @@
 $ErrorActionPreference = "Stop"
 $src = @'
 using System;
+using System.IO;
+using System.Media;
 using System.Text;
 using System.Threading;
 using Windows.Media;
@@ -24,6 +28,33 @@ public static class EarphoneKey {
   static readonly ManualResetEvent forever = new ManualResetEvent(false);
   static MediaPlayer player;
   static SystemMediaTransportControls smtc;
+  static SoundPlayer silence; // keep a reference, so the loop does not stop
+
+  // 1 s of 44.1 kHz 16-bit mono PCM, all zero, as a WAV in memory.
+  static byte[] SilentWav() {
+    const int rate = 44100, bytes = rate * 2;
+    var ms = new MemoryStream(44 + bytes);
+    var w = new BinaryWriter(ms);
+    w.Write(Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + bytes);
+    w.Write(Encoding.ASCII.GetBytes("WAVE"));
+    w.Write(Encoding.ASCII.GetBytes("fmt ")); w.Write(16);
+    w.Write((short)1); w.Write((short)1); w.Write(rate); w.Write(rate * 2);
+    w.Write((short)2); w.Write((short)16);
+    w.Write(Encoding.ASCII.GetBytes("data")); w.Write(bytes);
+    w.Write(new byte[bytes]);
+    w.Flush();
+    return ms.ToArray();
+  }
+
+  static void StartSilence() {
+    try {
+      silence = new SoundPlayer(new MemoryStream(SilentWav()));
+      silence.Load();
+      silence.PlayLooping();
+    } catch (Exception ex) {
+      Console.Error.WriteLine("silence failed: " + ex.GetType().FullName + ": " + ex.Message);
+    }
+  }
 
   static void Emit(string s) { lock (outLock) { Console.Out.WriteLine(s); Console.Out.Flush(); } }
 
@@ -56,6 +87,7 @@ public static class EarphoneKey {
 
   public static void Run() {
     Console.OutputEncoding = new UTF8Encoding(false);
+    StartSilence(); // before READY
     var t = new Thread(() => {
       try { Setup(); }
       catch (Exception ex) {
