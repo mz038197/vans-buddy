@@ -166,3 +166,30 @@ test("改喚醒鍵時，聽寫鍵保持不變", async () => {
   await tick();
   assert.deepEqual(h.commands, ["keys 34 33", "keys 116 33"]);
 });
+
+test("按住舊的鍵時改了設定：舊的鍵當作放開，新的鍵下次按下照常算數", async () => {
+  const h = startSource(0x22, 0x21);
+  h.say("READY");
+  await tick();
+  h.say("DOWN 34");
+  h.say("DOWN 33");
+  await tick();
+  h.source.setKey(0x74);
+  h.source.setDictationKey(0x75);
+  h.say("UP 34");
+  h.say("UP 33");
+  h.say("DOWN 116");
+  await tick();
+  assert.deepEqual(h.events, ["down", "dictation down", "up", "dictation up", "down"]);
+});
+
+test("沒有按住時改了設定，不多送放開", async () => {
+  const h = startSource(0x22, 0x21);
+  h.say("READY");
+  h.say("DOWN 34");
+  h.say("UP 34");
+  await tick();
+  h.source.setKey(0x74);
+  h.source.setDictationKey(0x75);
+  assert.deepEqual(h.events, ["down", "up"]);
+});

@@ -34,6 +34,8 @@ export class WakeKeySource {
   private key = 0;
   private dictationKey = 0;
   private detecting = false;
+  /** The swallowed keys that are down now. */
+  private readonly held = new Set<number>();
 
   constructor(launch: () => HelperProcess, private readonly handlers: WakeKeyHandlers) {
     this.helper = new Helper(launch, {
@@ -51,14 +53,16 @@ export class WakeKeySource {
     this.helper.start();
   }
 
-  /** Set the 喚醒鍵. This also ends detect mode. */
+  /** Set the 喚醒鍵. This also ends detect mode. A held old key counts as released: its UP no longer arrives. */
   setKey(vk: number | null): void {
+    if ((vk ?? 0) !== this.key && this.held.delete(this.key)) this.handlers.up();
     this.key = vk ?? 0;
     this.sendKeys();
   }
 
-  /** Set the 聽寫鍵. This also ends detect mode. */
+  /** Set the 聽寫鍵. This also ends detect mode. A held old key counts as released: its UP no longer arrives. */
   setDictationKey(vk: number | null): void {
+    if ((vk ?? 0) !== this.dictationKey && this.held.delete(this.dictationKey)) this.handlers.dictationUp();
     this.dictationKey = vk ?? 0;
     this.sendKeys();
   }
@@ -95,6 +99,8 @@ export class WakeKeySource {
     const vk = Number(m[2]);
     if (m[1] === "SEEN") return this.handlers.seen(vk);
     const down = m[1] === "DOWN";
+    if (down) this.held.add(vk);
+    else this.held.delete(vk);
     if (vk !== 0 && vk === this.key) down ? this.handlers.down() : this.handlers.up();
     else if (vk !== 0 && vk === this.dictationKey) down ? this.handlers.dictationDown() : this.handlers.dictationUp();
   }
