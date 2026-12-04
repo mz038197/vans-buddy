@@ -418,7 +418,7 @@ export class Buddy {
     current.record.entries.push({ kind: "narration", text, at: this.ports.clock.now() });
     current.narration = text;
     if (current.cancelled || this.current !== current) return;
-    if (this.interrupting || this.dictating || this.state !== "processing") return;
+    if (this.teacherFirst() || this.state !== "processing") return;
     this.tell("narration", text, NARRATION_MS);
   }
 
@@ -449,7 +449,15 @@ export class Buddy {
   }
 
   private canInterrupt() {
-    return this.state === "processing" && this.current !== null && !this.interrupting && !this.answering && !this.dictating;
+    return this.state === "processing" && this.current !== null && !this.answering && !this.teacherFirst();
+  }
+
+  /**
+   * The teacher talks to the 夥伴 while a 指令 runs (喚醒鍵 while working), or a 聽寫 runs.
+   * That comes first: the 旁白, the questions and a new interruption of the 指令 wait for it.
+   */
+  private teacherFirst() {
+    return this.interrupting || this.dictating;
   }
 
   /** The teacher pressed the 喚醒鍵 while a 指令 runs: listen. The 指令 goes on meanwhile. */
@@ -539,7 +547,7 @@ export class Buddy {
       this.waitingQuestions.push({ question, resolve });
       // While the teacher speaks to the 夥伴 (喚醒鍵 while working), the question waits for that first.
       // 聽寫 also comes first: the question waits until the paste or the failure.
-      if (!this.asking && !this.interrupting && !this.dictating) this.nextQuestion();
+      if (!this.asking && !this.teacherFirst()) this.nextQuestion();
     });
   }
 
