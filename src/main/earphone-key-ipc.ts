@@ -4,11 +4,11 @@ import { app, ipcMain } from "electron";
 import path from "node:path";
 import type { Buddy } from "../core/buddy";
 import { launchHookHelper } from "./wake-key";
-import { MediaKeySource } from "./media-key";
+import { EarphoneKeySource } from "./earphone-key";
 import type { SettingsStore } from "./settings";
 
-export function wireEarphoneKey(root: string, buddy: Buddy, settings: SettingsStore): MediaKeySource {
-  const source = new MediaKeySource(launchHookHelper(path.join(root, "helpers", "earphone-key.ps1")), {
+export function wireEarphoneKey(root: string, buddy: Buddy, settings: SettingsStore): EarphoneKeySource {
+  const source = new EarphoneKeySource(launchHookHelper(path.join(root, "helpers", "earphone-key.ps1")), {
     pressed: () => buddy.click(),
     exited: (code) => {
       console.error(`earphone-key helper exited (${code}); the 耳機鍵 does not work until the 夥伴 restarts`);

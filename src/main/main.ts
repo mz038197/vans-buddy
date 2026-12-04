@@ -10,7 +10,7 @@ import { wireAgentDesktop } from "./agent-desktop-ipc";
 import { shortcutContext, wireBuddyMcp } from "./buddy-mcp-wiring";
 import { buddyGroupName, buddyTabTools } from "./buddy-tab";
 import { BUDDY_WINDOW_STYLE } from "./look";
-import { wireEarphoneKey } from "./media-key-ipc";
+import { wireEarphoneKey } from "./earphone-key-ipc";
 import { wireLook } from "./look-ipc";
 import { askRulesFile, wirePermissions } from "./permission-ipc";
 import { CHROME_OPTIONS, permissionAsk } from "./permission-settings";

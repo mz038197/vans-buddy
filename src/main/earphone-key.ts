@@ -10,18 +10,18 @@
 import { createInterface } from "node:readline";
 import type { HookProcess } from "./wake-key";
 
-export interface MediaKeyHandlers {
+export interface EarphoneKeyHandlers {
   /** One press of the 耳機鍵 (PLAY or PAUSE). */
   pressed(): void;
   /** The helper stopped without stop(). */
   exited?(code: number | null): void;
 }
 
-export class MediaKeySource {
+export class EarphoneKeySource {
   private proc: HookProcess | null = null;
   private isReady = false;
 
-  constructor(private readonly launch: () => HookProcess, private readonly handlers: MediaKeyHandlers) {}
+  constructor(private readonly launch: () => HookProcess, private readonly handlers: EarphoneKeyHandlers) {}
 
   /** True after the helper said READY, until it stops. */
   get ready(): boolean {

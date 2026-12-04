@@ -1,4 +1,4 @@
-# Earphone key source for Vans Buddy. Started by src/main/media-key.ts. See the line protocol there.
+# Earphone key source for Vans Buddy. Started by src/main/earphone-key.ts. See the line protocol there.
 # Keep this file ASCII only: Windows PowerShell 5.1 reads a UTF-8 file without a BOM as ANSI.
 # The helper registers a "now playing" SMTC session, so Windows sends the play key of a Bluetooth
 # earphone to it. It reports each SMTC button as a line.

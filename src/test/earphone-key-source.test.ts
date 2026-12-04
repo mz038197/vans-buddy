@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { MediaKeySource } from "../main/media-key";
+import { EarphoneKeySource } from "../main/earphone-key";
 import { SettingsStore } from "../main/settings";
 import type { HookProcess } from "../main/wake-key";
 
@@ -38,7 +38,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 function startSource() {
   const helpers: ReturnType<typeof fakeHelper>[] = [];
   const events: string[] = [];
-  const source = new MediaKeySource(
+  const source = new EarphoneKeySource(
     () => {
       const h = fakeHelper();
       helpers.push(h);
