@@ -1,6 +1,7 @@
 # Wake key source for Vans Buddy. Started by src/main/wake-key.ts. See the line protocol there.
 # Keep this file ASCII only: Windows PowerShell 5.1 reads a UTF-8 file without a BOM as ANSI.
-# A low-level keyboard hook (WH_KEYBOARD_LL) swallows the wake key and reports its down and up.
+# A low-level keyboard hook (WH_KEYBOARD_LL) swallows two keys, the wake key and the dictation key,
+# and reports the down and up of each one with its virtual-key code.
 # In detect mode it also reports other keys (it does not swallow them).
 # The helper exits when stdin closes. Windows removes the hook when the process ends.
 $ErrorActionPreference = "Stop"
@@ -22,6 +23,7 @@ public static class WakeKeyHook {
   static HookProc proc;
   static IntPtr hook = IntPtr.Zero;
   static volatile int wakeKey = 0;
+  static volatile int dictationKey = 0;
   static volatile bool detecting = false;
   static readonly object outLock = new object();
 
@@ -34,9 +36,10 @@ public static class WakeKeyHook {
       bool down = msg == 0x100 || msg == 0x104, up = msg == 0x101 || msg == 0x105;
       bool injected = (k.flags & 0x10) != 0;
       if (!injected) {
-        if (wakeKey != 0 && (int)k.vk == wakeKey) {
+        int vk = (int)k.vk;
+        if ((wakeKey != 0 && vk == wakeKey) || (dictationKey != 0 && vk == dictationKey)) {
           if (down) Emit("DOWN " + k.vk); else if (up) Emit("UP " + k.vk);
-          return (IntPtr)1; // swallow: other programs never see the wake key
+          return (IntPtr)1; // swallow: other programs never see the wake key or the dictation key
         }
         if (detecting && down) Emit("SEEN " + k.vk);
       }
@@ -57,10 +60,9 @@ public static class WakeKeyHook {
     string line;
     while ((line = Console.In.ReadLine()) != null) {
       var p = line.Trim().Split(' ');
-      if (p.Length != 2) continue;
-      int v;
-      if (p[0] == "key" && int.TryParse(p[1], out v)) wakeKey = v;
-      else if (p[0] == "detect") detecting = p[1] == "1";
+      int w, d;
+      if (p.Length == 3 && p[0] == "keys" && int.TryParse(p[1], out w) && int.TryParse(p[2], out d)) { wakeKey = w; dictationKey = d; }
+      else if (p.Length == 2 && p[0] == "detect") detecting = p[1] == "1";
     }
     if (hook != IntPtr.Zero) UnhookWindowsHookEx(hook);
     Environment.Exit(0);
