@@ -10,6 +10,7 @@ import { wireAgentDesktop } from "./agent-desktop-ipc";
 import { shortcutContext, wireBuddyMcp } from "./buddy-mcp-wiring";
 import { buddyGroupName, buddyTabTools } from "./buddy-tab";
 import { BUDDY_WINDOW_STYLE } from "./look";
+import { wireEarphoneKey } from "./media-key-ipc";
 import { wireLook } from "./look-ipc";
 import { askRulesFile, wirePermissions } from "./permission-ipc";
 import { CHROME_OPTIONS, permissionAsk } from "./permission-settings";
@@ -101,6 +102,7 @@ function start() {
   };
   const buddy = new Buddy(ports);
   wireWakeKey(ROOT, buddy, settings);
+  wireEarphoneKey(ROOT, buddy, settings);
   wirePermissions(settings, buddy);
   // Start Claude Code when the page can show the 準備中 state.
   buddyWindow.webContents.once("did-finish-load", () => void mcpReady.then(() => buddy.start()));
