@@ -2,7 +2,7 @@
 
 夥伴的所有資料都放在 `~/.vansbuddy`（老師在 2026-12-04 決定），讓老師只要記得一個地方。最上層放老師會碰到的檔案：`settings.json`、`api-key.bin`、`buddy.log`。Claude Code 的工作資料夾是 `~/.vansbuddy/workspace`，Electron 的快取和內部資料（`userData`）在 `~/.vansbuddy/electron`。位置固定，不能用設定或環境變數改。
 
-工作資料夾不是 repo 根目錄。repo 根目錄的 `CLAUDE.md`、`AGENTS.md` 和 `.claude/skills` 是給開發夥伴的 agent 用的。夥伴用 bypassPermissions 執行 Claude Code，cwd 在 repo 裡，它就會把開發規則當成自己的規則，也能直接改原始碼。安裝到教室電腦後，也沒有 repo。
+工作資料夾不是 repo 根目錄。repo 根目錄的 `CLAUDE.md`、`AGENTS.md` 和 `.claude/skills` 是給開發夥伴的 agent 用的。夥伴用 bypassPermissions 執行 Claude Code。如果 cwd 在 repo 裡，它會把開發規則當成自己的規則。它也能直接改原始碼。安裝到教室電腦後，也沒有 repo。
 
 `workspace/.claude/skills` 放老師的技能，由老師直接管理。資料夾不存在時，app 在啟動時建立一個空的資料夾，但不寫入也不覆寫裡面的檔案。`workspace/CLAUDE.md` 由 app 管理，每次啟動都覆寫。
 

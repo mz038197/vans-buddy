@@ -1,6 +1,6 @@
 // Electron shell: wires the 夥伴核心 (src/core) to the real windows, tray, microphone and router.
 // No behaviour lives here. Behaviour belongs in src/core/buddy.ts.
-import { app, BrowserWindow, ipcMain, nativeImage, safeStorage, screen, Tray } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, safeStorage, screen, Tray } from "electron";
 import { homedir } from "node:os";
 import path from "node:path";
 import { Buddy } from "../core/buddy";
@@ -22,7 +22,7 @@ import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog, timed } from "./log";
 import { PageVoice } from "./page-voice";
 import { listOpenWindows } from "./windows";
-import { ensureBuddyFolder } from "./buddy-folder";
+import { buddyFolderPaths, ensureBuddyFolder } from "./buddy-folder";
 
 const ROOT = path.join(__dirname, "..", "..");
 const ICON = path.join(ROOT, "assets", "fadou-superhero.png");
@@ -36,16 +36,25 @@ let tray: Tray | null = null;
 
 // The 夥伴資料夾 (ADR 0005). userData moves before the single instance lock, because the lock uses userData.
 // Read Electron's default userData first: it is the old data location, where the old settings.json is.
-const folder = ensureBuddyFolder({ home: homedir(), oldUserData: app.getPath("userData") });
+// Only paths are set here. The disk work runs in start, after the lock, so a second instance writes nothing.
+const folder = buddyFolderPaths(homedir());
+const oldUserData = app.getPath("userData");
 app.setPath("userData", folder.electron);
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else app.whenReady().then(start);
 
 function start() {
-  const dataDir = folder.root;
-  const settings = new SettingsStore(dataDir);
-  const apiKeys = new ApiKeyStore(dataDir, safeStorage);
+  let copyError: Error | undefined;
+  try {
+    copyError = ensureBuddyFolder(folder, oldUserData);
+  } catch (err) {
+    dialog.showErrorBox("夥伴無法啟動", `夥伴無法建立資料夾 ${folder.root}。\n${(err as Error).message}`);
+    app.quit();
+    return;
+  }
+  const settings = new SettingsStore(folder.root);
+  const apiKeys = new ApiKeyStore(folder.root, safeStorage);
 
   buddyWindow = createBuddyWindow(settings);
   const send = (channel: string, value?: unknown) => buddyWindow?.webContents.send(channel, value);
@@ -69,18 +78,18 @@ function start() {
     .then((mcp) => void (vans = mcp.entry()))
     .catch((err) => console.error("夥伴 MCP did not start:", err));
   // agent-desktop (#5) and the 夥伴 MCP (#6) both reach every ACP session.
-  const workDir = folder.workspace;
   // 權限開關 (#9): a permission request becomes a 確認點 in the 夥伴核心.
   const agent = createAgent(
-    workDir,
+    folder.workspace,
     settings,
     () => [...desktop.mcpServers(), ...(vans ? [vans] : [])],
     (req) => buddy.permissionRequest(permissionAsk(req)),
     () => void (groupName = buddyGroupName(clock.now())),
   );
   app.on("will-quit", () => agent.close());
-  const log = fileLog(dataDir);
+  const log = fileLog(folder.root);
   log("夥伴 started");
+  if (copyError) log(`old settings.json not copied: ${copyError.message}`);
   const transcriber = new RouterTranscriber({ apiKey: () => apiKeys.get() });
   // The page reports when the microphone of the current listening opens or fails (buddy:mic-ready, buddy:mic-failed).
   let microphone: MicrophoneEvents | null = null;
@@ -105,7 +114,7 @@ function start() {
       newConversation: () => timed(log, "agent.newConversation", () => agent.newConversation()),
     },
     desktop,
-    permissions: askRulesFile(workDir),
+    permissions: askRulesFile(folder.workspace),
     speech: voice,
     view: {
       setState: (s) => (log(`state ${s}`), send("buddy:state", s)),
@@ -172,7 +181,7 @@ function start() {
   });
 }
 
-/** Claude Code over ACP: the adapter runs on the Node inside Electron, in the 夥伴 work folder. */
+/** Claude Code over ACP: the adapter runs on the Node inside Electron, in the 工作資料夾 of the 夥伴. */
 function createAgent(
   workDir: string,
   settings: SettingsStore,
