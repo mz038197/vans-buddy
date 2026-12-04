@@ -22,7 +22,7 @@ export interface AcpAgentOptions {
   /** For example [".../claude-agent-acp/dist/index.js"]. */
   args: string[];
   env?: NodeJS.ProcessEnv;
-  /** The 夥伴 work folder: the cwd of Claude Code. It must exist. */
+  /** The 夥伴 工作資料夾: the cwd of Claude Code. It must exist. */
   cwd: string;
   /** MCP servers for each new session (agent-desktop #5, 夥伴 MCP #6). Called at every session/new. */
   mcpServers?: () => McpServer[];
