@@ -52,3 +52,33 @@ test("耳機鍵停止運作後，喚醒鍵和點夥伴圖案仍然可以開始�
   other.click();
   assert.equal(g.view.state, "listening");
 });
+
+test("指令進行中喚醒鍵和耳機鍵都停止運作：回到待機後，兩個原因都顯示並念出", async () => {
+  const agent = new FakeAgent();
+  const f = makeFakes({ transcript: "打開 LINE", agent });
+  const buddy = new Buddy(f.ports);
+  const started = buddy.start();
+  await agent.ready();
+  await started;
+  buddy.click();
+  f.clock.advance(1500);
+  buddy.click();
+  const done = buddy.recorded(audio());
+  await flush();
+  buddy.wakeKeyLost();
+  buddy.earphoneKeyLost();
+  await agent.reply("LINE 已打開。");
+  await done;
+  f.speech.end();
+  await flush();
+  assert.equal(f.view.state, "error");
+  assert.equal(f.view.bubble, "喚醒鍵停止運作了，請重新啟動夥伴。");
+  f.clock.advance(10000);
+  f.speech.end();
+  await flush();
+  assert.equal(f.view.state, "error");
+  assert.equal(f.view.bubble, "耳機鍵停止運作了，請重新啟動夥伴。");
+  assert.deepEqual(f.spoken, ["LINE 已打開。", "喚醒鍵停止運作了，請重新啟動夥伴。", "耳機鍵停止運作了，請重新啟動夥伴。"]);
+  f.clock.advance(10000);
+  assert.equal(f.view.state, "idle");
+});

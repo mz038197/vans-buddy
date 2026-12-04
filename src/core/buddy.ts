@@ -95,8 +95,8 @@ export class Buddy {
   /** The current listening (and its transcription) is the teacher's word while a 指令 runs. */
   private interrupting = false;
   private switches: PermissionSwitches = { ...DEFAULT_PERMISSION_SWITCHES };
-  /** The 喚醒鍵 or 耳機鍵 error that waits for the next idle, or null. */
-  private lostKey: string | null = null;
+  /** The 喚醒鍵 and 耳機鍵 errors that wait for the next idle, oldest first. Each one shows in turn. */
+  private readonly lostKeys: string[] = [];
   private readonly voice: VoiceQueue;
 
   constructor(private readonly ports: BuddyPorts) {
@@ -169,7 +169,7 @@ export class Buddy {
   }
 
   private keyLost(message: string) {
-    this.lostKey = message;
+    if (!this.lostKeys.includes(message)) this.lostKeys.push(message);
     if (this.state === "idle" || this.state === "error") this.setState("idle");
   }
 
@@ -580,9 +580,8 @@ export class Buddy {
   }
 
   private setState(state: BuddyState) {
-    if (state === "idle" && this.lostKey !== null) {
-      const message = this.lostKey;
-      this.lostKey = null;
+    const message = state === "idle" ? this.lostKeys.shift() : undefined;
+    if (message !== undefined) {
       return this.showError(message, "notice");
     }
     this.state = state;
