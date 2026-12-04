@@ -69,13 +69,32 @@ let recorder = null;
 let chunks = [];
 const MIME = "audio/webm;codecs=opus";
 
+// The microphone takes some time to open (longer for a Bluetooth earphone). A stop can come before it opens.
+// `pendingOpen` is the open request that waits for the microphone. A stop in that time sets its `cancelled`.
+let pendingOpen = null;
+
 async function startRecording() {
+  const openRequest = { cancelled: false };
+  pendingOpen = openRequest;
+  let micStream = null;
+  let openError = null;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (err) {
-    console.error(`麥克風無法使用：${err?.name} ${err?.message}`);
+    openError = err;
+  }
+  if (pendingOpen === openRequest) pendingOpen = null;
+  if (openError) {
+    console.error(`麥克風無法使用：${openError?.name} ${openError?.message}`);
+    if (!openRequest.cancelled) window.buddy.microphoneFailed();
     return;
   }
+  if (openRequest.cancelled) {
+    // The listening ended before the microphone opened: close it again, record nothing.
+    micStream.getTracks().forEach((t) => t.stop());
+    return;
+  }
+  stream = micStream;
   chunks = [];
   try {
     recorder = new MediaRecorder(stream, { mimeType: MIME });
@@ -90,6 +109,8 @@ async function startRecording() {
       stream = null;
       window.buddy.recorded(await blob.arrayBuffer(), MIME);
     };
+    // The 夥伴 plays the start cue now, so the teacher speaks only into an open microphone.
+    recorder.onstart = () => window.buddy.microphoneReady();
     recorder.start();
     startSpeechWatch(stream);
   } catch (err) {
@@ -99,9 +120,11 @@ async function startRecording() {
     stream?.getTracks().forEach((t) => t.stop());
     stream = null;
     recorder = null;
+    window.buddy.microphoneFailed();
   }
 }
 function stopRecording() {
+  if (pendingOpen) pendingOpen.cancelled = true;
   if (recorder) recorder.stop();
   // No microphone: report an empty recording, so the 夥伴 skips it and goes back to idle.
   else window.buddy.recorded(new ArrayBuffer(0), MIME);

@@ -39,9 +39,17 @@ export interface SpeechPort {
   /** Stop the voice at once. Does nothing when the voice is silent. */
   stop(): void;
 }
+/**
+ * What the recorder tells the 夥伴 after start(). The microphone takes some time to open, longer for a
+ * Bluetooth earphone. ready(): the recorder records now. failed(): the microphone did not open.
+ */
+export interface MicrophoneEvents {
+  ready(): void;
+  failed(): void;
+}
 export interface BuddyPorts {
   clock: Clock;
-  recorder: { start(): void; stop(): void };
+  recorder: { start(mic: MicrophoneEvents): void; stop(): void };
   transcriber: { transcribe(req: TranscribeRequest): Promise<string> };
   windows: { list(): Promise<OpenWindow[]> };
   agent: AgentPort;
