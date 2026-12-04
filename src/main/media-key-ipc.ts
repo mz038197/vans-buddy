@@ -10,7 +10,10 @@ import type { SettingsStore } from "./settings";
 export function wireEarphoneKey(root: string, buddy: Buddy, settings: SettingsStore): MediaKeySource {
   const source = new MediaKeySource(launchHookHelper(path.join(root, "helpers", "earphone-key.ps1")), {
     pressed: () => buddy.click(),
-    exited: (code) => console.error(`earphone-key helper exited (${code}); the 耳機鍵 does not work until the 夥伴 restarts`),
+    exited: (code) => {
+      console.error(`earphone-key helper exited (${code}); the 耳機鍵 does not work until the 夥伴 restarts`);
+      buddy.earphoneKeyLost();
+    },
   });
   if (settings.load().earphoneKey) source.start();
   // Stop the helper when the 夥伴 ends, so the earphone controls other players (YouTube) again.
