@@ -7,7 +7,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { EarphoneKeySource } from "../main/earphone-key";
 import { SettingsStore } from "../main/settings";
-import type { HookProcess } from "../main/wake-key";
+import type { HelperProcess } from "../main/helper-process";
 
 test("耳機鍵預設關閉；存成開啟後，下次啟動沿用", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "vans-buddy-test-"));
@@ -42,7 +42,7 @@ function startSource() {
     () => {
       const h = fakeHelper();
       helpers.push(h);
-      return h.proc as unknown as HookProcess;
+      return h.proc as unknown as HelperProcess;
     },
     {
       pressed: () => events.push("pressed"),

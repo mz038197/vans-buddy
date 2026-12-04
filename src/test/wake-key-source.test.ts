@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { SettingsStore } from "../main/settings";
-import { WakeKeySource, type HookProcess } from "../main/wake-key";
+import type { HelperProcess } from "../main/helper-process";
+import { WakeKeySource } from "../main/wake-key";
 
 test("喚醒鍵存在設定 JSON，下次啟動沿用", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "vans-buddy-test-"));
@@ -45,7 +46,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 function startSource(wakeKey: number | null) {
   const hook = fakeHook();
   const events: string[] = [];
-  const source = new WakeKeySource(() => hook.proc as unknown as HookProcess, {
+  const source = new WakeKeySource(() => hook.proc as unknown as HelperProcess, {
     down: () => events.push("down"),
     up: () => events.push("up"),
     seen: (vk) => events.push(`seen ${vk}`),

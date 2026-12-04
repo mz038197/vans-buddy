@@ -1,0 +1,63 @@
+// A long-lived helper process (a PowerShell + C# script in helpers/) that talks with the 夥伴 in lines.
+// The 喚醒鍵來源 and the 耳機鍵來源 both use it. It starts and stops the process, reads its stdout lines,
+// writes lines to its stdin, and reports an exit that stop() did not cause.
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import type { Readable, Writable } from "node:stream";
+
+/** The part of a child process that a helper uses. */
+export interface HelperProcess {
+  stdin: Writable;
+  stdout: Readable;
+  kill(): boolean;
+  on(event: "exit", fn: (code: number | null) => void): unknown;
+}
+
+export interface HelperEvents {
+  /** One stdout line of the running process, trimmed. */
+  line(line: string): void;
+  /** The process stopped without stop(). */
+  exited(code: number | null): void;
+}
+
+export class Helper {
+  private proc: HelperProcess | null = null;
+
+  constructor(private readonly launch: () => HelperProcess, private readonly events: HelperEvents) {}
+
+  /** Start the process. Does nothing while a process already runs. */
+  start(): void {
+    if (this.proc) return;
+    const proc = this.launch();
+    this.proc = proc;
+    proc.on("exit", (code) => {
+      if (this.proc !== proc) return;
+      this.proc = null;
+      this.events.exited(code);
+    });
+    createInterface({ input: proc.stdout }).on("line", (line) => {
+      if (this.proc === proc) this.events.line(line.trim());
+    });
+  }
+
+  /** Stop the process. This is not an unexpected exit, so it does not call exited(). */
+  stop(): void {
+    const proc = this.proc;
+    this.proc = null;
+    proc?.kill();
+  }
+
+  /** Write one line to the running process. Does nothing when no process runs. */
+  send(line: string): void {
+    this.proc?.stdin.write(line + "\n");
+  }
+}
+
+/** Start the real helper script with Windows PowerShell. */
+export function launchHelper(script: string): () => HelperProcess {
+  return () =>
+    spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script], {
+      stdio: ["pipe", "pipe", "inherit"],
+      windowsHide: true,
+    });
+}
