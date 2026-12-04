@@ -115,6 +115,8 @@ export class Buddy {
   private interrupting = false;
   /** A 聽寫 runs: from the start of its listening until the paste or the failure. */
   private dictating = false;
+  /** The state to go back to after the 聽寫: a running 指令 or the start of Claude Code goes on under it. */
+  private dictationAfter: "idle" | "processing" | "starting" = "idle";
   private switches: PermissionSwitches = { ...DEFAULT_PERMISSION_SWITCHES };
   /** The 喚醒鍵 and 耳機鍵 errors that wait for the next idle, oldest first. Each one shows in turn. */
   private readonly lostKeys: string[] = [];
@@ -144,15 +146,24 @@ export class Buddy {
   }
 
   /**
-   * The teacher pressed the 耳機鍵 twice: start 聽寫. In this version 聽寫 starts only when the 夥伴 rests.
+   * The teacher pressed the 耳機鍵 twice: start 聽寫.
    * While 聽寫 listens, a click, the 喚醒鍵 and the 耳機鍵 do nothing: the `dictating` state has no branch there.
    */
   earphoneDoublePress(): void {
-    if (this.resting()) this.startDictation();
+    if (this.canDictate()) this.startDictation();
+  }
+
+  /**
+   * 聽寫 can start when the 夥伴 rests, while Claude Code starts, and while a 指令 runs.
+   * It cannot start while the 夥伴 listens for a 指令 or an answer, or while a question waits.
+   */
+  private canDictate() {
+    return this.resting() || this.state === "starting" || this.canInterrupt();
   }
 
   /** Idle, or showing an error or a failed 聽寫: a new listening can start. */
   private resting() {
+    if (this.dictating) return false;
     return this.state === "idle" || this.state === "error" || this.state === "dictation-failed";
   }
 
@@ -351,7 +362,7 @@ export class Buddy {
     current.record.entries.push({ kind: "narration", text, at: this.ports.clock.now() });
     current.narration = text;
     if (current.cancelled || this.current !== current) return;
-    if (this.interrupting || this.state !== "processing") return;
+    if (this.interrupting || this.dictating || this.state !== "processing") return;
     this.tell("narration", text, NARRATION_MS);
   }
 
@@ -382,7 +393,7 @@ export class Buddy {
   }
 
   private canInterrupt() {
-    return this.state === "processing" && this.current !== null && !this.interrupting && !this.answering;
+    return this.state === "processing" && this.current !== null && !this.interrupting && !this.answering && !this.dictating;
   }
 
   /** The teacher pressed the 喚醒鍵 while a 指令 runs: listen. The 指令 goes on meanwhile. */
@@ -562,6 +573,7 @@ export class Buddy {
 
   /** Start 聽寫: the same listening as for a 指令, with its own look and a longer limit. */
   private startDictation() {
+    this.dictationAfter = this.state === "processing" || this.state === "starting" ? this.state : "idle";
     this.dictating = true;
     this.startListening("dictating", MAX_DICTATION_MS);
   }
@@ -588,7 +600,12 @@ export class Buddy {
       return this.dictationFailed(`paste failed: ${reason(err)}`);
     }
     this.dictating = false;
-    this.setState("idle");
+    this.dictationDone();
+  }
+
+  /** The 聽寫 ended: go back to the state before it. In processing the bubble shows the work of the 指令 again. */
+  private dictationDone() {
+    this.resume(this.dictationAfter);
   }
 
   /** A failed 聽寫: paste nothing, say nothing, show the short failure look. The log gets the reason, never the words. */
