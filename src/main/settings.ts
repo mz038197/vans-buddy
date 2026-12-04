@@ -11,7 +11,7 @@ export interface Settings {
   wakeKey: number | null;
   /** Windows virtual-key code of the 聽寫鍵, or null: 聽寫 by key is off. Never the same key as the 喚醒鍵. */
   dictationKey: number | null;
-  /** 耳機鍵: the play key of a Bluetooth earphone acts like a click on the 夥伴圖案. Off by default. */
+  /** 耳機鍵: one press of the play key of a Bluetooth earphone acts like a click on the 夥伴圖案; a double press starts 聽寫. Off by default. */
   earphoneKey: boolean;
   /** Path of the main picture (PNG), or null for the default picture. */
   picture: string | null;

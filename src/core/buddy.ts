@@ -203,7 +203,7 @@ export class Buddy {
   }
 
   /**
-   * The teacher pressed the 聽寫鍵. The same rules as the 喚醒鍵 (按住說話 or 短按切換), but for 聽寫.
+   * The teacher pressed the 聽寫鍵. The same rules as the 喚醒鍵 (按住說話 or 按一下), but for 聽寫.
    * While the 夥伴 listens for a 指令 or waits at a 確認點, the 聽寫鍵 does nothing.
    */
   dictationKeyDown(): void {
