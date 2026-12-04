@@ -84,14 +84,14 @@ test("偵測模式：開啟後才回報其他按鍵；設成喚醒鍵後關閉�
   h.say("SEEN 34");
   await tick();
   assert.deepEqual(h.events, ["seen 34"]);
-  h.source.setKey(34);
+  h.source.setKey("wakeKey", 34);
   await tick();
   assert.deepEqual(h.commands, ["keys 0 0", "detect 1", "detect 0", "keys 34 0"]);
 });
 
 test("輔助程式還沒準備好時收到的設定，等準備好再送", async () => {
   const h = startSource(null);
-  h.source.setKey(0x21);
+  h.source.setKey("wakeKey", 0x21);
   await tick();
   assert.deepEqual(h.commands, []);
   h.say("READY");
@@ -149,7 +149,7 @@ test("改聽寫鍵馬上生效，不用重新啟動；舊的聽寫鍵不再算�
   h.say("READY");
   await tick();
   h.source.detect(true);
-  h.source.setDictationKey(0x74);
+  h.source.setKey("dictationKey", 0x74);
   await tick();
   assert.deepEqual(h.commands, ["keys 34 33", "detect 1", "detect 0", "keys 34 116"]);
   h.say("DOWN 33");
@@ -162,7 +162,7 @@ test("改喚醒鍵時，聽寫鍵保持不變", async () => {
   const h = startSource(0x22, 0x21);
   h.say("READY");
   await tick();
-  h.source.setKey(0x74);
+  h.source.setKey("wakeKey", 0x74);
   await tick();
   assert.deepEqual(h.commands, ["keys 34 33", "keys 116 33"]);
 });
@@ -174,8 +174,8 @@ test("按住舊的鍵時改了設定：舊的鍵當作放開，新的鍵下次�
   h.say("DOWN 34");
   h.say("DOWN 33");
   await tick();
-  h.source.setKey(0x74);
-  h.source.setDictationKey(0x75);
+  h.source.setKey("wakeKey", 0x74);
+  h.source.setKey("dictationKey", 0x75);
   h.say("UP 34");
   h.say("UP 33");
   h.say("DOWN 116");
@@ -189,7 +189,7 @@ test("沒有按住時改了設定，不多送放開", async () => {
   h.say("DOWN 34");
   h.say("UP 34");
   await tick();
-  h.source.setKey(0x74);
-  h.source.setDictationKey(0x75);
+  h.source.setKey("wakeKey", 0x74);
+  h.source.setKey("dictationKey", 0x75);
   assert.deepEqual(h.events, ["down", "up"]);
 });

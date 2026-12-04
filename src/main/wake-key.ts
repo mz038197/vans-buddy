@@ -12,6 +12,7 @@
 //
 // The helper exits when its stdin closes, so the hook goes away even if the 夥伴 crashes.
 import { Helper, type HelperProcess } from "./helper-process";
+import type { KeySetting } from "./settings";
 
 export interface WakeKeyHandlers {
   /** The 喚醒鍵 went down. */
@@ -31,13 +32,19 @@ export interface WakeKeyHandlers {
 export class WakeKeySource {
   private readonly helper: Helper;
   private ready = false;
-  private key = 0;
-  private dictationKey = 0;
+  /** The virtual-key code of each key setting; 0 = none. */
+  private readonly keys: Record<KeySetting, number> = { wakeKey: 0, dictationKey: 0 };
+  /** The handler of each key setting, for DOWN (true) and UP (false). */
+  private readonly press: Record<KeySetting, (down: boolean) => void>;
   private detecting = false;
   /** The swallowed keys that are down now. */
   private readonly held = new Set<number>();
 
   constructor(launch: () => HelperProcess, private readonly handlers: WakeKeyHandlers) {
+    this.press = {
+      wakeKey: (down) => (down ? handlers.down() : handlers.up()),
+      dictationKey: (down) => (down ? handlers.dictationDown() : handlers.dictationUp()),
+    };
     this.helper = new Helper(launch, {
       line: (line) => this.onLine(line),
       exited: (code, error) => {
@@ -48,23 +55,21 @@ export class WakeKeySource {
   }
 
   start(wakeKey: number | null, dictationKey: number | null = null): void {
-    this.key = wakeKey ?? 0;
-    this.dictationKey = dictationKey ?? 0;
+    this.keys.wakeKey = wakeKey ?? 0;
+    this.keys.dictationKey = dictationKey ?? 0;
     this.helper.start();
   }
 
-  /** Set the 喚醒鍵. This also ends detect mode. A held old key counts as released: its UP no longer arrives. */
-  setKey(vk: number | null): void {
-    if ((vk ?? 0) !== this.key && this.held.delete(this.key)) this.handlers.up();
-    this.key = vk ?? 0;
-    this.sendKeys();
-  }
-
-  /** Set the 聽寫鍵. This also ends detect mode. A held old key counts as released: its UP no longer arrives. */
-  setDictationKey(vk: number | null): void {
-    if ((vk ?? 0) !== this.dictationKey && this.held.delete(this.dictationKey)) this.handlers.dictationUp();
-    this.dictationKey = vk ?? 0;
-    this.sendKeys();
+  /**
+   * Set the 喚醒鍵 or the 聽寫鍵. This also ends detect mode.
+   * A held old key counts as released: its UP no longer arrives.
+   */
+  setKey(which: KeySetting, vk: number | null): void {
+    const old = this.keys[which];
+    if ((vk ?? 0) !== old && this.held.delete(old)) this.press[which](false);
+    this.keys[which] = vk ?? 0;
+    if (this.detecting) this.detect(false);
+    this.send(this.keysCommand());
   }
 
   detect(on: boolean): void {
@@ -78,13 +83,8 @@ export class WakeKeySource {
     this.helper.stop();
   }
 
-  private sendKeys() {
-    if (this.detecting) this.detect(false);
-    this.send(this.keysCommand());
-  }
-
   private keysCommand() {
-    return `keys ${this.key} ${this.dictationKey}`;
+    return `keys ${this.keys.wakeKey} ${this.keys.dictationKey}`;
   }
 
   private onLine(line: string) {
@@ -101,8 +101,8 @@ export class WakeKeySource {
     const down = m[1] === "DOWN";
     if (down) this.held.add(vk);
     else this.held.delete(vk);
-    if (vk !== 0 && vk === this.key) down ? this.handlers.down() : this.handlers.up();
-    else if (vk !== 0 && vk === this.dictationKey) down ? this.handlers.dictationDown() : this.handlers.dictationUp();
+    const which = vk === 0 ? undefined : (Object.keys(this.keys) as KeySetting[]).find((k) => this.keys[k] === vk);
+    if (which) this.press[which](down);
   }
 
   private send(command: string) {

@@ -41,8 +41,7 @@ export function wireWakeKey(root: string, buddy: Buddy, settings: SettingsStore)
     const result = settings.setKey(which, vk);
     if (!result.ok) return result; // refused: detect mode stays on, so the teacher can press another key
     detector = null;
-    if (which === "wakeKey") source.setKey(result.key);
-    else source.setDictationKey(result.key);
+    source.setKey(which, result.key);
     return result;
   };
   ipcMain.handle("settings:set-wake-key", (_e, vk: unknown) => setKey("wakeKey", vk));
