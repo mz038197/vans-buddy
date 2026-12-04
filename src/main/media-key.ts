@@ -28,7 +28,9 @@ export class MediaKeySource {
     return this.isReady;
   }
 
+  /** Start the helper. Does nothing while a helper already runs, so only one SMTC session exists. */
   start(): void {
+    if (this.proc) return;
     const proc = this.launch();
     this.proc = proc;
     proc.on("exit", (code) => {

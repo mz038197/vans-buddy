@@ -109,3 +109,17 @@ test("停止後再啟動（開關關了又開），耳機鍵照常運作", async
   assert.equal(h.source.ready, true);
   assert.deepEqual(h.events, ["pressed"]);
 });
+
+test("開關連續開、關、開（中間多送一次開），最後只有一個輔助程式在執行", async () => {
+  const h = startSource();
+  h.source.start();
+  h.source.stop();
+  h.source.start();
+  h.source.start();
+  const running = h.helpers.filter((x) => !x.proc.killed);
+  assert.equal(running.length, 1);
+  h.say("READY");
+  h.say("BUTTON PAUSE");
+  await tick();
+  assert.deepEqual(h.events, ["pressed"]);
+});
