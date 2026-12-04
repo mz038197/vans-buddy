@@ -21,7 +21,7 @@ import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog, timed } from "./log";
 import { PageVoice } from "./page-voice";
 import { listOpenWindows } from "./windows";
-import { BUDDY_RULES, ensureWorkspace } from "./workspace";
+import { ensureWorkspace } from "./workspace";
 
 const ROOT = path.join(__dirname, "..", "..");
 const ICON = path.join(ROOT, "assets", "fadou-superhero.png");
@@ -180,8 +180,6 @@ function createAgent(
     args: [path.join(adapterDir, "dist", "index.js")],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
     cwd: workDir,
-    // The adapter did not load <cwd>/CLAUDE.md in a smoke test, so the rules also go into the system prompt.
-    systemPrompt: () => BUDDY_RULES,
     mcpServers,
     // CHROME_OPTIONS turns on Claude in Chrome (the 瀏覽器 switch).
     claudeOptions: () => ({ disallowedTools: [...DESKTOP_DISALLOWED_TOOLS], ...CHROME_OPTIONS }),
