@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Buddy } from "../core/buddy";
-import { audio, makeFakes } from "./fakes";
+import { audio, FakeAgent, flush, makeFakes } from "./fakes";
 
 test("按住聽寫鍵說話，放開就結束聽寫，文字貼到游標位置（按住說話）", async () => {
   const f = makeFakes({ transcript: "請翻到第五頁" });
@@ -74,4 +74,29 @@ test("聽寫聽取中，喚醒鍵不做任何事", () => {
   buddy.wakeKeyUp();
   assert.equal(f.view.state, "dictating");
   assert.deepEqual(f.log, ["recorder:start", "cue:start"]);
+});
+
+test("指令進行中按住聽寫鍵：開始聽寫，放開後貼上文字，夥伴回到處理中", async () => {
+  const agent = new FakeAgent();
+  const said: { transcript: string; agent: FakeAgent } = { transcript: "幫我打開課程網站", agent };
+  const f = makeFakes(said);
+  const buddy = new Buddy(f.ports);
+  const started = buddy.start();
+  await agent.ready();
+  await started;
+  buddy.click();
+  f.clock.advance(2000);
+  buddy.click();
+  void buddy.recorded(audio());
+  await flush();
+  said.transcript = "今天的作業是第三章";
+  assert.equal(f.view.state, "processing");
+  buddy.dictationKeyDown();
+  assert.equal(f.view.state, "dictating");
+  f.clock.advance(2000);
+  buddy.dictationKeyUp();
+  await buddy.recorded(audio());
+  assert.deepEqual(f.pasted, ["今天的作業是第三章"]);
+  assert.equal(f.view.state, "processing");
+  assert.equal(agent.prompts.length, 1);
 });

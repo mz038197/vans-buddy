@@ -211,7 +211,7 @@ export class Buddy {
     this.dictationKeyHeld = true;
     this.dictationPressAt = this.ports.clock.now();
     this.dictationPressStarted = false;
-    if (this.resting()) {
+    if (this.canDictate()) {
       this.startDictation();
       this.dictationPressStarted = true;
     } else if (this.state === "dictating") {
