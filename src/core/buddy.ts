@@ -147,12 +147,12 @@ export class Buddy {
     else if (this.state === "confirming") this.startAnswer();
     else if (this.canInterrupt()) this.startInterrupt();
     else if (this.resting()) this.startListening();
-    else if (this.state === "listening") this.stopListening();
+    else if (this.state === "listening" || this.state === "dictating") this.stopListening();
   }
 
   /**
    * The teacher pressed the 耳機鍵 twice: start 聽寫.
-   * While 聽寫 listens, a click, the 喚醒鍵 and the 耳機鍵 do nothing: the `dictating` state has no branch there.
+   * While 聽寫 listens, the 喚醒鍵 and a double press do nothing. A click (or one 耳機鍵 press) ends the listening.
    */
   earphoneDoublePress(): void {
     if (this.canDictate()) this.startDictation();

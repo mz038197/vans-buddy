@@ -87,18 +87,30 @@ test("聽寫時麥克風打不開：不貼上，顯示失敗樣子", async () =>
   assert.match(f.logLines[0]!, /microphone failed/);
 });
 
-test("聽寫聽取中：點圖案、喚醒鍵、耳機鍵按一下或按兩下都不做任何事", () => {
+test("聽寫聽取中：喚醒鍵、耳機鍵按兩下都不做任何事", () => {
   const f = makeFakes();
   const buddy = new Buddy(f.ports);
   buddy.earphoneDoublePress();
   f.clock.advance(1000);
-  buddy.click();
   buddy.wakeKeyDown();
   f.clock.advance(1000);
   buddy.wakeKeyUp();
   buddy.earphoneDoublePress();
   assert.equal(f.view.state, "dictating");
   assert.deepEqual(f.log, ["recorder:start", "cue:start"]);
+});
+
+test("聽寫聽取中：點圖案或耳機鍵按一下，和指令一樣結束聽取，文字照常貼上", async () => {
+  const f = makeFakes({ transcript: "今天的作業是第三章" });
+  const buddy = new Buddy(f.ports);
+  buddy.earphoneDoublePress();
+  f.clock.advance(2000);
+  buddy.click(); // 耳機鍵按一下 is the same call
+  assert.equal(f.view.state, "processing");
+  assert.deepEqual(f.log, ["recorder:start", "cue:start", "recorder:stop", "cue:stop"]);
+  await buddy.recorded(audio());
+  assert.deepEqual(f.pasted, ["今天的作業是第三章"]);
+  assert.equal(f.view.state, "idle");
 });
 
 test("聽取指令時，耳機鍵按兩下不做任何事", () => {
