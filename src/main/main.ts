@@ -35,7 +35,8 @@ let settingsWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 
 // The 夥伴資料夾 (ADR 0005). userData moves before the single instance lock, because the lock uses userData.
-const folder = ensureBuddyFolder({ home: homedir() });
+// Read Electron's default userData first: it is the old data location, where the old settings.json is.
+const folder = ensureBuddyFolder({ home: homedir(), oldUserData: app.getPath("userData") });
 app.setPath("userData", folder.electron);
 
 if (!app.requestSingleInstanceLock()) app.quit();
