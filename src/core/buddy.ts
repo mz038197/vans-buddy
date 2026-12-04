@@ -82,6 +82,8 @@ export const CANCELLED = "已取消";
 export const NEW_CONVERSATION_DONE = "好，開始新的對話。";
 /** What the 夥伴 says when the 喚醒鍵 hook stopped. A click on the picture still works after it. */
 export const WAKE_KEY_LOST = "喚醒鍵停止運作了，請重新啟動夥伴。";
+/** WAKE_KEY_LOST when a 聽寫鍵 is set: the same hook swallows both keys, so both stopped. */
+export const WAKE_AND_DICTATION_KEY_LOST = "喚醒鍵和聽寫鍵停止運作了，請重新啟動夥伴。";
 /** What the 夥伴 says when the 耳機鍵 helper stopped. The 喚醒鍵 and a click on the picture still work after it. */
 export const EARPHONE_KEY_LOST = "耳機鍵停止運作了，請重新啟動夥伴。";
 /** The 確認點 before a new 指令 replaces the running one. */
@@ -243,10 +245,11 @@ export class Buddy {
 
   /**
    * The 喚醒鍵 hook stopped without a reason from the 夥伴. The 夥伴 shows 出錯 and says why.
+   * The same hook swallows the 聽寫鍵: when one is set, the message names it too.
    * While it works on something, the error waits until it goes back to idle.
    */
-  wakeKeyLost(): void {
-    this.keyLost(WAKE_KEY_LOST);
+  wakeKeyLost(dictationKeySet = false): void {
+    this.keyLost(dictationKeySet ? WAKE_AND_DICTATION_KEY_LOST : WAKE_KEY_LOST);
   }
 
   /**

@@ -16,7 +16,7 @@ export function wireWakeKey(root: string, buddy: Buddy, settings: SettingsStore)
     seen: (vk) => detector?.send("settings:key-seen", vk),
     exited: (code, error) => {
       console.error(`wake-key helper exited (${error?.message ?? code}); the 喚醒鍵 and the 聽寫鍵 do not work until the 夥伴 restarts`);
-      buddy.wakeKeyLost();
+      buddy.wakeKeyLost(settings.load().dictationKey !== null);
     },
   });
   const saved = settings.load();
