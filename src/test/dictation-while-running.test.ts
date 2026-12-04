@@ -171,3 +171,52 @@ test("工作中按喚醒鍵插話時，耳機鍵按兩下不開始聽寫", async
   buddy.earphoneDoublePress();
   assert.equal(f.view.state, "listening");
 });
+
+test("夥伴準備中也能聽寫：貼上後回到準備中，準備好後回到待命", async () => {
+  const agent = new FakeAgent();
+  const f = makeFakes({ transcript: "大家好", agent });
+  const buddy = new Buddy(f.ports);
+  const started = buddy.start();
+  assert.equal(f.view.state, "starting");
+  startDictation(f, buddy);
+  await buddy.recorded(audio());
+  assert.deepEqual(f.pasted, ["大家好"]);
+  assert.equal(f.view.state, "starting");
+  await agent.ready();
+  await started;
+  assert.equal(f.view.state, "idle");
+});
+
+test("夥伴在聽寫時準備好：聽寫不被打斷，貼上後回到待命；啟動失敗則貼上後才顯示出錯", async () => {
+  for (const fail of [false, true]) {
+    const agent = new FakeAgent();
+    const f = makeFakes({ transcript: "大家好", agent });
+    const buddy = new Buddy(f.ports);
+    const started = buddy.start();
+    buddy.earphoneDoublePress();
+    if (fail) await agent.failStart("找不到 claude");
+    else await agent.ready();
+    await started;
+    assert.equal(f.view.state, "dictating");
+    f.clock.advance(2000);
+    buddy.speechEnded();
+    await buddy.recorded(audio());
+    assert.deepEqual(f.pasted, ["大家好"]);
+    assert.equal(f.view.state, fail ? "error" : "idle");
+    if (fail) assert.equal(f.view.bubble, "Claude Code 連線失敗：找不到 claude");
+  }
+});
+
+test("出錯時也能聽寫：貼上後回到待命", async () => {
+  const agent = new FakeAgent();
+  const f = makeFakes({ transcript: "大家好", agent });
+  const buddy = new Buddy(f.ports);
+  const started = buddy.start();
+  await agent.failStart("找不到 claude");
+  await started;
+  assert.equal(f.view.state, "error");
+  startDictation(f, buddy);
+  await buddy.recorded(audio());
+  assert.deepEqual(f.pasted, ["大家好"]);
+  assert.equal(f.view.state, "idle");
+});

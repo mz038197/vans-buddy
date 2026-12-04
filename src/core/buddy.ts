@@ -270,14 +270,20 @@ export class Buddy {
         desktopError = reason(err);
       }
     }
+    let ended: () => void;
     try {
       await this.ports.agent.start();
+      const error = desktopError;
+      ended = error
+        ? () => this.showError(`agent-desktop 無法使用，夥伴不能操作畫面：${error}`)
+        : () => this.setState("idle");
     } catch (err) {
-      this.showError(`Claude Code 連線失敗：${reason(err)}`);
-      return;
+      const message = `Claude Code 連線失敗：${reason(err)}`;
+      ended = () => this.showError(message);
     }
-    if (desktopError) this.showError(`agent-desktop 無法使用，夥伴不能操作畫面：${desktopError}`);
-    else this.setState("idle");
+    // 聽寫 runs: the start shows its end after the paste or the failure.
+    if (this.dictating) this.afterDictation(ended);
+    else ended();
   }
 
   /**
