@@ -70,10 +70,8 @@ let chunks = [];
 const MIME = "audio/webm;codecs=opus";
 
 async function startRecording() {
-  // The microphone was unplugged or changed: its old stream gives no sound.
-  if (stream && stream.getAudioTracks().every((t) => t.readyState === "ended")) stream = null;
   try {
-    stream ??= await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (err) {
     console.error(`麥克風無法使用：${err?.name} ${err?.message}`);
     return;
@@ -85,12 +83,17 @@ async function startRecording() {
     recorder.onstop = async () => {
       const blob = new Blob(chunks, { type: MIME });
       recorder = null;
+      // Close the microphone after each recording. An open microphone keeps a Bluetooth earphone
+      // in hands-free mode, and in that mode its 耳機鍵 does not reach Windows.
+      stream?.getTracks().forEach((t) => t.stop());
+      stream = null;
       window.buddy.recorded(await blob.arrayBuffer(), MIME);
     };
     recorder.start();
   } catch (err) {
     // A stream from an unplugged or changed microphone: get a new one next time.
     console.error(`錄音無法開始：${err?.name} ${err?.message}`);
+    stream?.getTracks().forEach((t) => t.stop());
     stream = null;
     recorder = null;
   }
