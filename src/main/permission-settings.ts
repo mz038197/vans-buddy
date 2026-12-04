@@ -1,4 +1,4 @@
-// 權限開關 (#9): the Claude Code permission file in the 夥伴 work folder, and the ACP permission request.
+// 權限開關 (#9): the Claude Code permission file in the 夥伴 工作資料夾, and the ACP permission request.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { PermissionAsk } from "../core/permissions";
@@ -13,7 +13,7 @@ export const CHROME_OPTIONS = { extraArgs: { chrome: null } };
 
 /**
  * Write the `ask` rules to `<work>/.claude/settings.local.json`. Claude Code reads them at the next prompt.
- * Other content of the file stays. Write only inside the 夥伴 work folder, never in the teacher's `~/.claude`.
+ * Other content of the file stays. Write only inside the 夥伴 工作資料夾, never in the teacher's `~/.claude`.
  */
 export function writeAskRules(workDir: string, rules: string[]): void {
   const dir = path.join(workDir, ".claude");

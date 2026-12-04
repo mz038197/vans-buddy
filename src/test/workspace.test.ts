@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { BUDDY_RULES, ensureWorkspace } from "../main/workspace";
@@ -14,12 +14,23 @@ function rulesSection(heading: string): string {
 }
 
 test("夥伴的工作資料夾與 CLAUDE.md 會自動建立", () => {
-  const dir = path.join(mkdtempSync(path.join(tmpdir(), "ws-test-")), "work");
+  const dir = path.join(mkdtempSync(path.join(tmpdir(), "ws-test-")), "workspace");
   const cwd = ensureWorkspace(dir);
   assert.equal(cwd, dir);
   const rules = readFileSync(path.join(dir, "CLAUDE.md"), "utf8");
   assert.match(rules, /夥伴/);
   assert.match(rules, /一句很短的繁體中文/);
+  assert.deepEqual(readdirSync(path.join(dir, ".claude", "skills")), []);
+});
+
+test("技能資料夾裡已經有技能時，工作資料夾建立後技能檔案不變", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "ws-test-"));
+  const skill = path.join(dir, ".claude", "skills", "my-skill");
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(path.join(skill, "SKILL.md"), "老師的技能");
+  ensureWorkspace(dir);
+  assert.deepEqual(readdirSync(path.dirname(skill)), ["my-skill"]);
+  assert.equal(readFileSync(path.join(skill, "SKILL.md"), "utf8"), "老師的技能");
 });
 
 test("夥伴規則：先用捷徑清單，再用夥伴 MCP 的工具，而且不能改捷徑清單", () => {

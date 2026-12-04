@@ -22,12 +22,10 @@ export interface AcpAgentOptions {
   /** For example [".../claude-agent-acp/dist/index.js"]. */
   args: string[];
   env?: NodeJS.ProcessEnv;
-  /** The 夥伴 work folder: the cwd of Claude Code. It must exist. */
+  /** The 夥伴 工作資料夾: the cwd of Claude Code. It must exist. */
   cwd: string;
   /** MCP servers for each new session (agent-desktop #5, 夥伴 MCP #6). Called at every session/new. */
   mcpServers?: () => McpServer[];
-  /** Text appended to the Claude Code system prompt at every session/new (the 夥伴 rules). */
-  systemPrompt?: () => string;
   /** Extra claude-agent-sdk Options, merged into `_meta.claudeCode.options`. */
   claudeOptions?: () => Record<string, unknown>;
   /** A note sent after the 指令 text as a second text block, or null (捷徑清單 #6). */
@@ -97,7 +95,6 @@ export class AcpAgent implements AgentPort {
     const result = await this.request("session/new", {
       cwd: this.opts.cwd,
       mcpServers: this.opts.mcpServers?.() ?? [],
-      ...(this.opts.systemPrompt ? { systemPrompt: { mode: "append", content: [{ type: "text", text: this.opts.systemPrompt() }] } } : {}),
       _meta: { claudeCode: { options: { settingSources: ["project", "local"], ...this.opts.claudeOptions?.() } } },
     });
     this.sessionId = result.sessionId as string;

@@ -1,4 +1,4 @@
-// The 夥伴 log: <userData>/buddy.log. It records states and how long each step took.
+// The 夥伴 log: <夥伴資料夾>/buddy.log. It records states and how long each step took.
 // It never records the API Key, the teacher's words or Claude Code's replies.
 import { appendFileSync, renameSync, statSync } from "node:fs";
 import path from "node:path";

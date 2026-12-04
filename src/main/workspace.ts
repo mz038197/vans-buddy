@@ -1,4 +1,4 @@
-// The 夥伴 work folder: the cwd of Claude Code. Its CLAUDE.md holds the rules of the 夥伴.
+// The 工作資料夾 of the 夥伴: the cwd of Claude Code. Its CLAUDE.md holds the rules of the 夥伴.
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -111,9 +111,12 @@ export const BUDDY_RULES = `# 夥伴
 - 永遠不要輸入密碼或信用卡號。需要時，停下來請老師自己輸入。
 `;
 
-/** Make the work folder and write its CLAUDE.md. Returns the folder. */
+/**
+ * Make the 工作資料夾 and write its CLAUDE.md. Returns the folder.
+ * It also makes .claude/skills, the folder for the teacher's 技能, when it is missing. It never touches the files in it.
+ */
 export function ensureWorkspace(dir: string): string {
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(path.join(dir, ".claude", "skills"), { recursive: true });
   writeFileSync(path.join(dir, "CLAUDE.md"), BUDDY_RULES);
   return dir;
 }

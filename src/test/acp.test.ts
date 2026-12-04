@@ -20,14 +20,13 @@ function makeAgent(mode = "ok", extra: Partial<AcpAgentOptions> = {}) {
     args: [FAKE],
     env: { ...process.env, FAKE_ACP_MODE: mode, FAKE_ACP_LOG: log, VCR_API_KEY: "must-not-leak" },
     cwd: dir,
-    systemPrompt: () => "夥伴的規則",
     ...extra,
   });
   const sent = () => readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
   return { agent, dir, sent };
 }
 
-test("start 建立新的 session：cwd 是工作資料夾，附上夥伴規則，只讀專案設定，權限全開", async (t) => {
+test("start 建立新的 session：cwd 是工作資料夾，不帶 system prompt（規則只在 CLAUDE.md），只讀專案設定，權限全開", async (t) => {
   const { agent, dir, sent } = makeAgent();
   t.after(() => agent.close());
   await agent.start();
@@ -35,7 +34,7 @@ test("start 建立新的 session：cwd 是工作資料夾，附上夥伴規則�
   const newSession = sent().find((m) => m.method === "session/new");
   assert.equal(newSession.params.cwd, dir);
   assert.deepEqual(newSession.params.mcpServers, []);
-  assert.deepEqual(newSession.params.systemPrompt, { mode: "append", content: [{ type: "text", text: "夥伴的規則" }] });
+  assert.equal("systemPrompt" in newSession.params, false);
   assert.deepEqual(newSession.params._meta.claudeCode.options.settingSources, ["project", "local"]);
   const setMode = sent().find((m) => m.method === "session/set_mode");
   assert.equal(setMode.params.modeId, "bypassPermissions");
