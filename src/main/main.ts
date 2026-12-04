@@ -21,6 +21,7 @@ import { RouterTranscriber } from "./transcriber";
 import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog, timed } from "./log";
 import { PageVoice } from "./page-voice";
+import { clipboardPaste } from "./paste";
 import { listOpenWindows } from "./windows";
 import { buddyFolderPaths, ensureBuddyFolder } from "./buddy-folder";
 
@@ -116,6 +117,9 @@ function start() {
     desktop,
     permissions: askRulesFile(folder.workspace),
     speech: voice,
+    // 聽寫: agent-desktop sends Ctrl+V as real key input (SendInput) to the window that has the focus.
+    paste: clipboardPaste((combo) => desktop.command(["press", combo, "--headed"]).then(() => undefined)),
+    log,
     view: {
       setState: (s) => (log(`state ${s}`), send("buddy:state", s)),
       showBubble: (text) => send("buddy:bubble", text),

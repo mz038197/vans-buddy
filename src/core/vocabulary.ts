@@ -5,6 +5,9 @@ export function shortTitle(title: string): string {
   return title.split(/ [-–—|·] /)[0]!.trim();
 }
 
+/** The STT prompt of 聽寫: ordinary sentences, so no command examples and no window names. */
+export const DICTATION_PROMPT = "以下是老師上課時說的繁體中文";
+
 /** The STT prompt: a hint that lists the names of the open windows (helps English names such as LINE). */
 export function transcriptionPrompt(windows: OpenWindow[]): string {
   const names = [...new Set(windows.flatMap((w) => [w.process, shortTitle(w.title)]).filter(Boolean))];
