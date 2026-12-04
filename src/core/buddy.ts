@@ -117,6 +117,8 @@ export class Buddy {
   private dictating = false;
   /** The state to go back to after the 聽寫: a running 指令 or the start of Claude Code goes on under it. */
   private dictationAfter: "idle" | "processing" | "starting" = "idle";
+  /** What ended under the 聽寫 (a 指令, the start of Claude Code): it shows after the 聽寫. */
+  private whenDictationEnds: (() => unknown)[] = [];
   private switches: PermissionSwitches = { ...DEFAULT_PERMISSION_SWITCHES };
   /** The 喚醒鍵 and 耳機鍵 errors that wait for the next idle, oldest first. Each one shows in turn. */
   private readonly lostKeys: string[] = [];
@@ -323,16 +325,23 @@ export class Buddy {
     }
     record.finishedAt = clock.now();
     if (this.current === current) this.current = null;
+    if (current.cancelled) record.error = CANCELLED;
+    else if (failure !== null) record.error = failure;
+    else record.result = reply;
+    // 聽寫 runs: the end of the 指令 waits for the paste or the failure, so it does not cover the 聽寫.
+    if (this.dictating) return this.afterDictation(() => this.commandEnded(current, reply, failure));
+    return this.commandEnded(current, reply, failure);
+  }
+
+  /** Show and speak how the 指令 ended. The 指令紀錄 already has it. */
+  private async commandEnded(current: RunningCommand, reply: string, failure: string | null): Promise<void> {
     if (current.cancelled) {
-      record.error = CANCELLED;
       if (current.next !== null) return this.runCommand(current.next);
       if (current.quiet) return;
       this.tell("notice", STOPPED);
       this.setState("idle");
       return;
     }
-    if (failure !== null) record.error = failure;
-    else record.result = reply;
     // The teacher talks to the 夥伴 now (喚醒鍵 while working): do not cover it. The 指令紀錄 keeps the result.
     if (this.interrupting || this.state !== "processing") return this.commandEndedMeanwhile();
     if (failure !== null) {
@@ -605,7 +614,15 @@ export class Buddy {
 
   /** The 聽寫 ended: go back to the state before it. In processing the bubble shows the work of the 指令 again. */
   private dictationDone() {
-    this.resume(this.dictationAfter);
+    const waiting = this.whenDictationEnds;
+    this.whenDictationEnds = [];
+    if (waiting.length === 0) return this.resume(this.dictationAfter);
+    for (const then of waiting) void then();
+  }
+
+  /** Do this after the 聽寫 ends, in place of going back to the state before it. */
+  private afterDictation(then: () => unknown) {
+    this.whenDictationEnds.push(then);
   }
 
   /** A failed 聽寫: paste nothing, say nothing, show the short failure look. The log gets the reason, never the words. */
