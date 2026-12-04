@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { SettingsStore } from "../main/settings";
-import { WakeKeySource, type HookProcess } from "../main/wake-key";
+import type { HelperProcess } from "../main/helper-process";
+import { WakeKeySource } from "../main/wake-key";
 
 test("喚醒鍵存在設定 JSON，下次啟動沿用", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "vans-buddy-test-"));
@@ -45,7 +46,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 function startSource(wakeKey: number | null) {
   const hook = fakeHook();
   const events: string[] = [];
-  const source = new WakeKeySource(() => hook.proc as unknown as HookProcess, {
+  const source = new WakeKeySource(() => hook.proc as unknown as HelperProcess, {
     down: () => events.push("down"),
     up: () => events.push("up"),
     seen: (vk) => events.push(`seen ${vk}`),
@@ -109,4 +110,19 @@ test("不認得的輸出行被略過", async () => {
   h.say("DOWN abc");
   await tick();
   assert.deepEqual(h.events, []);
+});
+
+test("喚醒鍵輔助程式無法啟動（error 事件）時，當作意外結束通知主程式一次", () => {
+  const hook = fakeHook();
+  const events: string[] = [];
+  const source = new WakeKeySource(() => hook.proc as unknown as HelperProcess, {
+    down: () => events.push("down"),
+    up: () => events.push("up"),
+    seen: (vk) => events.push(`seen ${vk}`),
+    exited: (code) => events.push(`exited ${code}`),
+  });
+  source.start(0x22);
+  hook.proc.emit("error", new Error("spawn powershell.exe ENOENT"));
+  hook.proc.emit("exit", -4058);
+  assert.deepEqual(events, ["exited null"]);
 });

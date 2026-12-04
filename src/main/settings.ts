@@ -9,6 +9,8 @@ export interface Settings {
   position: { x: number; y: number } | null;
   /** Windows virtual-key code of the 喚醒鍵, or null when the teacher has not set one. */
   wakeKey: number | null;
+  /** 耳機鍵: the play key of a Bluetooth earphone acts like a click on the 夥伴圖案. Off by default. */
+  earphoneKey: boolean;
   /** Path of the main picture (PNG), or null for the default picture. */
   picture: string | null;
   /** A picture for each state. A state without one uses the main picture. */
@@ -35,6 +37,7 @@ export type { Shortcut };
 export const DEFAULT_SETTINGS: Settings = {
   position: null,
   wakeKey: null,
+  earphoneKey: false,
   picture: null,
   statePictures: {},
   privacyMode: false,

@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld("buddy", {
   // 夥伴 page -> main
   click: () => ipcRenderer.send("buddy:click"),
   recorded: (data: ArrayBuffer, mime: string) => ipcRenderer.send("buddy:recorded", data, mime),
+  speechEnded: () => ipcRenderer.send("buddy:speech-ended"),
   hover: (over: boolean) => ipcRenderer.send("buddy:hover", over),
   dragStart: (x: number, y: number) => ipcRenderer.send("buddy:drag-start", x, y),
   dragMove: (x: number, y: number) => ipcRenderer.send("buddy:drag-move", x, y),
@@ -30,6 +31,8 @@ contextBridge.exposeInMainWorld("buddy", {
   detectKey: (on: boolean) => ipcRenderer.send("settings:detect", on),
   onKeySeen: (fn: Listener<number>) => on("settings:key-seen", fn),
   setWakeKey: (vk: number | null): Promise<number | null> => ipcRenderer.invoke("settings:set-wake-key", vk),
+  getEarphoneKey: (): Promise<boolean> => ipcRenderer.invoke("settings:earphone-key"),
+  setEarphoneKey: (on: boolean): Promise<boolean> => ipcRenderer.invoke("settings:set-earphone-key", on),
   getCursorOverlay: (): Promise<boolean> => ipcRenderer.invoke("settings:cursor-overlay"),
   setCursorOverlay: (on: boolean): Promise<boolean> => ipcRenderer.invoke("settings:set-cursor-overlay", on),
   getShortcuts: (): Promise<{ name: string; target: string }[]> => ipcRenderer.invoke("settings:shortcuts"),

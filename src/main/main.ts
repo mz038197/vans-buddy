@@ -9,6 +9,7 @@ import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
 import { shortcutContext, wireBuddyMcp } from "./buddy-mcp-wiring";
 import { buddyGroupName, buddyTabTools } from "./buddy-tab";
+import { wireEarphoneKey } from "./earphone-key-ipc";
 import { BUDDY_WINDOW_STYLE } from "./look";
 import { wireLook } from "./look-ipc";
 import { askRulesFile, wirePermissions } from "./permission-ipc";
@@ -101,11 +102,13 @@ function start() {
   };
   const buddy = new Buddy(ports);
   wireWakeKey(ROOT, buddy, settings);
+  wireEarphoneKey(ROOT, buddy, settings);
   wirePermissions(settings, buddy);
   // Start Claude Code when the page can show the 準備中 state.
   buddyWindow.webContents.once("did-finish-load", () => void mcpReady.then(() => buddy.start()));
 
   ipcMain.on("buddy:click", () => buddy.click());
+  ipcMain.on("buddy:speech-ended", () => buddy.speechEnded());
   ipcMain.on("buddy:spoken", (_e, id: number) => voice.ended(id));
   // The page's warnings and errors (for example 麥克風無法使用) go into the log too.
   buddyWindow.webContents.on("console-message", (e) => {

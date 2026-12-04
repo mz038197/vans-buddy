@@ -62,6 +62,11 @@ $("clearKey").addEventListener("click", async () => {
   showWakeKey(vk);
 });
 showWakeKey();
+// ---- 耳機鍵 ----
+window.buddy.getEarphoneKey().then((on) => ($("earphoneKey").checked = on));
+$("earphoneKey").addEventListener("change", async (e) => {
+  e.target.checked = await window.buddy.setEarphoneKey(e.target.checked);
+});
 // ---- 操作畫面：cursor overlay ----
 window.buddy.getCursorOverlay().then((on) => ($("cursorOverlay").checked = on));
 $("cursorOverlay").addEventListener("change", async (e) => {

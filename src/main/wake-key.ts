@@ -10,17 +10,7 @@
 //                    "SEEN <vk>"     another key went down (only in detect mode)
 //
 // The helper exits when its stdin closes, so the hook goes away even if the 夥伴 crashes.
-import { spawn } from "node:child_process";
-import { createInterface } from "node:readline";
-import type { Readable, Writable } from "node:stream";
-
-/** The part of a child process that the source uses. */
-export interface HookProcess {
-  stdin: Writable;
-  stdout: Readable;
-  kill(): boolean;
-  on(event: "exit", fn: (code: number | null) => void): unknown;
-}
+import { Helper, type HelperProcess } from "./helper-process";
 
 export interface WakeKeyHandlers {
   down(): void;
@@ -28,28 +18,28 @@ export interface WakeKeyHandlers {
   /** A key went down while detect mode is on. */
   seen(vk: number): void;
   /** The helper stopped without stop(). */
-  exited?(code: number | null): void;
+  exited?(code: number | null, error?: Error): void;
 }
 
 export class WakeKeySource {
-  private proc: HookProcess | null = null;
+  private readonly helper: Helper;
   private ready = false;
   private key = 0;
   private detecting = false;
 
-  constructor(private readonly launch: () => HookProcess, private readonly handlers: WakeKeyHandlers) {}
+  constructor(launch: () => HelperProcess, private readonly handlers: WakeKeyHandlers) {
+    this.helper = new Helper(launch, {
+      line: (line) => this.onLine(line),
+      exited: (code, error) => {
+        this.ready = false;
+        this.handlers.exited?.(code, error);
+      },
+    });
+  }
 
   start(wakeKey: number | null): void {
     this.key = wakeKey ?? 0;
-    const proc = this.launch();
-    this.proc = proc;
-    proc.on("exit", (code) => {
-      if (this.proc !== proc) return;
-      this.proc = null;
-      this.ready = false;
-      this.handlers.exited?.(code);
-    });
-    createInterface({ input: proc.stdout }).on("line", (line) => this.onLine(line.trim()));
+    this.helper.start();
   }
 
   /** Set the 喚醒鍵. This also ends detect mode. */
@@ -66,10 +56,8 @@ export class WakeKeySource {
 
   /** Stop the helper. Windows removes the hook when the helper process ends. */
   stop(): void {
-    const proc = this.proc;
-    this.proc = null;
     this.ready = false;
-    proc?.kill();
+    this.helper.stop();
   }
 
   private onLine(line: string) {
@@ -88,15 +76,6 @@ export class WakeKeySource {
   }
 
   private send(command: string) {
-    if (this.ready && this.proc) this.proc.stdin.write(command + "\n");
+    if (this.ready) this.helper.send(command);
   }
-}
-
-/** Start the real helper script with Windows PowerShell. */
-export function launchHookHelper(script: string): () => HookProcess {
-  return () =>
-    spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script], {
-      stdio: ["pipe", "pipe", "inherit"],
-      windowsHide: true,
-    });
 }

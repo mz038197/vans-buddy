@@ -65,6 +65,8 @@ export const CANCELLED = "已取消";
 export const NEW_CONVERSATION_DONE = "好，開始新的對話。";
 /** What the 夥伴 says when the 喚醒鍵 hook stopped. A click on the picture still works after it. */
 export const WAKE_KEY_LOST = "喚醒鍵停止運作了，請重新啟動夥伴。";
+/** What the 夥伴 says when the 耳機鍵 helper stopped. The 喚醒鍵 and a click on the picture still work after it. */
+export const EARPHONE_KEY_LOST = "耳機鍵停止運作了，請重新啟動夥伴。";
 /** The 確認點 before a new 指令 replaces the running one. */
 export const SWITCH_QUESTION = "要中止目前的工作，改做新的指令嗎？";
 
@@ -93,8 +95,8 @@ export class Buddy {
   /** The current listening (and its transcription) is the teacher's word while a 指令 runs. */
   private interrupting = false;
   private switches: PermissionSwitches = { ...DEFAULT_PERMISSION_SWITCHES };
-  /** The 喚醒鍵 error that waits for the next idle, or null. */
-  private lostWakeKey: string | null = null;
+  /** The 喚醒鍵 and 耳機鍵 errors that wait for the next idle, oldest first. Each one shows in turn. */
+  private readonly lostKeys: string[] = [];
   private readonly voice: VoiceQueue;
 
   constructor(private readonly ports: BuddyPorts) {
@@ -151,11 +153,33 @@ export class Buddy {
   }
 
   /**
+   * The recorder heard the teacher speak and then stay quiet for a short time (說完自動結束;
+   * the 夥伴 page measures it, see SPEECH_END_SILENCE_MS in renderer/buddy.js).
+   * It ends a listening that a click started. A held 喚醒鍵 (按住說話) ends only on release.
+   */
+  speechEnded(): void {
+    if (this.state !== "listening" || this.wakeKeyHeld) return;
+    this.stopListening();
+  }
+
+  /**
    * The 喚醒鍵 hook stopped without a reason from the 夥伴. The 夥伴 shows 出錯 and says why.
    * While it works on something, the error waits until it goes back to idle.
    */
   wakeKeyLost(): void {
-    this.lostWakeKey = WAKE_KEY_LOST;
+    this.keyLost(WAKE_KEY_LOST);
+  }
+
+  /**
+   * The 耳機鍵 helper stopped without stop(). Same as wakeKeyLost(): the 夥伴 shows 出錯 and says why,
+   * and while it works on something, the error waits until it goes back to idle.
+   */
+  earphoneKeyLost(): void {
+    this.keyLost(EARPHONE_KEY_LOST);
+  }
+
+  private keyLost(message: string) {
+    if (!this.lostKeys.includes(message)) this.lostKeys.push(message);
     if (this.state === "idle" || this.state === "error") this.setState("idle");
   }
 
@@ -566,9 +590,8 @@ export class Buddy {
   }
 
   private setState(state: BuddyState) {
-    if (state === "idle" && this.lostWakeKey !== null) {
-      const message = this.lostWakeKey;
-      this.lostWakeKey = null;
+    const message = state === "idle" ? this.lostKeys.shift() : undefined;
+    if (message !== undefined) {
       return this.showError(message, "notice");
     }
     this.state = state;

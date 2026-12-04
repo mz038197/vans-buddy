@@ -2,17 +2,18 @@
 import { app, ipcMain, type WebContents } from "electron";
 import path from "node:path";
 import type { Buddy } from "../core/buddy";
+import { launchHelper } from "./helper-process";
 import type { SettingsStore } from "./settings";
-import { launchHookHelper, WakeKeySource } from "./wake-key";
+import { WakeKeySource } from "./wake-key";
 
 export function wireWakeKey(root: string, buddy: Buddy, settings: SettingsStore): WakeKeySource {
   let detector: WebContents | null = null;
-  const source = new WakeKeySource(launchHookHelper(path.join(root, "helpers", "wake-key.ps1")), {
+  const source = new WakeKeySource(launchHelper(path.join(root, "helpers", "wake-key.ps1")), {
     down: () => buddy.wakeKeyDown(),
     up: () => buddy.wakeKeyUp(),
     seen: (vk) => detector?.send("settings:key-seen", vk),
-    exited: (code) => {
-      console.error(`wake-key helper exited (${code}); the 喚醒鍵 does not work until the 夥伴 restarts`);
+    exited: (code, error) => {
+      console.error(`wake-key helper exited (${error?.message ?? code}); the 喚醒鍵 does not work until the 夥伴 restarts`);
       buddy.wakeKeyLost();
     },
   });
