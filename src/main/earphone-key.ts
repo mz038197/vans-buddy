@@ -13,7 +13,7 @@ export interface EarphoneKeyHandlers {
   /** One press of the 耳機鍵 (PLAY or PAUSE). */
   pressed(): void;
   /** The helper stopped without stop(). */
-  exited?(code: number | null): void;
+  exited?(code: number | null, error?: Error): void;
 }
 
 export class EarphoneKeySource {
@@ -23,9 +23,9 @@ export class EarphoneKeySource {
   constructor(launch: () => HelperProcess, private readonly handlers: EarphoneKeyHandlers) {
     this.helper = new Helper(launch, {
       line: (line) => this.onLine(line),
-      exited: (code) => {
+      exited: (code, error) => {
         this.isReady = false;
-        this.handlers.exited?.(code);
+        this.handlers.exited?.(code, error);
       },
     });
   }

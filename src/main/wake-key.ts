@@ -18,7 +18,7 @@ export interface WakeKeyHandlers {
   /** A key went down while detect mode is on. */
   seen(vk: number): void;
   /** The helper stopped without stop(). */
-  exited?(code: number | null): void;
+  exited?(code: number | null, error?: Error): void;
 }
 
 export class WakeKeySource {
@@ -30,9 +30,9 @@ export class WakeKeySource {
   constructor(launch: () => HelperProcess, private readonly handlers: WakeKeyHandlers) {
     this.helper = new Helper(launch, {
       line: (line) => this.onLine(line),
-      exited: (code) => {
+      exited: (code, error) => {
         this.ready = false;
-        this.handlers.exited?.(code);
+        this.handlers.exited?.(code, error);
       },
     });
   }

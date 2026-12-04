@@ -11,13 +11,17 @@ export interface HelperProcess {
   stdout: Readable;
   kill(): boolean;
   on(event: "exit", fn: (code: number | null) => void): unknown;
+  on(event: "error", fn: (err: Error) => void): unknown;
 }
 
 export interface HelperEvents {
   /** One stdout line of the running process, trimmed. */
   line(line: string): void;
-  /** The process stopped without stop(). */
-  exited(code: number | null): void;
+  /**
+   * The process stopped without stop(). When the process cannot start (for example powershell.exe is
+   * missing), code is null and error tells why.
+   */
+  exited(code: number | null, error?: Error): void;
 }
 
 export class Helper {
@@ -30,11 +34,14 @@ export class Helper {
     if (this.proc) return;
     const proc = this.launch();
     this.proc = proc;
-    proc.on("exit", (code) => {
+    const ended = (code: number | null, error?: Error) => {
       if (this.proc !== proc) return;
       this.proc = null;
-      this.events.exited(code);
-    });
+      this.events.exited(code, error);
+    };
+    proc.on("exit", (code) => ended(code));
+    // Without a listener, an "error" event (the process cannot start) crashes the main process.
+    proc.on("error", (err) => ended(null, err));
     createInterface({ input: proc.stdout }).on("line", (line) => {
       if (this.proc === proc) this.events.line(line.trim());
     });

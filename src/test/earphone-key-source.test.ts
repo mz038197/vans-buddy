@@ -123,3 +123,12 @@ test("開關連續開、關、開（中間多送一次開），最後只有一�
   await tick();
   assert.deepEqual(h.events, ["pressed"]);
 });
+
+test("輔助程式無法啟動（error 事件）時，當作意外結束通知主程式一次；再開啟會重新啟動", () => {
+  const h = startSource();
+  h.current().proc.emit("error", new Error("spawn powershell.exe ENOENT"));
+  h.current().proc.emit("exit", -4058);
+  assert.deepEqual(h.events, ["exited null"]);
+  h.source.start();
+  assert.equal(h.helpers.length, 2);
+});

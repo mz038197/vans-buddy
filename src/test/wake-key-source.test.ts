@@ -111,3 +111,18 @@ test("不認得的輸出行被略過", async () => {
   await tick();
   assert.deepEqual(h.events, []);
 });
+
+test("喚醒鍵輔助程式無法啟動（error 事件）時，當作意外結束通知主程式一次", () => {
+  const hook = fakeHook();
+  const events: string[] = [];
+  const source = new WakeKeySource(() => hook.proc as unknown as HelperProcess, {
+    down: () => events.push("down"),
+    up: () => events.push("up"),
+    seen: (vk) => events.push(`seen ${vk}`),
+    exited: (code) => events.push(`exited ${code}`),
+  });
+  source.start(0x22);
+  hook.proc.emit("error", new Error("spawn powershell.exe ENOENT"));
+  hook.proc.emit("exit", -4058);
+  assert.deepEqual(events, ["exited null"]);
+});

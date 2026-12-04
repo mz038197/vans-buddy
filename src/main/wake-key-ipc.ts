@@ -12,8 +12,8 @@ export function wireWakeKey(root: string, buddy: Buddy, settings: SettingsStore)
     down: () => buddy.wakeKeyDown(),
     up: () => buddy.wakeKeyUp(),
     seen: (vk) => detector?.send("settings:key-seen", vk),
-    exited: (code) => {
-      console.error(`wake-key helper exited (${code}); the 喚醒鍵 does not work until the 夥伴 restarts`);
+    exited: (code, error) => {
+      console.error(`wake-key helper exited (${error?.message ?? code}); the 喚醒鍵 does not work until the 夥伴 restarts`);
       buddy.wakeKeyLost();
     },
   });
