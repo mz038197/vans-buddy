@@ -1,4 +1,4 @@
-import type { AgentProgress, BuddyPorts, BuddyState, Clock, OpenWindow, TranscribeRequest } from "../core/ports";
+import type { AgentProgress, BuddyPorts, BuddyState, Clock, MicrophoneEvents, OpenWindow, TranscribeRequest } from "../core/ports";
 
 /** A clock that only moves when the test calls advance(). */
 export class FakeClock implements Clock {
@@ -26,7 +26,11 @@ export class FakeClock implements Clock {
 }
 
 /** Records everything the 夥伴 shows, plays and asks the outside world to do. */
-export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; failTranscribe?: string; agent?: FakeAgent } = {}) {
+/**
+ * By default the microphone opens at once: recorder.start() calls ready() before it returns.
+ * With `slowMicrophone`, the test calls f.microphone.ready() or f.microphone.failed() itself.
+ */
+export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; failTranscribe?: string; agent?: FakeAgent; slowMicrophone?: boolean } = {}) {
   const clock = new FakeClock();
   const log: string[] = [];
   const view = { state: "idle" as BuddyState, bubble: null as string | null };
@@ -36,11 +40,17 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
   const speech = new FakeSpeech();
   const spoken = speech.spoken;
   const permissionRules: string[][] = [];
+  const microphone: MicrophoneEvents = { ready: () => current?.ready(), failed: () => current?.failed() };
+  let current: MicrophoneEvents | null = null;
   const ports: BuddyPorts = {
     permissions: { apply: (rules) => void permissionRules.push([...rules]) },
     clock,
     recorder: {
-      start: () => log.push("recorder:start"),
+      start: (mic) => {
+        log.push("recorder:start");
+        current = mic;
+        if (!opts.slowMicrophone) mic.ready();
+      },
       stop: () => log.push("recorder:stop"),
     },
     transcriber: {
@@ -60,7 +70,7 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
       playCue: (cue) => log.push(`cue:${cue}`),
     },
   };
-  return { ports, clock, log, view, transcribeCalls, agent, spoken, speech, permissionRules };
+  return { ports, clock, log, view, transcribeCalls, agent, spoken, speech, permissionRules, microphone };
 }
 
 /**

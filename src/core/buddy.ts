@@ -43,6 +43,11 @@ export interface Recording { data: Uint8Array; mime: string }
 
 /** Recordings shorter than this are an accidental click: skip them. */
 export const MIN_RECORDING_MS = 500;
+/**
+ * A recording smaller than this holds no sound: only the webm header (about 110 bytes) and maybe a few frames.
+ * Opus at about 32 kbit/s gives some 4 KB each second, so half a second of real sound is well above it.
+ */
+export const MIN_RECORDING_BYTES = 1000;
 /** A normal bubble hides itself after this time. */
 export const BUBBLE_MS = 5000;
 /** An error stays on screen for this time, then the 夥伴 goes back to idle. */
@@ -76,7 +81,13 @@ export const SWITCH_QUESTION = "要中止目前的工作，改做新的指令嗎
  */
 export class Buddy {
   private state: BuddyState = "idle";
-  private listenStartedAt = 0;
+  /** When the microphone of the current listening opened; null until it opens. */
+  private micReadyAt: number | null = null;
+  /** The microphone of the last listening did not open. */
+  private micFailed = false;
+  /** Counts the listenings, so the microphone events of an older listening do nothing. */
+  private listenCount = 0;
+  /** How long the last listening recorded: from the open microphone to the end. 0 when it never opened. */
   private listenMs = 0;
   private windowsDuringListen: Promise<OpenWindow[]> = Promise.resolve([]);
   private bubbleTimer: unknown = null;
@@ -189,8 +200,9 @@ export class Buddy {
     if (this.answering) return this.recordedAnswer(recording);
     if (this.interrupting) return this.recordedInterrupt(recording);
     if (this.tooShort(recording)) {
-      // A long listening with no sound data means the microphone failed, not an accidental click.
-      if (this.listenMs >= MIN_RECORDING_MS) this.tell("notice", NO_SOUND);
+      // A microphone that did not open, or a long recording with no sound data, is a microphone problem.
+      // A short one, or a click before the microphone opened, is an accidental click.
+      if (this.micFailed || this.listenMs >= MIN_RECORDING_MS) this.tell("notice", NO_SOUND);
       this.setState("idle");
       return;
     }
@@ -509,9 +521,9 @@ export class Buddy {
     return this.transcribe(recording).catch(() => "");
   }
 
-  /** An accidental click or no microphone: nothing to transcribe. */
+  /** An accidental click, no microphone, or a recording with no sound: nothing to transcribe. */
   private tooShort(recording: Recording): boolean {
-    return this.listenMs < MIN_RECORDING_MS || recording.data.byteLength === 0;
+    return this.listenMs < MIN_RECORDING_MS || recording.data.byteLength < MIN_RECORDING_BYTES;
   }
 
   /** The words of the last listening. The open window names help the transcription. Rejects when it fails. */
@@ -546,10 +558,24 @@ export class Buddy {
     this.voice.stop();
     this.hideBubble();
     this.setState("listening");
-    this.listenStartedAt = this.ports.clock.now();
+    this.micReadyAt = null;
+    this.micFailed = false;
+    const listening = ++this.listenCount;
+    const current = () => listening === this.listenCount && this.state === "listening";
     this.windowsDuringListen = this.ports.windows.list().catch(() => []);
-    this.ports.recorder.start();
-    this.ports.view.playCue("start");
+    // The start cue sounds when the microphone records, so the teacher does not speak into a closed microphone.
+    this.ports.recorder.start({
+      ready: () => {
+        if (!current() || this.micReadyAt !== null) return;
+        this.micReadyAt = this.ports.clock.now();
+        this.ports.view.playCue("start");
+      },
+      failed: () => {
+        if (!current()) return;
+        this.micFailed = true;
+        this.stopListening();
+      },
+    });
     this.listenLimitTimer = this.ports.clock.setTimeout(() => {
       this.listenLimitTimer = null;
       if (this.state === "listening") this.stopListening();
@@ -559,7 +585,7 @@ export class Buddy {
   private stopListening() {
     if (this.listenLimitTimer !== null) this.ports.clock.clearTimeout(this.listenLimitTimer);
     this.listenLimitTimer = null;
-    this.listenMs = this.ports.clock.now() - this.listenStartedAt;
+    this.listenMs = this.micReadyAt === null ? 0 : this.ports.clock.now() - this.micReadyAt;
     this.ports.recorder.stop();
     this.ports.view.playCue("stop");
     this.setState("processing");

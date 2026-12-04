@@ -3,7 +3,7 @@
 import { app, BrowserWindow, ipcMain, nativeImage, safeStorage, screen, Tray } from "electron";
 import path from "node:path";
 import { Buddy } from "../core/buddy";
-import type { BuddyPorts, Clock } from "../core/ports";
+import type { BuddyPorts, Clock, MicrophoneEvents } from "../core/ports";
 import { AcpAgent, type McpServer, type PermissionHandler } from "./acp";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
@@ -76,9 +76,17 @@ function start() {
   const log = fileLog(dataDir);
   log("夥伴 started");
   const transcriber = new RouterTranscriber({ apiKey: () => apiKeys.get() });
+  // The page reports when the microphone of the current listening opens or fails (buddy:mic-ready, buddy:mic-failed).
+  let microphone: MicrophoneEvents | null = null;
   const ports: BuddyPorts = {
     clock,
-    recorder: { start: () => send("buddy:record", true), stop: () => send("buddy:record", false) },
+    recorder: {
+      start: (mic) => {
+        microphone = mic;
+        send("buddy:record", true);
+      },
+      stop: () => send("buddy:record", false),
+    },
     transcriber: { transcribe: (req) => timed(log, "transcribe", () => transcriber.transcribe(req)) },
     windows: { list: () => listOpenWindows(() => app.getAppMetrics().map((m) => m.pid)) },
     agent: {
@@ -109,6 +117,8 @@ function start() {
 
   ipcMain.on("buddy:click", () => buddy.click());
   ipcMain.on("buddy:speech-ended", () => buddy.speechEnded());
+  ipcMain.on("buddy:mic-ready", () => (log("microphone ready"), microphone?.ready()));
+  ipcMain.on("buddy:mic-failed", () => (log("microphone failed"), microphone?.failed()));
   ipcMain.on("buddy:spoken", (_e, id: number) => voice.ended(id));
   // The page's warnings and errors (for example 麥克風無法使用) go into the log too.
   buddyWindow.webContents.on("console-message", (e) => {
