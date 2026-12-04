@@ -1,6 +1,7 @@
 // Electron shell: wires the 夥伴核心 (src/core) to the real windows, tray, microphone and router.
 // No behaviour lives here. Behaviour belongs in src/core/buddy.ts.
 import { app, BrowserWindow, ipcMain, nativeImage, safeStorage, screen, Tray } from "electron";
+import { homedir } from "node:os";
 import path from "node:path";
 import { Buddy } from "../core/buddy";
 import type { BuddyPorts, Clock, MicrophoneEvents } from "../core/ports";
@@ -21,7 +22,7 @@ import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog, timed } from "./log";
 import { PageVoice } from "./page-voice";
 import { listOpenWindows } from "./windows";
-import { ensureWorkspace } from "./workspace";
+import { ensureBuddyFolder } from "./buddy-folder";
 
 const ROOT = path.join(__dirname, "..", "..");
 const ICON = path.join(ROOT, "assets", "fadou-superhero.png");
@@ -33,11 +34,15 @@ let buddyWindow: BrowserWindow | null = null;
 let settingsWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 
+// The 夥伴資料夾 (ADR 0005). userData moves before the single instance lock, because the lock uses userData.
+const folder = ensureBuddyFolder({ home: homedir() });
+app.setPath("userData", folder.electron);
+
 if (!app.requestSingleInstanceLock()) app.quit();
 else app.whenReady().then(start);
 
 function start() {
-  const dataDir = app.getPath("userData");
+  const dataDir = folder.root;
   const settings = new SettingsStore(dataDir);
   const apiKeys = new ApiKeyStore(dataDir, safeStorage);
 
@@ -63,7 +68,7 @@ function start() {
     .then((mcp) => void (vans = mcp.entry()))
     .catch((err) => console.error("夥伴 MCP did not start:", err));
   // agent-desktop (#5) and the 夥伴 MCP (#6) both reach every ACP session.
-  const workDir = ensureWorkspace(path.join(dataDir, "work"));
+  const workDir = folder.workspace;
   // 權限開關 (#9): a permission request becomes a 確認點 in the 夥伴核心.
   const agent = createAgent(
     workDir,
