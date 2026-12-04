@@ -153,6 +153,16 @@ export class Buddy {
   }
 
   /**
+   * The recorder heard the teacher speak and then stay quiet for a short time (說完自動結束;
+   * the 夥伴 page measures it, see SPEECH_END_SILENCE_MS in renderer/buddy.js).
+   * It ends a listening that a click started. A held 喚醒鍵 (按住說話) ends only on release.
+   */
+  speechEnded(): void {
+    if (this.state !== "listening" || this.wakeKeyHeld) return;
+    this.stopListening();
+  }
+
+  /**
    * The 喚醒鍵 hook stopped without a reason from the 夥伴. The 夥伴 shows 出錯 and says why.
    * While it works on something, the error waits until it goes back to idle.
    */
