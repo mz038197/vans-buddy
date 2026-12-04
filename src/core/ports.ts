@@ -5,7 +5,13 @@
 export type BuddyState = "starting" | "idle" | "listening" | "dictating" | "processing" | "confirming" | "error" | "dictation-failed";
 export type Cue = "start" | "stop";
 export interface OpenWindow { process: string; title: string }
-export interface TranscribeRequest { audio: Uint8Array; mime: string; prompt: string }
+export interface TranscribeRequest {
+  audio: Uint8Array;
+  mime: string;
+  prompt: string;
+  /** The audio of a 聽寫. A failed 聽寫 writes one line in buddy.log, and the 夥伴核心 writes it. */
+  dictation?: true;
+}
 export interface Clock {
   now(): number;
   setTimeout(fn: () => void, ms: number): unknown;

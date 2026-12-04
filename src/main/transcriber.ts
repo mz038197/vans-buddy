@@ -1,4 +1,5 @@
 import type { TranscribeRequest } from "../core/ports";
+import { timed, type Log } from "./log";
 
 export const ROUTER_BASE_URL = "https://ai.vanscoding.com";
 /** The router picks the real model from the transcription shelf of the Class Session. */
@@ -58,4 +59,14 @@ function extensionFor(mime: string): string {
   if (mime.includes("wav")) return "wav";
   if (mime.includes("ogg")) return "ogg";
   return "webm";
+}
+
+/**
+ * The 轉錄器 with its buddy.log lines. A 指令 transcription logs its start, its end and its time.
+ * A 聽寫 transcription logs nothing here: a failed 聽寫 writes one line with the reason only (the 夥伴核心 writes it).
+ */
+export function loggedTranscriber(log: Log, inner: { transcribe(req: TranscribeRequest): Promise<string> }) {
+  return {
+    transcribe: (req: TranscribeRequest) => (req.dictation ? inner.transcribe(req) : timed(log, "transcribe", () => inner.transcribe(req))),
+  };
 }

@@ -143,3 +143,15 @@ test("聽寫失敗後馬上再按兩下：重新開始聽寫，不被失敗樣�
   f.clock.advance(1500);
   assert.equal(f.view.state, "dictating");
 });
+
+test("聽寫的轉錄請求標明是聽寫，指令的不標", async () => {
+  const f = makeFakes({ transcript: "大家好" });
+  const buddy = new Buddy(f.ports);
+  await dictate(buddy, f);
+  buddy.click();
+  f.clock.advance(2000);
+  buddy.click();
+  await buddy.recorded(audio());
+  assert.equal(f.transcribeCalls[0]!.dictation, true);
+  assert.equal(f.transcribeCalls[1]!.dictation, undefined);
+});

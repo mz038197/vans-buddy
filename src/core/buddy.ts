@@ -611,11 +611,14 @@ export class Buddy {
 
   /**
    * The words of the last listening. For a 指令 the open window names help the transcription;
-   * 聽寫 gives its own prompt. Rejects when it fails.
+   * 聽寫 uses its own prompt and marks the request. Rejects when it fails.
    */
-  private async transcribe(recording: Recording, prompt?: string): Promise<string> {
-    prompt ??= transcriptionPrompt(await this.windowsDuringListen);
-    return (await this.ports.transcriber.transcribe({ audio: recording.data, mime: recording.mime, prompt })).trim();
+  private async transcribe(recording: Recording, dictation = false): Promise<string> {
+    const audio = { audio: recording.data, mime: recording.mime };
+    const request = dictation
+      ? { ...audio, prompt: DICTATION_PROMPT, dictation: true as const }
+      : { ...audio, prompt: transcriptionPrompt(await this.windowsDuringListen) };
+    return (await this.ports.transcriber.transcribe(request)).trim();
   }
 
   /** Start 聽寫: the same listening as for a 指令, with its own look and a longer limit. */
@@ -636,7 +639,7 @@ export class Buddy {
     }
     let text: string;
     try {
-      text = await this.transcribe(recording, DICTATION_PROMPT);
+      text = await this.transcribe(recording, true);
     } catch (err) {
       return this.dictationFailed(`transcription failed: ${reason(err)}`);
     }
