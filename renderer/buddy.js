@@ -69,24 +69,27 @@ let recorder = null;
 let chunks = [];
 const MIME = "audio/webm;codecs=opus";
 
-// The microphone takes some time to open (longer for a Bluetooth earphone). A stop can come before it opens:
-// `opening` is the start that waits for the microphone, and `cancelled` is set when that stop came.
-let opening = null;
+// The microphone takes some time to open (longer for a Bluetooth earphone). A stop can come before it opens.
+// `pendingOpen` is the open request that waits for the microphone. A stop in that time sets its `cancelled`.
+let pendingOpen = null;
 
 async function startRecording() {
-  const start = { cancelled: false };
-  opening = start;
-  let micStream;
+  const openRequest = { cancelled: false };
+  pendingOpen = openRequest;
+  let micStream = null;
+  let openError = null;
   try {
     micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (err) {
-    if (opening === start) opening = null;
-    console.error(`麥克風無法使用：${err?.name} ${err?.message}`);
-    if (!start.cancelled) window.buddy.microphoneFailed();
+    openError = err;
+  }
+  if (pendingOpen === openRequest) pendingOpen = null;
+  if (openError) {
+    console.error(`麥克風無法使用：${openError?.name} ${openError?.message}`);
+    if (!openRequest.cancelled) window.buddy.microphoneFailed();
     return;
   }
-  if (opening === start) opening = null;
-  if (start.cancelled) {
+  if (openRequest.cancelled) {
     // The listening ended before the microphone opened: close it again, record nothing.
     micStream.getTracks().forEach((t) => t.stop());
     return;
@@ -121,7 +124,7 @@ async function startRecording() {
   }
 }
 function stopRecording() {
-  if (opening) opening.cancelled = true;
+  if (pendingOpen) pendingOpen.cancelled = true;
   if (recorder) recorder.stop();
   // No microphone: report an empty recording, so the 夥伴 skips it and goes back to idle.
   else window.buddy.recorded(new ArrayBuffer(0), MIME);

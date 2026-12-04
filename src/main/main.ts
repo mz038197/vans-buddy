@@ -117,8 +117,14 @@ function start() {
 
   ipcMain.on("buddy:click", () => buddy.click());
   ipcMain.on("buddy:speech-ended", () => buddy.speechEnded());
-  ipcMain.on("buddy:mic-ready", () => (log("microphone ready"), microphone?.ready()));
-  ipcMain.on("buddy:mic-failed", () => (log("microphone failed"), microphone?.failed()));
+  ipcMain.on("buddy:mic-ready", () => {
+    log("microphone ready");
+    microphone?.ready();
+  });
+  ipcMain.on("buddy:mic-failed", () => {
+    log("microphone failed");
+    microphone?.failed();
+  });
   ipcMain.on("buddy:spoken", (_e, id: number) => voice.ended(id));
   // The page's warnings and errors (for example 麥克風無法使用) go into the log too.
   buddyWindow.webContents.on("console-message", (e) => {

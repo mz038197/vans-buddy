@@ -25,8 +25,8 @@ export class FakeClock implements Clock {
   }
 }
 
-/** Records everything the 夥伴 shows, plays and asks the outside world to do. */
 /**
+ * Records everything the 夥伴 shows, plays and asks the outside world to do.
  * By default the microphone opens at once: recorder.start() calls ready() before it returns.
  * With `slowMicrophone`, the test calls f.microphone.ready() or f.microphone.failed() itself.
  */

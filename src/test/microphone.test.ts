@@ -36,7 +36,7 @@ test("麥克風還沒打開就再點一下：當成誤觸，回到待命，不�
   assert.equal(f.transcribeCalls.length, 0);
   assert.equal(f.view.bubble, null);
   assert.equal(f.view.state, "idle");
-  assert.deepEqual(f.log, ["recorder:start", "recorder:stop", "cue:stop"]);
+  assert.deepEqual(f.log, ["recorder:start", "recorder:stop"]); // 沒有開始提示音，也就沒有結束提示音
 });
 
 test("麥克風打不開：聽取立刻結束，並告訴老師檢查麥克風", async () => {
@@ -57,5 +57,16 @@ test("上一次聽取的麥克風晚到：不影響這一次", () => {
   buddy.click();
   buddy.click(); // 麥克風還沒打開就結束
   f.microphone.ready();
-  assert.deepEqual(f.log, ["recorder:start", "recorder:stop", "cue:stop"]);
+  assert.deepEqual(f.log, ["recorder:start", "recorder:stop"]); // 沒有開始提示音，也就沒有結束提示音
+});
+
+test("麥克風一直沒打開：15 秒上限結束聽取時，告訴老師檢查麥克風", async () => {
+  const f = makeFakes({ slowMicrophone: true, transcript: "不該出現" });
+  const buddy = new Buddy(f.ports);
+  buddy.click();
+  f.clock.advance(15_000);
+  assert.equal(f.view.state, "processing");
+  await buddy.recorded(audio(0));
+  assert.equal(f.transcribeCalls.length, 0);
+  assert.match(f.view.bubble ?? "", /麥克風/);
 });
