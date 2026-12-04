@@ -88,16 +88,6 @@ test("輔助程式意外結束時通知主程式；stop() 造成的結束不算"
   assert.deepEqual(b.events, []);
 });
 
-test("輔助程式送出 READY 後，耳機鍵才算準備好", async () => {
-  const h = startSource();
-  assert.equal(h.source.ready, false);
-  h.say("READY");
-  await tick();
-  assert.equal(h.source.ready, true);
-  h.source.stop();
-  assert.equal(h.source.ready, false);
-});
-
 test("停止後再啟動（開關關了又開），耳機鍵照常運作", async () => {
   const h = startSource();
   h.say("READY");
@@ -109,7 +99,6 @@ test("停止後再啟動（開關關了又開），耳機鍵照常運作", async
   h.say("READY");
   h.say("BUTTON PAUSE");
   await tick();
-  assert.equal(h.source.ready, true);
   assert.deepEqual(h.events, ["pressed"]);
 });
 

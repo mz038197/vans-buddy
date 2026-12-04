@@ -3,7 +3,7 @@
 // play key of a Bluetooth earphone (for example one press on an AirPods stem) to it.
 //
 // Line protocol (one line each, UTF-8), from the helper only:
-//   "READY"            the SMTC session is registered
+//   "READY"            the SMTC session is registered (the 夥伴 does not need it; it helps a manual check)
 //   "BUTTON <name>"    an SMTC button: PLAY, PAUSE, NEXT, PREVIOUS, ...
 // The 夥伴 sends nothing. The helper exits when its stdin closes, and Windows then removes the session,
 // so the earphone controls other players (YouTube) again.
@@ -18,40 +18,27 @@ export interface EarphoneKeyHandlers {
 
 export class EarphoneKeySource {
   private readonly helper: Helper;
-  private isReady = false;
 
-  constructor(launch: () => HelperProcess, private readonly handlers: EarphoneKeyHandlers) {
+  constructor(launch: () => HelperProcess, handlers: EarphoneKeyHandlers) {
     this.helper = new Helper(launch, {
-      line: (line) => this.onLine(line),
-      exited: (code, error) => {
-        this.isReady = false;
-        this.handlers.exited?.(code, error);
+      // One press sends PAUSE while the session plays, and can send PLAY when it does not: both are one press.
+      line: (line) => {
+        if (line === "BUTTON PLAY" || line === "BUTTON PAUSE") handlers.pressed();
       },
+      exited: (code, error) => handlers.exited?.(code, error),
     });
   }
 
-  /** True after the helper said READY, until it stops. */
-  get ready(): boolean {
-    return this.isReady;
-  }
-
-  /** Start the helper. Does nothing while a helper already runs, so only one SMTC session exists. */
+  /**
+   * Start the helper. Does nothing while a helper already runs. While a stopped helper has not exited yet,
+   * the new helper starts when it exits. So only one SMTC session exists.
+   */
   start(): void {
     this.helper.start();
   }
 
   /** Stop the helper. Windows removes the SMTC session when the helper process ends. */
   stop(): void {
-    this.isReady = false;
     this.helper.stop();
-  }
-
-  private onLine(line: string) {
-    if (line === "READY") {
-      this.isReady = true;
-      return;
-    }
-    // One press sends PAUSE while the session plays, and can send PLAY when it does not: both are one press.
-    if (line === "BUTTON PLAY" || line === "BUTTON PAUSE") this.handlers.pressed();
   }
 }
