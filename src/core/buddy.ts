@@ -49,6 +49,16 @@ interface Listening {
   micFailed: boolean;
 }
 
+/** The last press of the 喚醒鍵 or the 聽寫鍵. */
+interface KeyPress {
+  /** The key is down now: a second DOWN is auto-repeat. */
+  held: boolean;
+  /** When the key went down. */
+  at: number;
+  /** This press started the current listening, so a long hold ends it on release (按住說話). */
+  startedListening: boolean;
+}
+
 /** Recordings shorter than this are an accidental click: skip them. */
 export const MIN_RECORDING_MS = 500;
 /**
@@ -102,12 +112,8 @@ export class Buddy {
   private windowsDuringListen: Promise<OpenWindow[]> = Promise.resolve([]);
   private bubbleTimer: unknown = null;
   private listenLimitTimer: unknown = null;
-  private wakeKeyHeld = false;
-  private pressAt = 0;
-  private pressStartedListening = false;
-  private dictationKeyHeld = false;
-  private dictationPressAt = 0;
-  private dictationPressStarted = false;
+  private readonly wakeKey: KeyPress = { held: false, at: 0, startedListening: false };
+  private readonly dictationKey: KeyPress = { held: false, at: 0, startedListening: false };
   private readonly commands = new CommandHistory();
   private output: OutputOptions = { ...DEFAULT_OUTPUT };
   private asking: OpenQuestion | null = null;
@@ -176,32 +182,22 @@ export class Buddy {
 
   /** The teacher pressed the 喚醒鍵. */
   wakeKeyDown(): void {
-    if (this.wakeKeyHeld) return; // auto-repeat while the key is held
-    this.wakeKeyHeld = true;
-    this.pressAt = this.ports.clock.now();
-    this.pressStartedListening = false;
-    if (this.state === "starting") {
-      this.tell("notice", STILL_STARTING);
-    } else if (this.state === "confirming") {
-      this.startAnswer();
-      this.pressStartedListening = true;
-    } else if (this.canInterrupt()) {
-      this.startInterrupt();
-      this.pressStartedListening = true;
-    } else if (this.resting()) {
-      this.startListening();
-      this.pressStartedListening = true;
-    } else if (this.state === "listening") {
-      this.stopListening();
-    }
+    this.keyDown(this.wakeKey, () => {
+      if (this.state === "confirming") this.startAnswer();
+      else if (this.canInterrupt()) this.startInterrupt();
+      else if (this.resting()) this.startListening();
+      else {
+        if (this.state === "starting") this.tell("notice", STILL_STARTING);
+        else if (this.state === "listening") this.stopListening();
+        return false;
+      }
+      return true;
+    });
   }
 
   /** The teacher released the 喚醒鍵. */
   wakeKeyUp(): void {
-    this.wakeKeyHeld = false;
-    const held = this.ports.clock.now() - this.pressAt;
-    if (this.state === "listening" && this.pressStartedListening && held > HOLD_TO_TALK_MS) this.stopListening();
-    this.pressStartedListening = false;
+    this.keyUp(this.wakeKey, "listening");
   }
 
   /**
@@ -209,24 +205,35 @@ export class Buddy {
    * While the 夥伴 listens for a 指令 or waits at a 確認點, the 聽寫鍵 does nothing.
    */
   dictationKeyDown(): void {
-    if (this.dictationKeyHeld) return; // auto-repeat while the key is held
-    this.dictationKeyHeld = true;
-    this.dictationPressAt = this.ports.clock.now();
-    this.dictationPressStarted = false;
-    if (this.canDictate()) {
-      this.startDictation();
-      this.dictationPressStarted = true;
-    } else if (this.state === "dictating") {
-      this.stopListening();
-    }
+    this.keyDown(this.dictationKey, () => {
+      if (this.canDictate()) {
+        this.startDictation();
+        return true;
+      }
+      if (this.state === "dictating") this.stopListening();
+      return false;
+    });
   }
 
   /** The teacher released the 聽寫鍵. */
   dictationKeyUp(): void {
-    this.dictationKeyHeld = false;
-    const held = this.ports.clock.now() - this.dictationPressAt;
-    if (this.state === "dictating" && this.dictationPressStarted && held > HOLD_TO_TALK_MS) this.stopListening();
-    this.dictationPressStarted = false;
+    this.keyUp(this.dictationKey, "dictating");
+  }
+
+  /** A key went down. `act` does what the press does and returns true when it started a listening. */
+  private keyDown(key: KeyPress, act: () => boolean) {
+    if (key.held) return; // auto-repeat while the key is held
+    key.held = true;
+    key.at = this.ports.clock.now();
+    key.startedListening = act();
+  }
+
+  /** A key went up. A press that started this listening and was held long enough is 按住說話: the release ends it. */
+  private keyUp(key: KeyPress, listening: "listening" | "dictating") {
+    key.held = false;
+    const held = this.ports.clock.now() - key.at;
+    if (this.state === listening && key.startedListening && held > HOLD_TO_TALK_MS) this.stopListening();
+    key.startedListening = false;
   }
 
   /**
@@ -236,10 +243,10 @@ export class Buddy {
    */
   speechEnded(): void {
     if (this.state === "dictating") {
-      if (!this.dictationKeyHeld) this.stopListening();
+      if (!this.dictationKey.held) this.stopListening();
       return;
     }
-    if (this.state !== "listening" || this.wakeKeyHeld) return;
+    if (this.state !== "listening" || this.wakeKey.held) return;
     this.stopListening();
   }
 
