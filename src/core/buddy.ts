@@ -491,7 +491,8 @@ export class Buddy {
     return new Promise((resolve) => {
       this.waitingQuestions.push({ question, resolve });
       // While the teacher speaks to the 夥伴 (喚醒鍵 while working), the question waits for that first.
-      if (!this.asking && !this.interrupting) this.nextQuestion();
+      // 聽寫 also comes first: the question waits until the paste or the failure.
+      if (!this.asking && !this.interrupting && !this.dictating) this.nextQuestion();
     });
   }
 
@@ -616,7 +617,8 @@ export class Buddy {
   private dictationDone() {
     const waiting = this.whenDictationEnds;
     this.whenDictationEnds = [];
-    if (waiting.length === 0) return this.resume(this.dictationAfter);
+    this.resume(this.dictationAfter);
+    if (waiting.length === 0) return this.resumeQuestions();
     for (const then of waiting) void then();
   }
 
@@ -627,13 +629,16 @@ export class Buddy {
 
   /** A failed 聽寫: paste nothing, say nothing, show the short failure look. The log gets the reason, never the words. */
   private dictationFailed(why: string) {
-    this.dictating = false;
+    // With nothing under it, a new listening can start during the failure look.
+    // With a 指令 or the start of Claude Code under it, the 聽寫 lasts until the look ends.
+    this.dictating = this.dictationAfter !== "idle" || this.whenDictationEnds.length > 0;
     this.ports.log?.(`dictation failed: ${why}`);
     this.hideBubble();
     this.setState("dictation-failed");
     this.bubbleTimer = this.ports.clock.setTimeout(() => {
       this.bubbleTimer = null;
-      this.setState("idle");
+      this.dictating = false;
+      this.dictationDone();
     }, DICTATION_FAILED_MS);
   }
 

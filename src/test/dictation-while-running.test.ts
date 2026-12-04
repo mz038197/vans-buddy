@@ -108,3 +108,66 @@ test("指令在聽寫時出錯：貼上後才顯示出錯", async () => {
   assert.equal(f.view.state, "error");
   assert.equal(f.view.bubble, "Claude Code 出錯：連線中斷");
 });
+
+test("指令進行中聽寫失敗：顯示短暫的失敗樣子，再回到處理中並顯示指令的工作；這段時間點圖案不開始聽取", async () => {
+  const { f, buddy, agent } = await workingBuddy({ transcript: "" });
+  agent.narrate("我先打開 Chrome。");
+  startDictation(f, buddy);
+  await buddy.recorded(audio());
+  assert.equal(f.view.state, "dictation-failed");
+  assert.equal(f.view.bubble, null);
+  buddy.click();
+  assert.equal(f.view.state, "dictation-failed");
+
+  f.clock.advance(1500);
+  assert.equal(f.view.state, "processing");
+  assert.equal(f.view.bubble, "我先打開 Chrome。");
+  assert.equal(agent.cancelCalls, 0);
+});
+
+test("指令在聽寫失敗的樣子時完成：失敗樣子結束後才顯示結果", async () => {
+  const { f, buddy, agent, command } = await workingBuddy({ transcript: "" });
+  startDictation(f, buddy);
+  await buddy.recorded(audio());
+  await agent.reply("課程網站打開了");
+  await command;
+  assert.equal(f.view.state, "dictation-failed");
+
+  f.clock.advance(1500);
+  assert.equal(f.view.bubble, "課程網站打開了");
+  assert.equal(f.view.state, "idle");
+});
+
+test("聽寫時來的確認點：等聽寫結束才問", async () => {
+  const { f, buddy, agent } = await workingBuddy();
+  startDictation(f, buddy);
+  const answer = buddy.askTeacher({ question: "要送出報名表嗎？", kind: "confirm" });
+  assert.equal(f.view.state, "processing");
+  assert.equal(f.view.bubble, null);
+
+  await buddy.recorded(audio());
+  assert.deepEqual(f.pasted, ["今天的作業是第三章"]);
+  assert.equal(f.view.state, "confirming");
+  assert.equal(f.view.bubble, "要送出報名表嗎？");
+  assert.equal(agent.cancelCalls, 0);
+  void answer;
+});
+
+test("確認點等老師回答時，耳機鍵按兩下不開始聽寫", async () => {
+  const { f, buddy } = await workingBuddy();
+  void buddy.askTeacher({ question: "要送出報名表嗎？", kind: "confirm" });
+  assert.equal(f.view.state, "confirming");
+  buddy.earphoneDoublePress();
+  assert.equal(f.view.state, "confirming");
+  buddy.click();
+  buddy.earphoneDoublePress();
+  assert.equal(f.view.state, "listening");
+});
+
+test("工作中按喚醒鍵插話時，耳機鍵按兩下不開始聽寫", async () => {
+  const { f, buddy } = await workingBuddy();
+  buddy.click();
+  assert.equal(f.view.state, "listening");
+  buddy.earphoneDoublePress();
+  assert.equal(f.view.state, "listening");
+});
