@@ -3,11 +3,109 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import { MediaKeySource } from "../main/media-key";
 import { SettingsStore } from "../main/settings";
+import type { HookProcess } from "../main/wake-key";
 
 test("耳機鍵預設關閉；存成開啟後，下次啟動沿用", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "vans-buddy-test-"));
   assert.equal(new SettingsStore(dir).load().earphoneKey, false);
   new SettingsStore(dir).update({ earphoneKey: true });
   assert.equal(new SettingsStore(dir).load().earphoneKey, true);
+});
+
+/** A fake 耳機鍵輔助程式: the test writes its stdout lines. */
+function fakeHelper() {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const proc = Object.assign(new EventEmitter(), {
+    stdin,
+    stdout,
+    killed: false,
+    kill() {
+      proc.killed = true;
+      proc.emit("exit", null);
+      return true;
+    },
+  });
+  const say = (line: string) => stdout.write(line + "\n");
+  return { proc, say };
+}
+const tick = () => new Promise((r) => setImmediate(r));
+
+function startSource() {
+  const helpers: ReturnType<typeof fakeHelper>[] = [];
+  const events: string[] = [];
+  const source = new MediaKeySource(
+    () => {
+      const h = fakeHelper();
+      helpers.push(h);
+      return h.proc as unknown as HookProcess;
+    },
+    {
+      pressed: () => events.push("pressed"),
+      exited: (code) => events.push(`exited ${code}`),
+    },
+  );
+  source.start();
+  const current = () => helpers[helpers.length - 1];
+  return { source, events, helpers, say: (line: string) => current().say(line), current };
+}
+
+test("耳機鍵按一下（PLAY 或 PAUSE）各算一次按壓", async () => {
+  const h = startSource();
+  h.say("READY");
+  h.say("BUTTON PLAY");
+  h.say("BUTTON PAUSE");
+  await tick();
+  assert.deepEqual(h.events, ["pressed", "pressed"]);
+});
+
+test("按兩下（NEXT）、按三下（PREVIOUS）和不認得的按鈕不觸發任何事", async () => {
+  const h = startSource();
+  h.say("READY");
+  h.say("BUTTON NEXT");
+  h.say("BUTTON PREVIOUS");
+  h.say("BUTTON STOP");
+  h.say("BUTTON");
+  h.say("hello");
+  await tick();
+  assert.deepEqual(h.events, []);
+});
+
+test("輔助程式意外結束時通知主程式；stop() 造成的結束不算", () => {
+  const a = startSource();
+  a.current().proc.emit("exit", 1);
+  assert.deepEqual(a.events, ["exited 1"]);
+  const b = startSource();
+  b.source.stop();
+  assert.equal(b.current().proc.killed, true);
+  assert.deepEqual(b.events, []);
+});
+
+test("輔助程式送出 READY 後，耳機鍵才算準備好", async () => {
+  const h = startSource();
+  assert.equal(h.source.ready, false);
+  h.say("READY");
+  await tick();
+  assert.equal(h.source.ready, true);
+  h.source.stop();
+  assert.equal(h.source.ready, false);
+});
+
+test("停止後再啟動（開關關了又開），耳機鍵照常運作", async () => {
+  const h = startSource();
+  h.say("READY");
+  await tick();
+  h.source.stop();
+  h.source.start();
+  assert.equal(h.helpers.length, 2);
+  assert.equal(h.helpers[0].proc.killed, true);
+  h.say("READY");
+  h.say("BUTTON PAUSE");
+  await tick();
+  assert.equal(h.source.ready, true);
+  assert.deepEqual(h.events, ["pressed"]);
 });
