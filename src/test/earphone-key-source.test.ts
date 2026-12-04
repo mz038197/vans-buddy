@@ -16,8 +16,11 @@ test("耳機鍵預設關閉；存成開啟後，下次啟動沿用", () => {
   assert.equal(new SettingsStore(dir).load().earphoneKey, true);
 });
 
-/** A fake 耳機鍵輔助程式: the test writes its stdout lines. */
-function fakeHelper() {
+/**
+ * A fake 耳機鍵輔助程式: the test writes its stdout lines. With slowExit, kill() does not end the process:
+ * the test calls exit() later, as Windows does when the real process takes time to end.
+ */
+function fakeHelper(slowExit = false) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const proc = Object.assign(new EventEmitter(), {
@@ -26,21 +29,21 @@ function fakeHelper() {
     killed: false,
     kill() {
       proc.killed = true;
-      proc.emit("exit", null);
+      if (!slowExit) proc.emit("exit", null);
       return true;
     },
   });
   const say = (line: string) => stdout.write(line + "\n");
-  return { proc, say };
+  return { proc, say, exit: () => proc.emit("exit", null) };
 }
 const tick = () => new Promise((r) => setImmediate(r));
 
-function startSource() {
+function startSource(slowExit = false) {
   const helpers: ReturnType<typeof fakeHelper>[] = [];
   const events: string[] = [];
   const source = new EarphoneKeySource(
     () => {
-      const h = fakeHelper();
+      const h = fakeHelper(slowExit);
       helpers.push(h);
       return h.proc as unknown as HelperProcess;
     },
@@ -131,4 +134,29 @@ test("輔助程式無法啟動（error 事件）時，當作意外結束通知�
   assert.deepEqual(h.events, ["exited null"]);
   h.source.start();
   assert.equal(h.helpers.length, 2);
+});
+
+test("開關快速關了又開：舊的輔助程式結束後才啟動新的，兩個 SMTC 工作階段不會同時存在", async () => {
+  const h = startSource(true);
+  h.say("READY");
+  await tick();
+  h.source.stop();
+  h.source.start();
+  assert.equal(h.helpers.length, 1);
+  h.helpers[0].exit();
+  assert.equal(h.helpers.length, 2);
+  h.say("READY");
+  h.say("BUTTON PAUSE");
+  await tick();
+  assert.deepEqual(h.events, ["pressed"]);
+});
+
+test("開關快速關、開、關：舊的輔助程式結束後不啟動新的", () => {
+  const h = startSource(true);
+  h.source.stop();
+  h.source.start();
+  h.source.stop();
+  h.helpers[0].exit();
+  assert.equal(h.helpers.length, 1);
+  assert.deepEqual(h.events, []);
 });

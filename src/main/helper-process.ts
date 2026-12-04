@@ -26,15 +26,37 @@ export interface HelperEvents {
 
 export class Helper {
   private proc: HelperProcess | null = null;
+  /** A process that stop() killed and that has not exited yet. */
+  private stopping: HelperProcess | null = null;
+  /** start() came while a stopped process still ran: start a new one when it exits. */
+  private startAfterStop = false;
 
   constructor(private readonly launch: () => HelperProcess, private readonly events: HelperEvents) {}
 
-  /** Start the process. Does nothing while a process already runs. */
+  /**
+   * Start the process. Does nothing while a process already runs. While a stopped process has not
+   * exited yet, the new process starts when it exits, so two processes never run at the same time.
+   */
   start(): void {
     if (this.proc) return;
+    if (this.stopping) {
+      this.startAfterStop = true;
+      return;
+    }
     const proc = this.launch();
     this.proc = proc;
+    let gone = false;
     const ended = (code: number | null, error?: Error) => {
+      if (gone) return;
+      gone = true;
+      if (this.stopping === proc) {
+        this.stopping = null;
+        if (this.startAfterStop) {
+          this.startAfterStop = false;
+          this.start();
+        }
+        return;
+      }
       if (this.proc !== proc) return;
       this.proc = null;
       this.events.exited(code, error);
@@ -49,9 +71,12 @@ export class Helper {
 
   /** Stop the process. This is not an unexpected exit, so it does not call exited(). */
   stop(): void {
+    this.startAfterStop = false;
     const proc = this.proc;
+    if (!proc) return;
     this.proc = null;
-    proc?.kill();
+    this.stopping = proc;
+    proc.kill();
   }
 
   /** Write one line to the running process. Does nothing when no process runs. */
