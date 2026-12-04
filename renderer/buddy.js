@@ -83,6 +83,7 @@ async function startRecording() {
     recorder.onstop = async () => {
       const blob = new Blob(chunks, { type: MIME });
       recorder = null;
+      stopSpeechWatch();
       // Close the microphone after each recording. An open microphone keeps a Bluetooth earphone
       // in hands-free mode, and in that mode its 耳機鍵 does not reach Windows.
       stream?.getTracks().forEach((t) => t.stop());
@@ -90,9 +91,11 @@ async function startRecording() {
       window.buddy.recorded(await blob.arrayBuffer(), MIME);
     };
     recorder.start();
+    startSpeechWatch(stream);
   } catch (err) {
     // A stream from an unplugged or changed microphone: get a new one next time.
     console.error(`錄音無法開始：${err?.name} ${err?.message}`);
+    stopSpeechWatch();
     stream?.getTracks().forEach((t) => t.stop());
     stream = null;
     recorder = null;
@@ -104,6 +107,55 @@ function stopRecording() {
   else window.buddy.recorded(new ArrayBuffer(0), MIME);
 }
 window.buddy.onRecord((on) => (on ? startRecording() : stopRecording()));
+
+// ---- 說完自動結束 ----
+// While it records, the page measures the microphone level. After the teacher spoke and then stayed
+// quiet for SPEECH_END_SILENCE_MS, it tells main once. Main (Buddy.speechEnded) decides: it ends only
+// a listening that a click started, not 按住說話. With no speech at all, nothing is sent (15 s limit).
+const SPEECH_END_SILENCE_MS = 1200;
+// RMS of the samples (range 0..1) above this counts as speech. With noiseSuppression on, a quiet room
+// is about 0.005 and normal speech near the microphone is 0.03 or more.
+const SPEECH_LEVEL = 0.02;
+// Speech must be above SPEECH_LEVEL for this long in total, so a short noise (a cough, the start cue) does not count.
+const MIN_SPEECH_MS = 200;
+const WATCH_EVERY_MS = 50;
+let watch = null;
+
+function startSpeechWatch(micStream) {
+  stopSpeechWatch();
+  audioCtx ??= new AudioContext();
+  void audioCtx.resume();
+  const source = audioCtx.createMediaStreamSource(micStream);
+  const analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 1024;
+  source.connect(analyser); // not to the speakers
+  const samples = new Float32Array(analyser.fftSize);
+  let speechMs = 0;
+  let quietMs = 0;
+  const timer = setInterval(() => {
+    analyser.getFloatTimeDomainData(samples);
+    let sum = 0;
+    for (const s of samples) sum += s * s;
+    const rms = Math.sqrt(sum / samples.length);
+    if (rms > SPEECH_LEVEL) {
+      speechMs += WATCH_EVERY_MS;
+      quietMs = 0;
+    } else {
+      quietMs += WATCH_EVERY_MS;
+    }
+    if (speechMs >= MIN_SPEECH_MS && quietMs >= SPEECH_END_SILENCE_MS) {
+      stopSpeechWatch();
+      window.buddy.speechEnded();
+    }
+  }, WATCH_EVERY_MS);
+  watch = { timer, source };
+}
+function stopSpeechWatch() {
+  if (!watch) return;
+  clearInterval(watch.timer);
+  watch.source.disconnect();
+  watch = null;
+}
 
 // ---- click-through, click and drag ----
 // The window is transparent; only the picture and the bubble take the mouse.

@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld("buddy", {
   // 夥伴 page -> main
   click: () => ipcRenderer.send("buddy:click"),
   recorded: (data: ArrayBuffer, mime: string) => ipcRenderer.send("buddy:recorded", data, mime),
+  speechEnded: () => ipcRenderer.send("buddy:speech-ended"),
   hover: (over: boolean) => ipcRenderer.send("buddy:hover", over),
   dragStart: (x: number, y: number) => ipcRenderer.send("buddy:drag-start", x, y),
   dragMove: (x: number, y: number) => ipcRenderer.send("buddy:drag-move", x, y),

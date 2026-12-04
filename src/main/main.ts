@@ -108,6 +108,7 @@ function start() {
   buddyWindow.webContents.once("did-finish-load", () => void mcpReady.then(() => buddy.start()));
 
   ipcMain.on("buddy:click", () => buddy.click());
+  ipcMain.on("buddy:speech-ended", () => buddy.speechEnded());
   ipcMain.on("buddy:spoken", (_e, id: number) => voice.ended(id));
   // The page's warnings and errors (for example 麥克風無法使用) go into the log too.
   buddyWindow.webContents.on("console-message", (e) => {
