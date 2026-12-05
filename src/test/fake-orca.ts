@@ -34,16 +34,68 @@ function chain(depth: number, bounds: Bounds, child: object): object {
   return node;
 }
 
+/** One more Orca window of the fake desktop, with its own AI 窗. */
+export interface FakeOrcaWindow {
+  id: string;
+  cells: FakeCell[];
+  minimized?: boolean;
+  /** Above the main Orca window in the z-order. Default: below it. */
+  above?: boolean;
+}
+
+/** The id of the main fake Orca window (the one with the `cells`). */
+export const ORCA_ID = "w-460636";
+/** The id of the fake Chrome window that covers Orca when `covered` is true. */
+export const CHROME_ID = "w-chrome";
+
 /**
- * A fake desktop with an Orca window in front. It answers agent-desktop commands like the real CLI (JSON `data`, or a
- * thrown error) and keeps the real cursor and the clicks.
+ * A fake desktop with an Orca window. It answers agent-desktop commands like the real CLI (JSON `data`, or a
+ * thrown error) and keeps the real cursor and the clicks. list-windows gives the windows in the z-order, the top
+ * window first, as the real CLI does. By default Orca is in front. Options:
+ * - `covered`: a Chrome window is in front of Orca and has the focus.
+ * - `minimized`: the Orca window is minimized. Its tree has no AI 窗 until it is restored.
+ * - `more`: more Orca windows, above or below the main one.
+ * - `open: false`: Orca is not open.
+ * All windows fill the same screen, so the cursor is on the top window that is not minimized.
  */
-export function fakeOrca(cells: FakeCell[], opts: { window?: Bounds; open?: boolean } = {}) {
+export function fakeOrca(
+  cells: FakeCell[],
+  opts: { window?: Bounds; open?: boolean; covered?: boolean; minimized?: boolean; more?: FakeOrcaWindow[] } = {},
+) {
   const win = opts.window ?? { x: -8, y: -8, width: 1936, height: 1048 };
   const log: string[] = [];
   let cursor: { x: number; y: number } | null = null;
+  let underCursor: string | null = null;
   const clicks: { x: number; y: number }[] = [];
   let ref = 0;
+
+  interface Win {
+    id: string;
+    app_name: string;
+    title: string;
+    cells: FakeCell[];
+    minimized: boolean;
+  }
+  const orca = (id: string, c: FakeCell[], minimized = false): Win => ({ id, app_name: "Orca.exe", title: "Orca", cells: c, minimized });
+  const more = opts.more ?? [];
+  const code: Win = { id: "w-1", app_name: "Code.exe", title: "vans-buddy - Visual Studio Code", cells: [], minimized: false };
+  /** The z-order: the top window first. */
+  const z: Win[] =
+    opts.open === false
+      ? [code]
+      : [
+          ...(opts.covered ? [{ id: CHROME_ID, app_name: "chrome.exe", title: "課程網站 - Google Chrome", cells: [], minimized: false }] : []),
+          ...more.filter((m) => m.above).map((m) => orca(m.id, m.cells, m.minimized)),
+          orca(ORCA_ID, cells, opts.minimized),
+          ...more.filter((m) => !m.above).map((m) => orca(m.id, m.cells, m.minimized)),
+          code,
+        ];
+  const byId = (id: string | undefined) => z.find((w) => w.id === id);
+  const toTop = (w: Win) => {
+    z.splice(z.indexOf(w), 1);
+    z.unshift(w);
+  };
+  const front = () => z.find((w) => !w.minimized) ?? null;
 
   const cellNode = (cell: FakeCell) => {
     const input = (b: Bounds, hidden: boolean) => ({
@@ -61,7 +113,7 @@ export function fakeOrca(cells: FakeCell[], opts: { window?: Bounds; open?: bool
     return { role: "group", bounds: cell, children: [visible, ...hidden] };
   };
 
-  const tree = () => {
+  const tree = (cells: FakeCell[]) => {
     const page = { x: 0, y: 0, width: win.width - 16, height: win.height - 16 };
     const panes = { role: "group", bounds: { x: 220, y: 0, width: 1700, height: 1008 }, children: [{ role: "button", name: "新分頁", bounds: { x: 230, y: 4, width: 20, height: 20 } }, ...cells.map(cellNode)] };
     return { role: "window", name: "Orca", bounds: win, states: ["focused"], children: [chain(12, page, chain(5, panes.bounds, panes))] };
@@ -80,33 +132,65 @@ export function fakeOrca(cells: FakeCell[], opts: { window?: Bounds; open?: bool
     if (!args.includes("--headed")) throw new Error("INVALID_ARGS: mouse commands need --headed");
   };
 
+  const flag = (args: string[], name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+  const moveTo = (p: { x: number; y: number }) => {
+    cursor = p;
+    underCursor = front()?.id ?? null;
+  };
+
   const command: DesktopCommand = async (args) => {
     log.push(args.join(" "));
     const [cmd] = args;
     switch (cmd) {
       case "list-windows": {
-        const app = args[args.indexOf("--app") + 1];
-        const orca = { id: "w-460636", app_name: "Orca.exe", title: "Orca", bounds: win, is_focused: true, minimized: false, visible: true, pid: 4242, accessible: true };
-        const code = { id: "w-1", app_name: "Code.exe", title: "vans-buddy - Visual Studio Code", bounds: win, is_focused: false, minimized: false, visible: true, pid: 1, accessible: true };
-        const all = opts.open === false ? [code] : [orca, code];
-        return args.includes("--app") ? all.filter((w) => w.app_name === app) : all;
+        const app = flag(args, "--app");
+        const all = z.map((w) => ({
+          id: w.id,
+          app_name: w.app_name,
+          title: w.title,
+          // A minimized window sits far off the screen, as on the real Windows.
+          bounds: w.minimized ? { x: -32000, y: -32000, width: 160, height: 28 } : win,
+          is_focused: z[0] === w && !w.minimized,
+          minimized: w.minimized,
+          visible: true,
+          pid: 4242,
+          accessible: true,
+        }));
+        return app ? all.filter((w) => w.app_name === app) : all;
+      }
+      case "focus-window": {
+        const w = byId(flag(args, "--window-id"));
+        if (!w) throw new Error("WINDOW_NOT_FOUND");
+        if (!args.includes("--headed")) throw new Error("INVALID_ARGS: focus-window needs --headed to change the focus");
+        // focus-window does not restore a minimized window: it stays minimized.
+        toTop(w);
+        return { focused: true };
+      }
+      case "restore": {
+        const w = byId(flag(args, "--window-id"));
+        if (!w) throw new Error("WINDOW_NOT_FOUND");
+        w.minimized = false;
+        return { restored: true };
       }
       case "snapshot": {
-        if (args[args.indexOf("--window-id") + 1] !== "w-460636") throw new Error("WINDOW_NOT_FOUND");
+        const w = byId(flag(args, "--window-id"));
+        if (!w || w.app_name !== "Orca.exe") throw new Error("WINDOW_NOT_FOUND");
+        // A minimized window has nothing on the screen.
+        if (w.minimized) return { app: "Orca.exe", complete: true, tree: { role: "window", name: "Orca", bounds: { x: -32000, y: -32000, width: 160, height: 28 } } };
         if (!args.includes("--include-bounds")) return { app: "Orca.exe", complete: true, tree: { role: "window", name: "Orca" } };
-        const depth = Number(args[args.indexOf("--max-depth") + 1]);
+        const depth = Number(flag(args, "--max-depth"));
         // The inputs are at depth 24 on the real Orca; the default depth (10) does not reach them.
         if (!(depth >= 30)) return { app: "Orca.exe", complete: false, tree: { role: "window", name: "Orca", bounds: win } };
-        return { app: "Orca.exe", complete: true, snapshot_id: "s1", window: { id: "w-460636", title: "Orca" }, tree: tree() };
+        return { app: "Orca.exe", complete: true, snapshot_id: "s1", window: { id: w.id, title: "Orca" }, tree: tree(w.cells) };
       }
       case "mouse-move":
         headed(args);
-        cursor = point(args);
+        moveTo(point(args));
         return { moved: true };
       case "mouse-click": {
         headed(args);
         const at = point(args);
-        cursor = at;
+        moveTo(at);
         clicks.push(at);
         return { clicked: true };
       }
@@ -120,6 +204,8 @@ export function fakeOrca(cells: FakeCell[], opts: { window?: Bounds; open?: bool
     log,
     /** Where the real cursor is, or null when the tool did not move it. */
     cursor: () => cursor,
+    /** The id of the window that was under the real cursor when the tool moved it: the top window that is not minimized. */
+    underCursor: () => underCursor,
     clicks: () => clicks,
   };
 }
