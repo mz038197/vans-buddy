@@ -130,7 +130,7 @@ export class Buddy {
   private claudeCode: "starting" | "ready" | "failed" = "ready";
   /** How the start of Claude Code ended, when it ended during a listening from rest: it shows after that. */
   private startEnd: (() => void) | null = null;
-  /** The 呼叫詞 of the next listening. */
+  /** The 呼叫詞 and the 結尾口令 of the next listening. */
   private heardWords: HeardWords = DEFAULT_HEARD_WORDS;
   private switches: PermissionSwitches = { ...DEFAULT_PERMISSION_SWITCHES };
   /** The 喚醒鍵 and 耳機鍵 errors that wait for the next idle, oldest first. Each one shows in turn. */
@@ -149,6 +149,11 @@ export class Buddy {
   /** The teacher changed a 權限開關. It applies to the next 指令; the 夥伴 does not restart. */
   permissionsChanged(patch: Partial<PermissionSwitches>): void {
     this.switches = { ...this.switches, ...patch };
+  }
+
+  /** The teacher changed the 呼叫詞 or the 結尾口令. They apply to the next listening; the 夥伴 does not restart. */
+  heardWordsChanged(words: HeardWords): void {
+    this.heardWords = words;
   }
 
   /** The teacher clicked the 夥伴 picture (or pressed the 耳機鍵 once). */
