@@ -4,12 +4,7 @@
 import { z } from "zod";
 import type { Clock } from "../core/ports";
 import { defineTool, type BuddyTool } from "./buddy-mcp";
-
-/**
- * The agent-desktop command port: runs one agent-desktop command (for example `["list-windows", "--app", "chrome.exe"]`)
- * and returns `data` of its JSON envelope. Rejects with a short reason when the command fails.
- */
-export type DesktopCommand = (args: string[]) => Promise<unknown>;
+import { centreOf, type Bounds, type DesktopCommand, type WindowInfo } from "./desktop-types";
 
 /** The texts of zh-TW Chrome that the 夥伴分頁 tools read. Keep them in this one place. */
 export const CHROME_TEXT = {
@@ -90,13 +85,6 @@ export const REASON = {
   tooLate: (limitMs: number) => `加入夥伴分頁超過 ${limitMs / 1000} 秒，放棄了。`,
 } as const;
 
-interface WindowInfo {
-  id: string;
-  title?: string;
-  is_focused?: boolean;
-  /** The screen bounds of the window, when agent-desktop gives them. */
-  bounds?: Bounds;
-}
 interface TabMatch {
   name: string;
   ref_id: string;
@@ -259,13 +247,6 @@ export interface AdoptResult {
   title: string;
   /** True when the tab was in the 夥伴 tab group before. */
   already: boolean;
-}
-
-interface Bounds {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
 }
 
 interface MenuItem {
@@ -469,8 +450,7 @@ class Adoption {
     const box = ((await this.step(["get", tab.ref_id, "--property", "bounds"])) as { value?: Bounds } | null)?.value;
     if (!box) throw new Error(REASON.noBounds);
     await this.step(["focus-window", "--window-id", win.id, "--headed"]);
-    const x = Math.round(box.x + box.width / 2);
-    const y = Math.round(box.y + box.height / 2);
+    const { x, y } = centreOf(box);
     // The --xy= form, because a screen left of or above the main screen has negative coordinates.
     await this.step(["mouse-click", "--headed", "--button", "right", `--xy=${x},${y}`]);
     this.openMenus = ["tab menu"];

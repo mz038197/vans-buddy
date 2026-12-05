@@ -147,3 +147,33 @@ test("夥伴規則：捷徑網址和搜尋不再直接用 open_url、web_search"
   assert.doesNotMatch(section, /搜尋…」用 mcp__vans__web_search/);
   assert.match(section, /網址.*網頁段落/);
 });
+
+test("夥伴規則：移到或切到 AI 窗時用 mcp__vans__go_to_ai_window，不用 desktop_find", () => {
+  const section = rulesSection("## AI 窗");
+  assert.match(section, /移到或切到 AI 窗.*mcp__vans__go_to_ai_window.*不用 `desktop_find`/);
+});
+
+test("夥伴規則：移動滑鼠到有名字的東西，先用 desktop_find 再用 desktop_hover，找不到元素才用截圖和座標", () => {
+  const section = rulesSection("## 移動滑鼠");
+  assert.match(section, /desktop_find.*desktop_hover/);
+  assert.match(section, /找不到元素.*才.*desktop_screenshot.*desktop_mouse_move.*座標/);
+  assert.ok(section.indexOf("desktop_find") < section.indexOf("desktop_screenshot"), "find comes before the screenshot");
+});
+
+test("夥伴規則：移動滑鼠和移動後的點擊用 agent-desktop，網頁上的東西也一樣", () => {
+  const section = rulesSection("## 移動滑鼠");
+  assert.match(section, /移動滑鼠和移動後的點擊.*agent-desktop.*網頁上的東西也一樣/);
+  assert.match(section, /Claude in Chrome 不會移動真的游標/);
+});
+
+test("夥伴規則：「移到……」只移游標；「移到……並按下」「點……」「切到……」才點一下", () => {
+  const section = rulesSection("## 移動滑鼠");
+  assert.match(section, /「移到……」.*只移游標.*不點/);
+  assert.match(section, /「移到……並按下」.*「點……」.*「切到……」.*才.*點一下/);
+});
+
+test("夥伴規則：移動滑鼠前後不說旁白，成功後也不說結果", () => {
+  const section = rulesSection("## 移動滑鼠");
+  assert.match(section, /移動滑鼠前後不說旁白/);
+  assert.match(section, /成功後也不說結果/);
+});

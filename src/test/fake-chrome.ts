@@ -1,6 +1,6 @@
 // A fake zh-TW Chrome on a fake desktop for the 夥伴分頁 tools (show_buddy_tab, adopt_tab). It never runs the real program.
 import assert from "node:assert/strict";
-import type { DesktopCommand } from "../main/buddy-tab";
+import type { DesktopCommand } from "../main/desktop-types";
 
 export interface FakeWindow {
   id: string;
