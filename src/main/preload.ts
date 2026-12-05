@@ -47,5 +47,8 @@ contextBridge.exposeInMainWorld("buddy", {
   getPermissions: (): Promise<{ name: string; label: string; on: boolean }[]> => ipcRenderer.invoke("settings:permissions"),
   setPermission: (name: string, on: boolean): Promise<{ name: string; label: string; on: boolean }[]> =>
     ipcRenderer.invoke("settings:set-permission", name, on),
-  onSettingsChanged: (fn: Listener<unknown>) => on("settings:changed", fn),
+  getHeardWords: (): Promise<unknown> => ipcRenderer.invoke("settings:heard-words"),
+  setHeardWords: (fields: { callWords: string; send: string; newLine: string; clear: string }): Promise<unknown> =>
+    ipcRenderer.invoke("settings:set-heard-words", fields),
+  onSettingsChanged:(fn: Listener<unknown>) => on("settings:changed", fn),
 });

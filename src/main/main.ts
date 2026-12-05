@@ -15,6 +15,7 @@ import { wireEarphoneKey } from "./earphone-key-ipc";
 import { BUDDY_WINDOW_STYLE } from "./look";
 import { wireLook } from "./look-ipc";
 import { askRulesFile, wirePermissions } from "./permission-ipc";
+import { wireHeardWords } from "./heard-words-ipc";
 import { CHROME_OPTIONS, permissionAsk } from "./permission-settings";
 import { ApiKeyStore, SettingsStore } from "./settings";
 import { askTeacherTool } from "./teacher-tools";
@@ -133,6 +134,7 @@ function start() {
   wireWakeKey(ROOT, buddy, settings);
   wireEarphoneKey(ROOT, buddy, settings);
   wirePermissions(settings, buddy);
+  wireHeardWords(settings, buddy);
   // Start Claude Code when the page can show the 準備中 state.
   buddyWindow.webContents.once("did-finish-load", () => void mcpReady.then(() => buddy.start()));
 

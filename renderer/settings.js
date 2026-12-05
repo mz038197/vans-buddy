@@ -89,6 +89,25 @@ function showPermissions(list) {
   }
 }
 window.buddy.getPermissions().then(showPermissions);
+// ---- 呼叫詞與結尾口令 ----
+function showHeardWords(words) {
+  $("callWords").value = words.callWords.join(", ");
+  $("endSend").value = words.endPhrases.send.join(", ");
+  $("endNewLine").value = words.endPhrases.newLine.join(", ");
+  $("endClear").value = words.endPhrases.clear.join(", ");
+}
+$("saveHeardWords").addEventListener("click", async () => {
+  const r = await window.buddy.setHeardWords({
+    callWords: $("callWords").value,
+    send: $("endSend").value,
+    newLine: $("endNewLine").value,
+    clear: $("endClear").value,
+  });
+  if (r.ok) showHeardWords(r.words);
+  $("heardWordsResult").textContent = r.ok ? "已儲存。下一次聽取開始使用。" : r.error;
+  $("heardWordsResult").className = r.ok ? "" : "error";
+});
+window.buddy.getHeardWords().then(showHeardWords);
 // ---- 捷徑清單 ----
 function shortcutRow(s = { name: "", target: "" }) {
   const row = el("div", "shortcut", "");
