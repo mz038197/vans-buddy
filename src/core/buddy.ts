@@ -50,7 +50,7 @@ interface Listening {
   micFailed: boolean;
 }
 
-/** The last press of the 喚醒鍵 or the 聽寫鍵. */
+/** The last press of the 喚醒鍵. */
 interface KeyPress {
   /** The key is down now: a second DOWN is auto-repeat. */
   held: boolean;
@@ -89,8 +89,6 @@ export const CANCELLED = "已取消";
 export const NEW_CONVERSATION_DONE = "好，開始新的對話。";
 /** What the 夥伴 says when the 喚醒鍵 hook stopped. A click on the picture still works after it. */
 export const WAKE_KEY_LOST = "喚醒鍵停止運作了，請重新啟動夥伴。";
-/** WAKE_KEY_LOST when a 聽寫鍵 is set: the same hook swallows both keys, so both stopped. */
-export const WAKE_AND_DICTATION_KEY_LOST = "喚醒鍵和聽寫鍵停止運作了，請重新啟動夥伴。";
 /** What the 夥伴 says when the 耳機鍵 helper stopped. The 喚醒鍵 and a click on the picture still work after it. */
 export const EARPHONE_KEY_LOST = "耳機鍵停止運作了，請重新啟動夥伴。";
 /** The 確認點 before a new 指令 replaces the running one. */
@@ -110,7 +108,6 @@ export class Buddy {
   private bubbleTimer: unknown = null;
   private listenLimitTimer: unknown = null;
   private readonly wakeKey: KeyPress = { held: false, at: 0, startedListening: false };
-  private readonly dictationKey: KeyPress = { held: false, at: 0, startedListening: false };
   private readonly commands = new CommandHistory();
   private output: OutputOptions = { ...DEFAULT_OUTPUT };
   private asking: OpenQuestion | null = null;
@@ -195,16 +192,6 @@ export class Buddy {
     this.keyUp(this.wakeKey);
   }
 
-  /** The teacher pressed the 聽寫鍵. Until it goes away (VC-62), it does the same as the 喚醒鍵. */
-  dictationKeyDown(): void {
-    this.keyDown(this.dictationKey, () => this.press());
-  }
-
-  /** The teacher released the 聽寫鍵. */
-  dictationKeyUp(): void {
-    this.keyUp(this.dictationKey);
-  }
-
   /** A key went down. `act` does what the press does and returns true when it started a listening. */
   private keyDown(key: KeyPress, act: () => boolean) {
     if (key.held) return; // auto-repeat while the key is held
@@ -227,17 +214,16 @@ export class Buddy {
    * It ends a listening that a click started. A held 喚醒鍵 (按住說話) ends only on release.
    */
   speechEnded(): void {
-    if (this.state !== "listening" || this.wakeKey.held || this.dictationKey.held) return;
+    if (this.state !== "listening" || this.wakeKey.held) return;
     this.stopListening();
   }
 
   /**
    * The 喚醒鍵 hook stopped without a reason from the 夥伴. The 夥伴 shows 出錯 and says why.
-   * The same hook swallows the 聽寫鍵: when one is set, the message names it too.
    * While it works on something, the error waits until it goes back to idle.
    */
-  wakeKeyLost(dictationKeySet = false): void {
-    this.keyLost(dictationKeySet ? WAKE_AND_DICTATION_KEY_LOST : WAKE_KEY_LOST);
+  wakeKeyLost(): void {
+    this.keyLost(WAKE_KEY_LOST);
   }
 
   /**
