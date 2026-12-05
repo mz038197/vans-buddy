@@ -1,6 +1,7 @@
 import type { BuddyPorts, BuddyState, OpenWindow } from "./ports";
 import { CommandHistory, type CommandRecord } from "./history";
-import { DICTATION_PROMPT, transcriptionPrompt } from "./vocabulary";
+import { transcriptionPrompt } from "./vocabulary";
+import { DEFAULT_HEARD_WORDS, sortHeard, withoutCallWord, type HeardWords } from "./heard";
 import { DEFAULT_OUTPUT, present, type MessageKind, type OutputOptions } from "./presentation";
 import {
   DEFAULT_PERMISSION_SWITCHES,
@@ -72,18 +73,14 @@ export const BUBBLE_MS = 5000;
 export const ERROR_MS = 8000;
 /** A 喚醒鍵 press held longer than this is push-to-talk: the release ends the listening. */
 export const HOLD_TO_TALK_MS = 400;
-/** A listening ends by itself after this time. */
-export const MAX_LISTEN_MS = 15_000;
-/** A 聽寫 listening ends by itself after this time: long enough for a full paragraph. */
-export const MAX_DICTATION_MS = 60_000;
-/** The silent failure look of a 聽寫 stays this long, then the 夥伴 goes back to idle. */
+/** A listening ends by itself after this time: long enough for a full paragraph of 聽寫. */
+export const MAX_LISTEN_MS = 60_000;
+/** The silent failure look of a listening from rest stays this long, then the 夥伴 goes back to idle. */
 export const DICTATION_FAILED_MS = 1500;
-/** What the 夥伴 says when the teacher calls it before Claude Code is ready. */
+/** What the 夥伴 says when the teacher gives a 指令 before Claude Code is ready. */
 export const STILL_STARTING = "我還在準備，請稍等一下。";
 /** A 旁白 stays in the bubble until the next one or the result, but not longer than this. */
 export const NARRATION_MS = 60_000;
-/** What the 夥伴 says when a listening gave no sound data. */
-export const NO_SOUND = "沒有收到聲音，請檢查麥克風。";
 /** What the 夥伴 says after 「停」 stopped a 指令. */
 export const STOPPED = "已經停下來了。";
 /** The 指令紀錄 error of a cancelled 指令. */
@@ -124,12 +121,17 @@ export class Buddy {
   private current: RunningCommand | null = null;
   /** The current listening (and its transcription) is the teacher's word while a 指令 runs. */
   private interrupting = false;
-  /** A 聽寫 runs: from the start of its listening until the paste or the failure. */
-  private dictating = false;
-  /** The state to go back to after the 聽寫: a running 指令 or the start of Claude Code goes on under it. */
-  private dictationAfter: "idle" | "processing" | "starting" = "idle";
-  /** What ended under the 聽寫 (a 指令, the start of Claude Code): it shows after the 聽寫. */
-  private whenDictationEnds: (() => unknown)[] = [];
+  /**
+   * A listening from rest runs: from its start until the 指令 starts, the paste, or the end of the failure look.
+   * The 呼叫詞 decides if it is a 指令 or 聽寫 (一種聽取, ADR 0006).
+   */
+  private hearing = false;
+  /** Where the start of Claude Code is. Without start() (tests), Claude Code counts as ready. */
+  private claudeCode: "starting" | "ready" | "failed" = "ready";
+  /** How the start of Claude Code ended, when it ended during a listening from rest: it shows after that. */
+  private startEnd: (() => void) | null = null;
+  /** The 呼叫詞 of the next listening. */
+  private heardWords: HeardWords = DEFAULT_HEARD_WORDS;
   private switches: PermissionSwitches = { ...DEFAULT_PERMISSION_SWITCHES };
   /** The 喚醒鍵 and 耳機鍵 errors that wait for the next idle, oldest first. Each one shows in turn. */
   private readonly lostKeys: string[] = [];
@@ -149,75 +151,53 @@ export class Buddy {
     this.switches = { ...this.switches, ...patch };
   }
 
-  /** The teacher clicked the 夥伴 picture. */
+  /** The teacher clicked the 夥伴 picture (or pressed the 耳機鍵 once). */
   click(): void {
-    if (this.state === "starting") this.tell("notice", STILL_STARTING);
-    else if (this.state === "confirming") this.startAnswer();
+    this.press();
+  }
+
+  /**
+   * One press of the picture, the 喚醒鍵 or the 耳機鍵. There is one listening (一種聽取):
+   * at a question it is the answer, while a 指令 runs it is 插話, else the 呼叫詞 decides after it ends.
+   * Returns true when it started a listening.
+   */
+  private press(): boolean {
+    if (this.state === "confirming") this.startAnswer();
     else if (this.canInterrupt()) this.startInterrupt();
-    else if (this.resting()) this.startListening();
-    else if (this.state === "listening" || this.state === "dictating") this.stopListening();
+    else if (this.resting() || (this.state === "starting" && !this.hearing)) {
+      this.hearing = true;
+      this.startListening();
+    } else {
+      if (this.state === "listening") this.stopListening();
+      return false;
+    }
+    return true;
   }
 
-  /**
-   * The teacher pressed the 耳機鍵 twice: start 聽寫.
-   * While 聽寫 listens, the 喚醒鍵 and a double press do nothing. A click (or one 耳機鍵 press) ends the listening.
-   */
-  earphoneDoublePress(): void {
-    if (this.canDictate()) this.startDictation();
-  }
-
-  /**
-   * 聽寫 can start when the 夥伴 rests, while Claude Code starts, and while a 指令 runs.
-   * It cannot start while the 夥伴 listens for a 指令 or an answer, or while a question waits.
-   */
-  private canDictate() {
-    return this.resting() || this.state === "starting" || this.canInterrupt();
-  }
-
-  /** Idle, or showing an error or a failed 聽寫: a new listening can start. */
+  /** Idle, or showing an error or a failed listening: a new listening can start. */
   private resting() {
-    if (this.dictating) return false;
+    if (this.hearing) return false;
     return this.state === "idle" || this.state === "error" || this.state === "dictation-failed";
   }
 
   /** The teacher pressed the 喚醒鍵. */
   wakeKeyDown(): void {
-    this.keyDown(this.wakeKey, () => {
-      if (this.state === "confirming") this.startAnswer();
-      else if (this.canInterrupt()) this.startInterrupt();
-      else if (this.resting()) this.startListening();
-      else {
-        if (this.state === "starting") this.tell("notice", STILL_STARTING);
-        else if (this.state === "listening") this.stopListening();
-        return false;
-      }
-      return true;
-    });
+    this.keyDown(this.wakeKey, () => this.press());
   }
 
   /** The teacher released the 喚醒鍵. */
   wakeKeyUp(): void {
-    this.keyUp(this.wakeKey, "listening");
+    this.keyUp(this.wakeKey);
   }
 
-  /**
-   * The teacher pressed the 聽寫鍵. The same rules as the 喚醒鍵 (按住說話 or 按一下), but for 聽寫.
-   * While the 夥伴 listens for a 指令 or waits at a 確認點, the 聽寫鍵 does nothing.
-   */
+  /** The teacher pressed the 聽寫鍵. Until it goes away (VC-62), it does the same as the 喚醒鍵. */
   dictationKeyDown(): void {
-    this.keyDown(this.dictationKey, () => {
-      if (this.canDictate()) {
-        this.startDictation();
-        return true;
-      }
-      if (this.state === "dictating") this.stopListening();
-      return false;
-    });
+    this.keyDown(this.dictationKey, () => this.press());
   }
 
   /** The teacher released the 聽寫鍵. */
   dictationKeyUp(): void {
-    this.keyUp(this.dictationKey, "dictating");
+    this.keyUp(this.dictationKey);
   }
 
   /** A key went down. `act` does what the press does and returns true when it started a listening. */
@@ -229,10 +209,10 @@ export class Buddy {
   }
 
   /** A key went up. A press that started this listening and was held long enough is 按住說話: the release ends it. */
-  private keyUp(key: KeyPress, listening: "listening" | "dictating") {
+  private keyUp(key: KeyPress) {
     key.held = false;
     const held = this.ports.clock.now() - key.at;
-    if (this.state === listening && key.startedListening && held > HOLD_TO_TALK_MS) this.stopListening();
+    if (this.state === "listening" && key.startedListening && held > HOLD_TO_TALK_MS) this.stopListening();
     key.startedListening = false;
   }
 
@@ -242,11 +222,7 @@ export class Buddy {
    * It ends a listening that a click started. A held 喚醒鍵 (按住說話) ends only on release.
    */
   speechEnded(): void {
-    if (this.state === "dictating") {
-      if (!this.dictationKey.held) this.stopListening();
-      return;
-    }
-    if (this.state !== "listening" || this.wakeKey.held) return;
+    if (this.state !== "listening" || this.wakeKey.held || this.dictationKey.held) return;
     this.stopListening();
   }
 
@@ -275,32 +251,14 @@ export class Buddy {
   /** The recorder delivered the audio of the last listening. */
   async recorded(recording: Recording): Promise<void> {
     if (this.state !== "processing") return;
-    if (this.dictating) return this.recordedDictation(recording);
     if (this.answering) return this.recordedAnswer(recording);
     if (this.interrupting) return this.recordedInterrupt(recording);
-    if (this.nothingToTranscribe(recording)) {
-      // A microphone that did not open, or a long recording with no sound data, is a microphone problem.
-      // A short one, or a click before the microphone opened, is an accidental click.
-      if (this.listening.micFailed || this.listenMs >= MIN_RECORDING_MS) this.tell("notice", NO_SOUND);
-      this.setState("idle");
-      return;
-    }
-    let text: string;
-    try {
-      text = await this.transcribe(recording);
-    } catch (err) {
-      this.showError(`轉錄失敗：${reason(err)}`);
-      return;
-    }
-    if (!text) {
-      this.setState("idle");
-      return;
-    }
-    await this.runCommand(text);
+    if (this.hearing) return this.recordedHeard(recording);
   }
 
   /** Start Claude Code and open the 對話 for this run of the 夥伴. */
   async start(): Promise<void> {
+    this.claudeCode = "starting";
     this.setState("starting");
     // agent-desktop first: its MCP server goes into the new session. Without it, Claude Code still starts.
     let desktopError: string | null = null;
@@ -314,16 +272,18 @@ export class Buddy {
     let ended: () => void;
     try {
       await this.ports.agent.start();
+      this.claudeCode = "ready";
       const error = desktopError;
       ended = error
         ? () => this.showError(`agent-desktop 無法使用，夥伴不能操作畫面：${error}`)
         : () => this.setState("idle");
     } catch (err) {
+      this.claudeCode = "failed";
       const message = `Claude Code 連線失敗：${reason(err)}`;
       ended = () => this.showError(message);
     }
-    // 聽寫 runs: the start shows its end after the paste or the failure.
-    if (this.dictating) this.afterDictation(ended);
+    // A listening from rest runs: the start shows its end after it.
+    if (this.hearing) this.startEnd = ended;
     else ended();
   }
 
@@ -375,8 +335,6 @@ export class Buddy {
     if (current.cancelled) record.error = CANCELLED;
     else if (failure !== null) record.error = failure;
     else record.result = reply;
-    // 聽寫 runs: the end of the 指令 waits for the paste or the failure, so it does not cover the 聽寫.
-    if (this.dictating) return this.afterDictation(() => this.commandEnded(current, reply, failure));
     return this.commandEnded(current, reply, failure);
   }
 
@@ -453,11 +411,11 @@ export class Buddy {
   }
 
   /**
-   * The teacher talks to the 夥伴 while a 指令 runs (喚醒鍵 while working), or a 聽寫 runs.
+   * The teacher talks to the 夥伴 while a 指令 runs (插話).
    * That comes first: the 旁白, the questions and a new interruption of the 指令 wait for it.
    */
   private teacherFirst() {
-    return this.interrupting || this.dictating;
+    return this.interrupting;
   }
 
   /** The teacher pressed the 喚醒鍵 while a 指令 runs: listen. The 指令 goes on meanwhile. */
@@ -466,9 +424,13 @@ export class Buddy {
     this.startListening();
   }
 
-  /** 「停」 cancels, 「繼續」 does nothing, anything else asks first, then replaces the 指令. */
+  /**
+   * 「停」 cancels, 「繼續」 does nothing, anything else asks first, then replaces the 指令.
+   * 插話 needs no 呼叫詞; when the teacher says one anyway (「夥伴，停」), it does not count.
+   */
   private async recordedInterrupt(recording: Recording) {
-    const text = await this.heardText(recording);
+    const heard = await this.heardText(recording);
+    const text = withoutCallWord(heard, this.heardWords) ?? heard;
     this.interrupting = false;
     const verdict = text ? classifyInterrupt(text) : "continue";
     const current = this.current;
@@ -515,7 +477,7 @@ export class Buddy {
    */
   async newConversation(): Promise<void> {
     if (this.state === "starting") return this.tell("notice", STILL_STARTING);
-    if (this.state === "listening" || this.dictating) return; // the teacher speaks now: that comes first
+    if (this.state === "listening" || this.hearing) return; // the teacher speaks now: that comes first
     this.voice.stop();
     this.cancelQuestions();
     const current = this.current;
@@ -545,8 +507,7 @@ export class Buddy {
   askTeacher(question: TeacherQuestion): Promise<TeacherAnswer> {
     return new Promise((resolve) => {
       this.waitingQuestions.push({ question, resolve });
-      // While the teacher speaks to the 夥伴 (喚醒鍵 while working), the question waits for that first.
-      // 聽寫 also comes first: the question waits until the paste or the failure.
+      // While the teacher speaks to the 夥伴 (插話), the question waits for that first.
       if (!this.asking && !this.teacherFirst()) this.nextQuestion();
     });
   }
@@ -601,7 +562,9 @@ export class Buddy {
 
   private async recordedAnswer(recording: Recording) {
     this.answering = false;
-    const text = await this.heardText(recording);
+    // An answer needs no 呼叫詞; when the teacher says one anyway (「夥伴，好」), it does not count.
+    const heard = await this.heardText(recording);
+    const text = withoutCallWord(heard, this.heardWords) ?? heard;
     const open = this.asking;
     if (!open) {
       // The question ended (cancelled) while the teacher spoke.
@@ -628,75 +591,78 @@ export class Buddy {
   }
 
   /**
-   * The words of the last listening. For a 指令 the open window names help the transcription;
-   * 聽寫 uses its own prompt and marks the request. Rejects when it fails.
+   * The words of the last listening, with the one prompt of every listening (呼叫詞 and open windows).
+   * `selfLogged`: a failure writes its own line in buddy.log (a listening from rest). Rejects when it fails.
    */
-  private async transcribe(recording: Recording, dictation = false): Promise<string> {
-    const audio = { audio: recording.data, mime: recording.mime };
-    const request = dictation
-      ? { ...audio, prompt: DICTATION_PROMPT, dictation: true as const }
-      : { ...audio, prompt: transcriptionPrompt(await this.windowsDuringListen) };
+  private async transcribe(recording: Recording, selfLogged = false): Promise<string> {
+    const prompt = transcriptionPrompt(this.heardWords.callWords, await this.windowsDuringListen);
+    const request = { audio: recording.data, mime: recording.mime, prompt, ...(selfLogged ? { selfLogged: true as const } : {}) };
     return (await this.ports.transcriber.transcribe(request)).trim();
   }
 
-  /** Start 聽寫: the same listening as for a 指令, with its own look and a longer limit. */
-  private startDictation() {
-    this.dictationAfter = this.state === "processing" || this.state === "starting" ? this.state : "idle";
-    this.dictating = true;
-    this.startListening("dictating", MAX_DICTATION_MS);
-  }
-
   /**
-   * The audio of a 聽寫: transcribe it and paste the text exactly as the transcriber returns it.
-   * Nothing goes to Claude Code or into the 指令紀錄, and nothing is spoken.
+   * The audio of a listening from rest. A 呼叫詞 at the start makes it a 指令; anything else is 聽寫:
+   * the 夥伴 pastes it as the transcriber wrote it. 聽寫 does not go to Claude Code or into the 指令紀錄,
+   * and nothing is spoken.
    */
-  private async recordedDictation(recording: Recording) {
+  private async recordedHeard(recording: Recording) {
     if (this.nothingToTranscribe(recording)) {
       const why = this.listening.micFailed ? "microphone failed" : this.listenMs < MIN_RECORDING_MS ? "recording too short" : "no sound";
-      return this.dictationFailed(why);
+      return this.listeningFailed(why);
     }
     let text: string;
     try {
       text = await this.transcribe(recording, true);
     } catch (err) {
-      return this.dictationFailed(`transcription failed: ${reason(err)}`);
+      return this.listeningFailed(`transcription failed: ${reason(err)}`);
     }
-    if (!text) return this.dictationFailed("empty transcription");
+    const heard = sortHeard(text, this.heardWords);
+    if (heard.kind === "nothing") return this.listeningFailed(text ? "only the call word" : "empty transcription");
+    if (heard.kind === "command") return this.commandHeard(heard.text);
     try {
-      await this.ports.paste.paste(text);
+      await this.ports.paste.paste(heard.text);
     } catch (err) {
-      return this.dictationFailed(`paste failed: ${reason(err)}`);
+      return this.listeningFailed(`paste failed: ${reason(err)}`);
     }
-    this.dictating = false;
-    this.dictationDone();
+    this.hearingDone();
   }
 
-  /** The 聽寫 ended: go back to the state before it. In processing the bubble shows the work of the 指令 again. */
-  private dictationDone() {
-    const waiting = this.whenDictationEnds;
-    this.whenDictationEnds = [];
-    this.resume(this.dictationAfter);
-    if (waiting.length === 0) return this.resumeQuestions();
-    for (const then of waiting) void then();
+  /** The teacher said a 指令 after a listening from rest. While Claude Code starts, the 夥伴 only says so. */
+  private commandHeard(text: string) {
+    this.hearing = false;
+    const end = this.startEnd;
+    this.startEnd = null;
+    if (this.claudeCode === "starting") {
+      this.setState("starting");
+      return this.tell("notice", STILL_STARTING);
+    }
+    if (end && this.claudeCode === "failed") return end();
+    return this.runCommand(text);
   }
 
-  /** Do this after the 聽寫 ends, in place of going back to the state before it. */
-  private afterDictation(then: () => unknown) {
-    this.whenDictationEnds.push(then);
+  /** The listening from rest ended without a 指令: show how the start of Claude Code ended, or go back. */
+  private hearingDone() {
+    this.hearing = false;
+    const end = this.startEnd;
+    this.startEnd = null;
+    if (end) return end();
+    this.setState(this.claudeCode === "starting" ? "starting" : "idle");
   }
 
-  /** A failed 聽寫: paste nothing, say nothing, show the short failure look. The log gets the reason, never the words. */
-  private dictationFailed(why: string) {
-    // With nothing under it, a new listening can start during the failure look.
-    // With a 指令 or the start of Claude Code under it, the 聽寫 lasts until the look ends.
-    this.dictating = this.dictationAfter !== "idle" || this.whenDictationEnds.length > 0;
-    this.ports.log?.(`dictation failed: ${why}`);
+  /**
+   * A failed listening from rest: paste nothing, say nothing, show the short failure look.
+   * The log gets the reason, never the words.
+   */
+  private listeningFailed(why: string) {
+    // At rest, a new listening can start during the failure look. While Claude Code starts (or its end
+    // waits to show), the listening lasts until the look ends.
+    this.hearing = this.claudeCode === "starting" || this.startEnd !== null;
+    this.ports.log?.(`listening failed: ${why}`);
     this.hideBubble();
     this.setState("dictation-failed");
     this.bubbleTimer = this.ports.clock.setTimeout(() => {
       this.bubbleTimer = null;
-      this.dictating = false;
-      this.dictationDone();
+      this.hearingDone();
     }, DICTATION_FAILED_MS);
   }
 
@@ -722,18 +688,17 @@ export class Buddy {
   }
 
   /**
-   * Open the microphone for a 指令 or an answer (`listening`), or for 聽寫 (`dictating`).
+   * Open the microphone. There is one listening and one look (`listening`) for all of them.
    * The microphone must not record the 夥伴's own voice.
    */
-  private startListening(state: "listening" | "dictating" = "listening", limitMs = MAX_LISTEN_MS) {
+  private startListening() {
     this.voice.stop();
     this.hideBubble();
-    this.setState(state);
+    this.setState("listening");
     const listening: Listening = { micReadyAt: null, micFailed: false };
     this.listening = listening;
-    const isCurrentListening = () => this.listening === listening && this.state === state;
-    // Only the 指令 prompt uses the window names.
-    this.windowsDuringListen = state === "listening" ? this.ports.windows.list().catch(() => []) : Promise.resolve([]);
+    const isCurrentListening = () => this.listening === listening && this.state === "listening";
+    this.windowsDuringListen = this.ports.windows.list().catch(() => []);
     // The start cue sounds when the microphone records, so the teacher does not speak into a closed microphone.
     this.ports.recorder.start({
       ready: () => {
@@ -753,7 +718,7 @@ export class Buddy {
       // After the whole limit the microphone still did not open: it hangs.
       if (listening.micReadyAt === null) listening.micFailed = true;
       this.stopListening();
-    }, limitMs);
+    }, MAX_LISTEN_MS);
   }
 
   private stopListening() {

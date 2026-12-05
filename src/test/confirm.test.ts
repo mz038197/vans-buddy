@@ -8,7 +8,7 @@ import { audio, FakeAgent, flush, makeFakes } from "./fakes";
 async function busyBuddy() {
   const agent = new FakeAgent();
   // The fake transcriber reads `said.transcript` at each call, so a test can change what the teacher says.
-  const said: { transcript?: string; agent: FakeAgent } = { transcript: "幫我填好報名表", agent };
+  const said: { transcript?: string; agent: FakeAgent } = { transcript: "夥伴，幫我填好報名表", agent };
   const f = makeFakes(said);
   const buddy = new Buddy(f.ports);
   const started = buddy.start();

@@ -8,7 +8,7 @@ import { audio, FakeAgent, flush, makeFakes } from "./fakes";
 async function workingBuddy(opts: { privacyMode?: boolean } = {}) {
   const agent = new FakeAgent();
   // The fake transcriber reads `said.transcript` at each call, so a test can change what the teacher says.
-  const said: { transcript?: string; agent: FakeAgent } = { transcript: "幫我填好報名表", agent };
+  const said: { transcript?: string; agent: FakeAgent } = { transcript: "夥伴，幫我填好報名表", agent };
   const f = makeFakes(said);
   const buddy = new Buddy(f.ports);
   if (opts.privacyMode) buddy.settingsChanged({ privacyMode: true });
@@ -134,12 +134,12 @@ test("老師說話時指令剛好做完：結果記在紀錄裡；說「繼續�
 for (const phrase of ["開新對話", "清除對話。"]) {
   test(`說「${phrase}」：不送給 Claude Code，建立新的對話`, async () => {
     const agent = new FakeAgent((t) => `好：${t}`);
-    const said: { transcript?: string; agent: FakeAgent } = { transcript: "把 LINE 關掉", agent };
+    const said: { transcript?: string; agent: FakeAgent } = { transcript: "夥伴，把 LINE 關掉", agent };
     const f = makeFakes(said);
     const buddy = new Buddy(f.ports);
     await buddy.start();
     await speak(f, buddy);
-    said.transcript = phrase;
+    said.transcript = `夥伴，${phrase}`;
     await speak(f, buddy);
     assert.deepEqual(agent.prompts, ["把 LINE 關掉"]);
     assert.equal(agent.newConversationCalls, 1);
@@ -167,15 +167,15 @@ test("確認中選開新對話：問題當作不同意（已取消）結束", as
 
 test("反問之後直接回答「對」：送到同一個對話，不開新對話", async () => {
   const agent = new FakeAgent((t) => (t === "把那個關掉" ? "你是說 LINE 嗎？" : "LINE 已關閉"));
-  const said: { transcript?: string; agent: FakeAgent } = { transcript: "把那個關掉", agent };
+  const said: { transcript?: string; agent: FakeAgent } = { transcript: "夥伴，把那個關掉", agent };
   const f = makeFakes(said);
   const buddy = new Buddy(f.ports);
   await buddy.start();
   await speak(f, buddy);
   assert.equal(f.view.bubble, "你是說 LINE 嗎？");
-  said.transcript = "對";
+  said.transcript = "夥伴，對";
   await speak(f, buddy);
-  said.transcript = "把剛剛那個關掉";
+  said.transcript = "夥伴，把剛剛那個關掉";
   await speak(f, buddy);
   assert.deepEqual(agent.prompts, ["把那個關掉", "對", "把剛剛那個關掉"]);
   assert.equal(agent.newConversationCalls, 0);

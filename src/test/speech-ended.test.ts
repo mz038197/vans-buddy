@@ -43,20 +43,20 @@ test("待命時收到「說完了」：什麼都不做", () => {
   assert.deepEqual(f.log, []);
 });
 
-test("沒有說話：不會自動結束，15 秒上限照舊結束聽取", () => {
+test("沒有說話：不會自動結束，60 秒上限照舊結束聽取", () => {
   const f = makeFakes();
   const buddy = new Buddy(f.ports);
   buddy.click();
-  f.clock.advance(14_000);
+  f.clock.advance(59_000);
   assert.equal(f.view.state, "listening");
-  f.clock.advance(1_500);
+  f.clock.advance(1_000);
   assert.equal(f.view.state, "processing");
 });
 
 /** A 夥伴 that runs a 指令 and waits in Claude Code, so a question can come in. */
 async function busyBuddy() {
   const agent = new FakeAgent();
-  const f = makeFakes({ transcript: "幫我填好報名表", agent });
+  const f = makeFakes({ transcript: "夥伴，幫我填好報名表", agent });
   const buddy = new Buddy(f.ports);
   const started = buddy.start();
   await agent.ready();

@@ -81,7 +81,9 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
       playCue: (cue) => log.push(`cue:${cue}`),
     },
   };
-  return { ports, clock, log, view, transcribeCalls, agent, spoken, speech, permissionRules, microphone, pasted, logLines };
+  /** What the teacher says in the next listening. */
+  const say = (text: string) => void (opts.transcript = text);
+  return { ports, clock, log, view, transcribeCalls, agent, spoken, speech, permissionRules, microphone, pasted, logLines, say };
 }
 
 /**

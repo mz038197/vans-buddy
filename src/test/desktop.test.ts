@@ -38,7 +38,7 @@ test("agent-desktop 不存在或啟動失敗時，夥伴顯示清楚的錯誤", 
 });
 
 test("agent-desktop 失敗時，Claude Code 仍然啟動，其他指令照常可用", async () => {
-  const f = makeFakes({ transcript: "現在幾點" });
+  const f = makeFakes({ transcript: "夥伴，現在幾點" });
   f.ports.desktop = fakeDesktop([], "啟動失敗");
   const buddy = new Buddy(f.ports);
   await buddy.start();

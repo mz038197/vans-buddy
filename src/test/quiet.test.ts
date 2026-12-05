@@ -14,7 +14,7 @@ async function speak(f: ReturnType<typeof makeFakes>, buddy: Buddy) {
 }
 
 test("夥伴念結果時老師按喚醒鍵開始錄音：語音立刻停止", async () => {
-  const f = makeFakes({ transcript: "下一頁" });
+  const f = makeFakes({ transcript: "夥伴，下一頁" });
   const buddy = new Buddy(f.ports);
   await buddy.start();
   await speak(f, buddy);
@@ -28,7 +28,7 @@ test("夥伴念結果時老師按喚醒鍵開始錄音：語音立刻停止", as
 
 test("確認點的問題完整念出：指令在問題念出時結束，問題也不會被停止", async () => {
   const agent = new FakeAgent();
-  const f = makeFakes({ transcript: "幫我填好報名表", agent });
+  const f = makeFakes({ transcript: "夥伴，幫我填好報名表", agent });
   const buddy = new Buddy(f.ports);
   const started = buddy.start();
   await agent.ready();

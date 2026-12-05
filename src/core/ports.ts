@@ -1,16 +1,16 @@
 /**
  * `confirming` (確認中): a 確認點 or 反問 waits for the teacher's answer.
- * `dictating`: the 夥伴 listens for 聽寫. `dictation-failed`: a short, silent look after a failed 聽寫.
+ * `listening`: the one look of every listening. `dictation-failed`: a short, silent look after a failed listening from rest.
  */
-export type BuddyState = "starting" | "idle" | "listening" | "dictating" | "processing" | "confirming" | "error" | "dictation-failed";
+export type BuddyState = "starting" | "idle" | "listening" | "processing" | "confirming" | "error" | "dictation-failed";
 export type Cue = "start" | "stop";
 export interface OpenWindow { process: string; title: string }
 export interface TranscribeRequest {
   audio: Uint8Array;
   mime: string;
   prompt: string;
-  /** The audio of a 聽寫. A failed 聽寫 writes one line in buddy.log, and the 夥伴核心 writes it. */
-  dictation?: true;
+  /** The audio of a listening from rest. Its failure writes one line in buddy.log, and the 夥伴核心 writes it. */
+  selfLogged?: true;
 }
 export interface Clock {
   now(): number;

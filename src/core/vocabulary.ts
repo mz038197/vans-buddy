@@ -5,11 +5,14 @@ export function shortTitle(title: string): string {
   return title.split(/ [-–—|·] /)[0]!.trim();
 }
 
-/** The transcription prompt of 聽寫: ordinary sentences, so no command examples and no window names. */
-export const DICTATION_PROMPT = "以下是老師上課時說的繁體中文";
-
-/** The transcription prompt of a 指令: a hint that lists the names of the open windows (helps English names such as LINE). */
-export function transcriptionPrompt(windows: OpenWindow[]): string {
+/**
+ * The one transcription prompt of every listening: before the teacher ends, the 夥伴 does not know if it is
+ * a 指令 or 聽寫. It names the first 呼叫詞, so the transcription writes it right, and the open windows
+ * (helps English names such as LINE).
+ */
+export function transcriptionPrompt(callWords: readonly string[], windows: OpenWindow[]): string {
   const names = [...new Set(windows.flatMap((w) => [w.process, shortTitle(w.title)]).filter(Boolean))];
-  return `以下是老師上課時對電腦說的繁體中文操作指令，例如：關掉 Chrome、切到 PowerPoint、下一頁、切到右邊的 AI 窗。目前開著的視窗：${names.join("、")}。`;
+  const call = callWords[0] ? `老師要電腦做事時，會先說「${callWords[0]}」。` : "";
+  const open = names.length ? `目前開著的視窗：${names.join("、")}。` : "";
+  return `以下是老師上課時說的繁體中文。${call}${open}`;
 }

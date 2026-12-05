@@ -5,7 +5,7 @@ import { Buddy } from "../core/buddy";
 import { audio, FakeAgent, makeFakes } from "./fakes";
 
 async function readyBuddy(opts: { transcript?: string; agent?: FakeAgent } = {}) {
-  const f = makeFakes({ transcript: "把 LINE 關掉", ...opts });
+  const f = makeFakes({ transcript: "夥伴，把 LINE 關掉", ...opts });
   const buddy = new Buddy(f.ports);
   await buddy.start();
   return { f, buddy };
@@ -53,7 +53,7 @@ const OPTIONS = [
 /** A 夥伴 that runs a 指令 and waits in Claude Code, so a permission request can come in. */
 async function busyBuddy() {
   const agent = new FakeAgent();
-  const said: { transcript?: string; agent: FakeAgent } = { transcript: "幫我列出桌面的檔案", agent };
+  const said: { transcript?: string; agent: FakeAgent } = { transcript: "夥伴，幫我列出桌面的檔案", agent };
   const f = makeFakes(said);
   const buddy = new Buddy(f.ports);
   const started = buddy.start();
