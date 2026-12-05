@@ -258,8 +258,14 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
       case "find":
         if (flag(args, "--role") === "textfield") {
           assert.equal(flag(args, "--name"), "分頁群組標題");
+          const windowId = flag(args, "--window-id");
+          // Real agent-desktop: a find by --app alone fails when the app has more than one window. The fake counts
+          // only the Chrome windows with tabs; the delete-group dialog is never open during a rename.
+          if (flag(args, "--app") && !windowId && chromeWindows().length > 1) {
+            throw new Error("More than one window matches the target");
+          }
           const id = `s${++snap}`;
-          const field = editor ? [{ name: "分頁群組標題", ref_id: `@${id}:e1`, role: "textfield", states: ["focused"] }] : [];
+          const field = editor && (!windowId || windowId === editor.win.id) ? [{ name: "分頁群組標題", ref_id: `@${id}:e1`, role: "textfield", states: ["focused"] }] : [];
           return answer(args, field, id);
         }
         if (flag(args, "--window-id") === DELETE_GROUP_DIALOG.id) {
