@@ -113,3 +113,10 @@ test("權限請求：顯示夥伴分頁的確認點說出「瀏覽器」，不�
   void buddy.permissionRequest({ tool: "mcp__vans__show_buddy_tab", options: OPTIONS });
   assert.equal(f.view.bubble, "「瀏覽器」被關掉了，要臨時允許一次嗎？");
 });
+
+test("權限開關：關掉「操作畫面」後，移到或切到 AI 窗（go_to_ai_window）也變成確認點：它移動真的游標", async () => {
+  const { f, buddy } = await readyBuddy();
+  buddy.permissionsChanged({ desktop: false });
+  await speak(f, buddy);
+  assert.ok(f.permissionRules.at(-1)!.includes("mcp__vans__go_to_ai_window"));
+});

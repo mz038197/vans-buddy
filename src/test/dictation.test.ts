@@ -155,3 +155,15 @@ test("聽寫的轉錄請求標明是聽寫，指令的不標", async () => {
   assert.equal(f.transcribeCalls[0]!.dictation, true);
   assert.equal(f.transcribeCalls[1]!.dictation, undefined);
 });
+
+test("指令的轉錄 prompt 有「AI 窗」，聽寫的 prompt 沒有", async () => {
+  const f = makeFakes({ transcript: "切到右邊的 AI 窗", windows: [{ process: "Orca", title: "Orca" }] });
+  const buddy = new Buddy(f.ports);
+  await dictate(buddy, f);
+  buddy.click();
+  f.clock.advance(2000);
+  buddy.click();
+  await buddy.recorded(audio());
+  assert.doesNotMatch(f.transcribeCalls[0]!.prompt, /AI 窗/);
+  assert.match(f.transcribeCalls[1]!.prompt, /操作指令.*AI 窗/);
+});

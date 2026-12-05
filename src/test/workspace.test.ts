@@ -148,6 +148,11 @@ test("夥伴規則：捷徑網址和搜尋不再直接用 open_url、web_search"
   assert.match(section, /網址.*網頁段落/);
 });
 
+test("夥伴規則：移到或切到 AI 窗時用 mcp__vans__go_to_ai_window，不用 desktop_find", () => {
+  const section = rulesSection("## AI 窗");
+  assert.match(section, /移到或切到 AI 窗.*mcp__vans__go_to_ai_window.*不用 `desktop_find`/);
+});
+
 test("夥伴規則：移動滑鼠到有名字的東西，先用 desktop_find 再用 desktop_hover，找不到元素才用截圖和座標", () => {
   const section = rulesSection("## 移動滑鼠");
   assert.match(section, /desktop_find.*desktop_hover/);
