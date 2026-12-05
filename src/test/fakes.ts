@@ -1,4 +1,5 @@
 import type { AgentProgress, BuddyPorts, BuddyState, Clock, MicrophoneEvents, OpenWindow, TranscribeRequest } from "../core/ports";
+import type { PasteEnd } from "../core/heard";
 
 /** A clock that only moves when the test calls advance(). */
 export class FakeClock implements Clock {
@@ -44,13 +45,16 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
   let current: MicrophoneEvents | null = null;
   /** The text that the 夥伴 pasted where the cursor is (聽寫). */
   const pasted: string[] = [];
+  /** The key that the 夥伴 pressed after each paste (結尾口令), or null for none. One item for each item of `pasted`. */
+  const pasteEnds: (PasteEnd | null)[] = [];
   /** The lines that the 夥伴 wrote in buddy.log. */
   const logLines: string[] = [];
   const ports: BuddyPorts = {
     paste: {
-      paste: async (text) => {
+      paste: async (text, end) => {
         if (opts.failPaste) throw new Error(opts.failPaste);
         pasted.push(text);
+        pasteEnds.push(end ?? null);
       },
     },
     log: (line) => void logLines.push(line),
@@ -81,7 +85,9 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
       playCue: (cue) => log.push(`cue:${cue}`),
     },
   };
-  return { ports, clock, log, view, transcribeCalls, agent, spoken, speech, permissionRules, microphone, pasted, logLines };
+  /** What the teacher says in the next listening. */
+  const say = (text: string) => void (opts.transcript = text);
+  return { ports, clock, log, view, transcribeCalls, agent, spoken, speech, permissionRules, microphone, pasted, pasteEnds, logLines, say };
 }
 
 /**

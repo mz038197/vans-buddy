@@ -47,11 +47,11 @@ test("router 一直不回應時，超過時間上限就失敗，不會一直等"
   await assert.rejects(t.transcribe({ audio: new Uint8Array([1]), mime: "audio/webm", prompt: "" }), /逾時/);
 });
 
-test("buddy.log：指令的轉錄記開始、結束與失敗原因；聽寫的轉錄不記，失敗原因只由聽寫記一行", async () => {
+test("buddy.log：回答和插話的轉錄記開始、結束與失敗原因；從休息開始的聽取不記，失敗原因只由夥伴核心記一行", async () => {
   const lines: string[] = [];
   const failing = { transcribe: async () => { throw new Error("連線逾時"); } };
   const t = loggedTranscriber((line: string) => void lines.push(line), failing);
-  await assert.rejects(t.transcribe({ audio: new Uint8Array([1]), mime: "audio/webm", prompt: "", dictation: true }), /連線逾時/);
+  await assert.rejects(t.transcribe({ audio: new Uint8Array([1]), mime: "audio/webm", prompt: "", fromRest: true }), /連線逾時/);
   assert.deepEqual(lines, []);
   await assert.rejects(t.transcribe({ audio: new Uint8Array([1]), mime: "audio/webm", prompt: "" }), /連線逾時/);
   assert.equal(lines.length, 2);

@@ -62,11 +62,11 @@ function extensionFor(mime: string): string {
 }
 
 /**
- * The 轉錄器 with its buddy.log lines. A 指令 transcription logs its start, its end and its time.
- * A 聽寫 transcription logs nothing here: a failed 聽寫 writes one line with the reason only (the 夥伴核心 writes it).
+ * The 轉錄器 with its buddy.log lines. An answer or 插話 transcription logs its start, its end and its time.
+ * A listening from rest (指令 or 聽寫) logs nothing here: its failure writes one line with the reason only (the 夥伴核心 writes it).
  */
 export function loggedTranscriber(log: Log, inner: { transcribe(req: TranscribeRequest): Promise<string> }) {
   return {
-    transcribe: (req: TranscribeRequest) => (req.dictation ? inner.transcribe(req) : timed(log, "transcribe", () => inner.transcribe(req))),
+    transcribe: (req: TranscribeRequest) => (req.fromRest ? inner.transcribe(req) : timed(log, "transcribe", () => inner.transcribe(req))),
   };
 }

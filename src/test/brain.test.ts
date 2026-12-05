@@ -13,7 +13,7 @@ async function speak(f: ReturnType<typeof makeFakes>, buddy: Buddy) {
 
 test("轉錄文字送給 Claude Code；回覆顯示在對話框並用語音念出", async () => {
   const agent = new FakeAgent();
-  const f = makeFakes({ transcript: "現在幾點", agent });
+  const f = makeFakes({ transcript: "夥伴，現在幾點", agent });
   const buddy = new Buddy(f.ports);
   const started = buddy.start();
   await agent.ready();
@@ -44,19 +44,6 @@ test("啟動時建立 agent 連線；完成前圖案顯示準備中，完成後�
   assert.equal(f.view.state, "idle");
 });
 
-test("準備中點圖案：夥伴告訴老師還在準備，不聽取也不送出指令", async () => {
-  const agent = new FakeAgent();
-  const f = makeFakes({ transcript: "現在幾點", agent });
-  const buddy = new Buddy(f.ports);
-  void buddy.start();
-  buddy.click();
-  assert.equal(f.view.state, "starting");
-  assert.ok(!f.log.includes("recorder:start"));
-  assert.match(f.view.bubble ?? "", /還在準備/);
-  assert.match(f.spoken[0] ?? "", /還在準備/);
-  assert.deepEqual(agent.prompts, []);
-});
-
 test("agent 連線失敗時，夥伴顯示出錯狀態與原因", async () => {
   const agent = new FakeAgent();
   const f = makeFakes({ agent });
@@ -70,7 +57,7 @@ test("agent 連線失敗時，夥伴顯示出錯狀態與原因", async () => {
 
 test("指令執行中 agent 出錯時，夥伴顯示出錯狀態與原因", async () => {
   const agent = new FakeAgent();
-  const f = makeFakes({ transcript: "把 LINE 關掉", agent });
+  const f = makeFakes({ transcript: "夥伴，把 LINE 關掉", agent });
   const buddy = new Buddy(f.ports);
   const started = buddy.start();
   await agent.ready();
@@ -85,7 +72,7 @@ test("指令執行中 agent 出錯時，夥伴顯示出錯狀態與原因", asyn
 
 test("指令紀錄：轉錄文字、每一步、時間與結果", async () => {
   const agent = new FakeAgent();
-  const f = makeFakes({ transcript: "把 LINE 關掉", agent });
+  const f = makeFakes({ transcript: "夥伴，把 LINE 關掉", agent });
   const buddy = new Buddy(f.ports);
   const started = buddy.start();
   await agent.ready();
@@ -120,7 +107,7 @@ test("指令紀錄記下錯誤，最新的在最前面，最多 20 筆", async (
     if (++n === 21) throw new Error("連線中斷");
     return `好的 ${n}`;
   });
-  const f = makeFakes({ transcript: "下一頁", agent });
+  const f = makeFakes({ transcript: "夥伴，下一頁", agent });
   const buddy = new Buddy(f.ports);
   await buddy.start();
   for (let i = 0; i < 21; i++) await speak(f, buddy);
@@ -134,7 +121,7 @@ test("指令紀錄記下錯誤，最新的在最前面，最多 20 筆", async (
 });
 
 test("連續兩個指令都送進同一個對話，不重新啟動 agent", async () => {
-  const f = makeFakes({ transcript: "把剛剛那個關掉" });
+  const f = makeFakes({ transcript: "夥伴，把剛剛那個關掉" });
   const buddy = new Buddy(f.ports);
   await buddy.start();
   await speak(f, buddy);
@@ -143,15 +130,3 @@ test("連續兩個指令都送進同一個對話，不重新啟動 agent", async
   assert.deepEqual(f.agent.prompts, ["把剛剛那個關掉", "把剛剛那個關掉"]);
 });
 
-test("準備中按喚醒鍵：也告訴老師還在準備，不聽取", async () => {
-  const agent = new FakeAgent();
-  const f = makeFakes({ agent });
-  const buddy = new Buddy(f.ports);
-  void buddy.start();
-  buddy.wakeKeyDown();
-  f.clock.advance(1000);
-  buddy.wakeKeyUp();
-  assert.equal(f.view.state, "starting");
-  assert.ok(!f.log.includes("recorder:start"));
-  assert.match(f.spoken[0] ?? "", /還在準備/);
-});

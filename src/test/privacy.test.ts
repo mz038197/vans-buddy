@@ -20,7 +20,7 @@ async function startedBuddy(f: ReturnType<typeof makeFakes>) {
 
 test("隱私模式：對話框不顯示轉錄文字，結果只顯示並念出「完成」", async () => {
   const agent = new FakeAgent();
-  const f = makeFakes({ transcript: "打開成績單", agent });
+  const f = makeFakes({ transcript: "夥伴，打開成績單", agent });
   const buddy = new Buddy(f.ports);
   const started = buddy.start();
   await agent.ready();
@@ -40,7 +40,7 @@ test("隱私模式：指令出錯時對話框只顯示「失敗」，不顯示�
   const agent = new FakeAgent(() => {
     throw new Error("找不到 王小明.xlsx");
   });
-  const f = makeFakes({ transcript: "打開王小明的成績", agent });
+  const f = makeFakes({ transcript: "夥伴，打開王小明的成績", agent });
   const buddy = await startedBuddy(f);
   buddy.settingsChanged({ privacyMode: true });
   await speak(f, buddy);
@@ -49,16 +49,17 @@ test("隱私模式：指令出錯時對話框只顯示「失敗」，不顯示�
   assert.ok(!f.spoken.some((s) => s.includes("王小明")));
 });
 
-test("隱私模式：轉錄失敗時也只顯示「失敗」", async () => {
+test("隱私模式：轉錄失敗時不顯示對話框，只顯示失敗的樣子", async () => {
   const f = makeFakes({ failTranscribe: "router 500" });
   const buddy = await startedBuddy(f);
   buddy.settingsChanged({ privacyMode: true });
   await speak(f, buddy);
-  assert.equal(f.view.bubble, "失敗");
+  assert.equal(f.view.bubble, null);
+  assert.equal(f.view.state, "listening-failed");
 });
 
 test("關掉隱私模式後，對話框又顯示完整結果", async () => {
-  const f = makeFakes({ transcript: "下一頁", agent: new FakeAgent(() => "已翻到下一頁。") });
+  const f = makeFakes({ transcript: "夥伴，下一頁", agent: new FakeAgent(() => "已翻到下一頁。") });
   const buddy = await startedBuddy(f);
   buddy.settingsChanged({ privacyMode: true });
   buddy.settingsChanged({ privacyMode: false });
@@ -68,7 +69,7 @@ test("關掉隱私模式後，對話框又顯示完整結果", async () => {
 });
 
 test("關掉一般語音回覆：結果照常顯示在對話框，但不念出", async () => {
-  const f = makeFakes({ transcript: "下一頁", agent: new FakeAgent(() => "已翻到下一頁。") });
+  const f = makeFakes({ transcript: "夥伴，下一頁", agent: new FakeAgent(() => "已翻到下一頁。") });
   const buddy = await startedBuddy(f);
   buddy.settingsChanged({ voiceReplies: false });
   await speak(f, buddy);
@@ -77,7 +78,7 @@ test("關掉一般語音回覆：結果照常顯示在對話框，但不念出",
 });
 
 test("隱私模式加上關掉語音：對話框只顯示「完成」，不念出", async () => {
-  const f = makeFakes({ transcript: "下一頁", agent: new FakeAgent(() => "已翻到下一頁。") });
+  const f = makeFakes({ transcript: "夥伴，下一頁", agent: new FakeAgent(() => "已翻到下一頁。") });
   const buddy = await startedBuddy(f);
   buddy.settingsChanged({ privacyMode: true, voiceReplies: false });
   await speak(f, buddy);

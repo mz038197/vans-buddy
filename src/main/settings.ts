@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Shortcut } from "../core/shortcuts";
 import { cleanSwitches, DEFAULT_PERMISSION_SWITCHES, type PermissionSwitch, type PermissionSwitches } from "../core/permissions";
+import { DEFAULT_HEARD_WORDS, END_ACTIONS, endPhrasesOf, type EndAction, type EndPhrases, type HeardWords } from "../core/heard";
 
 /** General settings, saved as JSON in the user data folder. Never put a key here. */
 export interface Settings {
@@ -9,9 +10,7 @@ export interface Settings {
   position: { x: number; y: number } | null;
   /** Windows virtual-key code of the 喚醒鍵, or null when the teacher has not set one. */
   wakeKey: number | null;
-  /** Windows virtual-key code of the 聽寫鍵, or null: 聽寫 by key is off. Never the same key as the 喚醒鍵. */
-  dictationKey: number | null;
-  /** 耳機鍵: one press of the play key of a Bluetooth earphone acts like a click on the 夥伴圖案; a double press starts 聽寫. Off by default. */
+  /** 耳機鍵: one press of the play key of a Bluetooth earphone acts like a click on the 夥伴圖案; a double press does nothing. Off by default. */
   earphoneKey: boolean;
   /** Path of the main picture (PNG), or null for the default picture. */
   picture: string | null;
@@ -27,6 +26,8 @@ export interface Settings {
   shortcuts: Shortcut[];
   /** The 權限開關. All on by default: no limit. */
   permissions: PermissionSwitches;
+  /** The 呼叫詞 (never empty) and the 結尾口令 (an empty list turns that end action off). */
+  heardWords: HeardWords;
 }
 
 /** The states that can have their own picture: 待命、聽取中、處理中、確認中、出錯. */
@@ -39,7 +40,6 @@ export type { Shortcut };
 export const DEFAULT_SETTINGS: Settings = {
   position: null,
   wakeKey: null,
-  dictationKey: null,
   earphoneKey: false,
   picture: null,
   statePictures: {},
@@ -48,6 +48,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cursorOverlay: true,
   shortcuts: [],
   permissions: { ...DEFAULT_PERMISSION_SWITCHES },
+  heardWords: DEFAULT_HEARD_WORDS,
 };
 
 /** Trimmed rows with a name and a target. A repeated name keeps only the first row. */
@@ -65,12 +66,6 @@ function cleanShortcuts(list: unknown): Shortcut[] {
   return out;
 }
 
-/** The two keys that the keyboard-hook helper swallows. */
-export type KeySetting = "wakeKey" | "dictationKey";
-export type KeyResult = { ok: true; key: number | null } | { ok: false; error: string };
-
-const KEY_NAME: Record<KeySetting, string> = { wakeKey: "喚醒鍵", dictationKey: "聽寫鍵" };
-
 /** A Windows virtual-key code (1 to 255), or null. */
 function cleanKey(vk: unknown): number | null {
   return typeof vk === "number" && Number.isInteger(vk) && vk > 0 && vk < 256 ? vk : null;
@@ -85,8 +80,15 @@ export class SettingsStore {
 
   load(): Settings {
     try {
-      const saved = { ...DEFAULT_SETTINGS, ...(JSON.parse(readFileSync(this.file, "utf8")) as Partial<Settings>) };
-      return { ...saved, shortcuts: cleanShortcuts(saved.shortcuts), permissions: cleanSwitches(saved.permissions) };
+      // An old file can have a 聽寫鍵 (dictationKey). The 聽寫鍵 is gone: drop it, so no key is swallowed for it.
+      const { dictationKey: _dropped, ...file } = JSON.parse(readFileSync(this.file, "utf8")) as Partial<Settings> & { dictationKey?: unknown };
+      const saved = { ...DEFAULT_SETTINGS, ...file };
+      return {
+        ...saved,
+        shortcuts: cleanShortcuts(saved.shortcuts),
+        permissions: cleanSwitches(saved.permissions),
+        heardWords: cleanSavedHeardWords(saved.heardWords),
+      };
     } catch {
       return { ...DEFAULT_SETTINGS, permissions: { ...DEFAULT_PERMISSION_SWITCHES } };
     }
@@ -104,15 +106,9 @@ export class SettingsStore {
     return this.update({ shortcuts: cleanShortcuts(list) }).shortcuts;
   }
 
-  /** Set the 喚醒鍵 or the 聽寫鍵. The same key cannot be both: that is refused, and nothing changes. */
-  setKey(which: KeySetting, vk: unknown): KeyResult {
-    const key = cleanKey(vk);
-    const other: KeySetting = which === "wakeKey" ? "dictationKey" : "wakeKey";
-    if (key !== null && this.load()[other] === key) {
-      return { ok: false, error: `這個鍵已經是${KEY_NAME[other]}，請換一個鍵。` };
-    }
-    this.update({ [which]: key });
-    return { ok: true, key };
+  /** Set the 喚醒鍵, the one key that the keyboard-hook helper swallows. Returns the key as saved: a bad code is null. */
+  setWakeKey(vk: unknown): number | null {
+    return this.update({ wakeKey: cleanKey(vk) }).wakeKey;
   }
 
   update(patch: Partial<Settings>): Settings {
@@ -121,6 +117,55 @@ export class SettingsStore {
     writeFileSync(this.file, JSON.stringify(next, null, 2));
     return next;
   }
+
+  /**
+   * Save the 呼叫詞 and the 結尾口令 from the settings window. Each field holds words split by commas.
+   * No 呼叫詞, or one word in two 結尾口令 lists, is refused: the old setting stays.
+   */
+  setHeardWords(fields: HeardWordsFields): HeardWordsResult {
+    const callWords = splitWords(fields.callWords);
+    if (callWords.length === 0) return { ok: false, error: "呼叫詞不能是空的，請至少填一個。" };
+    const endPhrases = endPhrasesOf((action) => splitWords(fields[action]));
+    const twice = wordInTwoLists(endPhrases);
+    if (twice) return { ok: false, error: `「${twice}」放在兩個結尾口令裡，請只放在一個。` };
+    const words = { callWords, endPhrases };
+    this.update({ heardWords: words });
+    return { ok: true, words };
+  }
+}
+
+/** The 呼叫詞 and the 結尾口令 as the settings window sends them: each field is words split by commas. */
+export type HeardWordsFields = { callWords?: unknown } & Partial<Record<EndAction, unknown>>;
+export type HeardWordsResult = { ok: true; words: HeardWords } | { ok: false; error: string };
+
+/** Trimmed words from a comma-separated text (「,」, 「，」 or 「、」) or a list. No empty word, no repeated word. */
+function splitWords(field: unknown): string[] {
+  const parts: unknown[] = typeof field === "string" ? field.split(/[,，、]/) : Array.isArray(field) ? field : [];
+  const words = parts.filter((w): w is string => typeof w === "string").map((w) => w.trim()).filter(Boolean);
+  return [...new Set(words)];
+}
+
+/** The first word that is in two 結尾口令 lists, or null. */
+function wordInTwoLists(endPhrases: EndPhrases): string | null {
+  const seen = new Set<string>();
+  for (const list of END_ACTIONS.map((action) => endPhrases[action])) {
+    const twice = list.find((word) => seen.has(word));
+    if (twice) return twice;
+    for (const word of list) seen.add(word);
+  }
+  return null;
+}
+
+/** The saved 呼叫詞 and 結尾口令. A broken part uses its default. */
+function cleanSavedHeardWords(saved: unknown): HeardWords {
+  const raw = (typeof saved === "object" && saved !== null ? saved : {}) as Partial<Record<keyof HeardWords, unknown>>;
+  const callWords = splitWords(raw.callWords);
+  const ends = (typeof raw.endPhrases === "object" && raw.endPhrases !== null ? raw.endPhrases : {}) as Partial<Record<keyof EndPhrases, unknown>>;
+  const list = (name: EndAction) => (Array.isArray(ends[name]) ? splitWords(ends[name]) : [...DEFAULT_HEARD_WORDS.endPhrases[name]]);
+  return {
+    callWords: callWords.length > 0 ? callWords : [...DEFAULT_HEARD_WORDS.callWords],
+    endPhrases: endPhrasesOf(list),
+  };
 }
 
 /** The part of Electron `safeStorage` that the key store uses. */

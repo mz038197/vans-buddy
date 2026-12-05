@@ -110,30 +110,34 @@ test("外觀、隱私模式與語音回覆存在設定 JSON，下次啟動沿用
   assert.deepEqual(next.statePictures, { listening: "C:\\pics\\cat-ear.png" });
 });
 
-test("聽寫鍵存在設定 JSON，預設沒有；下次啟動讀回", () => {
+test("喚醒鍵存在設定 JSON，預設沒有；下次啟動讀回", () => {
   const dir = tempDir();
-  assert.equal(new SettingsStore(dir).load().dictationKey, null);
-  assert.deepEqual(new SettingsStore(dir).setKey("dictationKey", 0x21), { ok: true, key: 0x21 });
-  assert.equal(new SettingsStore(dir).load().dictationKey, 0x21);
-  assert.deepEqual(new SettingsStore(dir).setKey("dictationKey", null), { ok: true, key: null });
-  assert.equal(new SettingsStore(dir).load().dictationKey, null);
+  assert.equal(new SettingsStore(dir).load().wakeKey, null);
+  assert.equal(new SettingsStore(dir).setWakeKey(0x22), 0x22);
+  assert.equal(new SettingsStore(dir).load().wakeKey, 0x22);
+  assert.equal(new SettingsStore(dir).setWakeKey(null), null);
+  assert.equal(new SettingsStore(dir).load().wakeKey, null);
 });
 
-test("同一個鍵不能同時是喚醒鍵和聽寫鍵：兩邊都拒絕，原本的設定不變", () => {
+test("舊設定檔裡的聽寫鍵值被忽略，存檔時也不再寫回", () => {
   const dir = tempDir();
+  writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ wakeKey: 0x22, dictationKey: 0x21 }));
   const store = new SettingsStore(dir);
-  store.setKey("wakeKey", 0x22);
-  const refused = store.setKey("dictationKey", 0x22);
-  assert.equal(refused.ok, false);
-  assert.equal(store.load().dictationKey, null);
-  store.setKey("dictationKey", 0x21);
-  assert.equal(store.setKey("wakeKey", 0x21).ok, false);
   assert.equal(store.load().wakeKey, 0x22);
-  assert.equal(store.load().dictationKey, 0x21);
+  assert.equal("dictationKey" in store.load(), false);
+  store.update({ privacyMode: true });
+  assert.equal("dictationKey" in JSON.parse(readFileSync(path.join(dir, "settings.json"), "utf8")), false);
+});
+
+test("喚醒鍵可以設成舊的聽寫鍵", () => {
+  const dir = tempDir();
+  writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ wakeKey: 0x22, dictationKey: 0x21 }));
+  assert.equal(new SettingsStore(dir).setWakeKey(0x21), 0x21);
+  assert.equal(new SettingsStore(dir).load().wakeKey, 0x21);
 });
 
 test("不合理的按鍵代碼當作沒有設定", () => {
   const store = new SettingsStore(tempDir());
-  assert.deepEqual(store.setKey("dictationKey", 300), { ok: true, key: null });
-  assert.deepEqual(store.setKey("wakeKey", 1.5), { ok: true, key: null });
+  assert.equal(store.setWakeKey(300), null);
+  assert.equal(store.setWakeKey(1.5), null);
 });

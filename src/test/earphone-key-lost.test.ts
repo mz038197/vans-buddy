@@ -16,7 +16,7 @@ test("耳機鍵輔助程式意外結束：夥伴待機時立刻出錯，顯示�
 
 test("指令進行中耳機鍵輔助程式意外結束：指令照常進行，回到待機才出錯", async () => {
   const agent = new FakeAgent();
-  const f = makeFakes({ transcript: "打開 LINE", agent });
+  const f = makeFakes({ transcript: "夥伴，打開 LINE", agent });
   const buddy = new Buddy(f.ports);
   const started = buddy.start();
   await agent.ready();
@@ -55,7 +55,7 @@ test("耳機鍵停止運作後，喚醒鍵和點夥伴圖案仍然可以開始�
 
 test("指令進行中喚醒鍵和耳機鍵都停止運作：回到待機後，兩個原因都顯示並念出", async () => {
   const agent = new FakeAgent();
-  const f = makeFakes({ transcript: "打開 LINE", agent });
+  const f = makeFakes({ transcript: "夥伴，打開 LINE", agent });
   const buddy = new Buddy(f.ports);
   const started = buddy.start();
   await agent.ready();

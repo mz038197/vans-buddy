@@ -1,16 +1,23 @@
+import type { PasteEnd } from "./heard";
+
 /**
- * `confirming` (確認中): a 確認點 or 反問 waits for the teacher's answer.
- * `dictating`: the 夥伴 listens for 聽寫. `dictation-failed`: a short, silent look after a failed 聽寫.
+ * `starting` (準備中): Claude Code is not ready yet. `idle`: the 夥伴 rests.
+ * `listening` (聽取中): the one look of every listening. `processing` (處理中): a 指令 runs.
+ * `confirming` (確認中): a 確認點 or 反問 waits for the teacher's answer. `error`: something failed; the bubble tells what.
+ * `listening-failed`: a short, silent look after a failed listening from rest.
  */
-export type BuddyState = "starting" | "idle" | "listening" | "dictating" | "processing" | "confirming" | "error" | "dictation-failed";
+export type BuddyState = "starting" | "idle" | "listening" | "processing" | "confirming" | "error" | "listening-failed";
 export type Cue = "start" | "stop";
 export interface OpenWindow { process: string; title: string }
 export interface TranscribeRequest {
   audio: Uint8Array;
   mime: string;
   prompt: string;
-  /** The audio of a 聽寫. A failed 聽寫 writes one line in buddy.log, and the 夥伴核心 writes it. */
-  dictation?: true;
+  /**
+   * The audio of a listening from rest (指令 or 聽寫). Its words must not go into buddy.log, so the 轉錄器
+   * logs nothing for it. When it fails, the 夥伴核心 writes one line with the reason only.
+   */
+  fromRest?: true;
 }
 export interface Clock {
   now(): number;
@@ -67,8 +74,11 @@ export interface BuddyPorts {
   /** Claude Code permission settings (權限開關, #9). The 夥伴 applies the rules before each 指令. */
   permissions?: { apply(askRules: string[]): void };
   speech: SpeechPort;
-  /** 聽寫: put the text where the cursor is, in the window that has the focus now. Rejects when it fails. */
-  paste: { paste(text: string): Promise<void> };
+  /**
+   * 聽寫: put the text where the cursor is, in the window that has the focus now, then press `end` if it is given
+   * (結尾口令). With "" as the text, it only presses `end`. Rejects when it fails; a failed paste presses no key.
+   */
+  paste: { paste(text: string, end?: PasteEnd): Promise<void> };
   /** One line in buddy.log. Never the teacher's words. Optional: without it the 夥伴 logs nothing. */
   log?(line: string): void;
   view: {

@@ -12,7 +12,7 @@
   button { margin-top: 10px; padding: 6px 16px; font-size: 14px; }
   h1 + p, #seen { margin: 8px 0; font-size: 13px; color: #555; }
   #source, #result { margin: 8px 0; font-size: 13px; color: #555; }
-  #result.error, #seen.error { color: #a40000; }
+  #result.error, #seen.error, #heardWordsResult.error { color: #a40000; }
   #shortcutResult { margin: 8px 0; font-size: 13px; color: #555; }
   .shortcut { display: grid; grid-template-columns: 1fr 2fr auto; gap: 6px; margin-bottom: 6px; }
   .shortcut button { margin-top: 0; padding: 6px 10px; }
@@ -39,20 +39,29 @@
   <input id="key" type="password" autocomplete="off" spellcheck="false">
   <button id="save">儲存</button>
   <p id="result"></p>
-  <h1>喚醒鍵與聽寫鍵</h1>
+  <h1>喚醒鍵</h1>
   <p id="wakeKey">讀取中…</p>
-  <p id="dictationKey">讀取中…</p>
-  <p class="hint">聽寫鍵：按住說話、放開結束，或短按一下、說完自動結束。說的話照原文打到游標位置。</p>
+  <p class="hint">按住說話、放開結束，或短按一下、說完自動結束。以呼叫詞開頭是指令，其他的話照原文打到游標位置。</p>
   <button id="detect">偵測按鍵</button>
   <button id="useKey" disabled>設成喚醒鍵</button>
-  <button id="useDictationKey" disabled>設成聽寫鍵</button>
   <button id="clearKey">取消喚醒鍵</button>
-  <button id="clearDictationKey">取消聽寫鍵</button>
   <p id="seen"></p>
   <label class="check"><input id="earphoneKey" type="checkbox"> 用耳機鍵喚醒夥伴</label>
   <p class="hint">開啟後，YouTube 等播放器收不到耳機和鍵盤的播放鍵。</p>
   <h1>操作畫面</h1>
   <label class="check"><input id="cursorOverlay" type="checkbox"> 夥伴操作畫面時顯示虛擬游標（cursor overlay）</label>
+  <h1>呼叫詞與結尾口令</h1>
+  <p class="hint">以呼叫詞開頭的話是指令，其他的話是聽寫。聽寫以結尾口令結束時，夥伴做那個動作。每一欄可以填好幾個詞，用逗號分開。結尾口令的欄位清空時，那個動作關閉。從下一次聽取開始生效。</p>
+  <label for="callWords">呼叫詞</label>
+  <input id="callWords" spellcheck="false">
+  <label for="endSend">送出（貼上後按 Enter）</label>
+  <input id="endSend" spellcheck="false">
+  <label for="endNewLine">換行（貼上後按 Shift+Enter）</label>
+  <input id="endNewLine" spellcheck="false">
+  <label for="endClear">清掉（不貼上）</label>
+  <input id="endClear" spellcheck="false">
+  <button id="saveHeardWords">儲存</button>
+  <p id="heardWordsResult"></p>
   <h1>權限開關</h1>
   <p class="hint">關掉的能力被需要時，夥伴會用確認點問你，可以臨時允許一次。從下一個指令開始生效。</p>
   <div id="permissions"></div>

@@ -12,7 +12,7 @@ test("按下喚醒鍵就開始聽取，並播放開始提示音", () => {
 });
 
 test("按住喚醒鍵超過 400 ms 後放開：結束聽取並送出（按住說話）", async () => {
-  const f = makeFakes({ transcript: "把 LINE 關掉" });
+  const f = makeFakes({ transcript: "夥伴，把 LINE 關掉" });
   const buddy = new Buddy(f.ports);
   buddy.wakeKeyDown();
   f.clock.advance(1200);
@@ -80,12 +80,12 @@ test("短按切換的第二次按住時，自動重複不會重新開始聽取",
   assert.deepEqual(f.log, ["recorder:start", "cue:start", "recorder:stop", "cue:stop"]);
 });
 
-test("聽取 15 秒後自動結束並送出", async () => {
-  const f = makeFakes({ transcript: "打開 VS Code" });
+test("聽取 60 秒後自動結束並送出", async () => {
+  const f = makeFakes({ transcript: "夥伴，打開 VS Code" });
   const buddy = new Buddy(f.ports);
   buddy.wakeKeyDown();
   buddy.wakeKeyUp();
-  f.clock.advance(14_900);
+  f.clock.advance(59_900);
   assert.equal(f.view.state, "listening");
   f.clock.advance(100);
   assert.equal(f.view.state, "processing");
@@ -104,16 +104,16 @@ test("按住超過 15 秒：自動結束後，放開喚醒鍵不再做任何事"
   assert.deepEqual(f.log, ["recorder:start", "cue:start", "recorder:stop", "cue:stop"]);
 });
 
-test("用滑鼠點開始的聽取也是 15 秒上限", () => {
+test("用滑鼠點開始的聽取也是 60 秒上限", () => {
   const f = makeFakes();
   const buddy = new Buddy(f.ports);
   buddy.click();
-  f.clock.advance(15_000);
+  f.clock.advance(60_000);
   assert.equal(f.view.state, "processing");
 });
 
 test("提早結束的聽取，15 秒計時不會影響下一次聽取", async () => {
-  const f = makeFakes({ transcript: "下一頁" });
+  const f = makeFakes({ transcript: "夥伴，下一頁" });
   const buddy = new Buddy(f.ports);
   buddy.wakeKeyDown();
   f.clock.advance(1000);
@@ -133,13 +133,14 @@ test("喚醒鍵的 hook 程式意外停止：夥伴進入出錯狀態，顯示�
   assert.equal(f.view.state, "error");
   assert.match(f.view.bubble ?? "", /喚醒鍵/);
   assert.match(f.spoken.join(""), /喚醒鍵/);
+  assert.doesNotMatch(f.view.bubble ?? "", /聽寫鍵/);
   f.clock.advance(10000);
   assert.equal(f.view.state, "idle");
 });
 
 test("指令進行中 hook 程式停止：不打斷指令，指令做完後才顯示出錯", async () => {
   const agent = new FakeAgent();
-  const f = makeFakes({ transcript: "打開 LINE", agent });
+  const f = makeFakes({ transcript: "夥伴，打開 LINE", agent });
   const buddy = new Buddy(f.ports);
   const started = buddy.start();
   await agent.ready();
@@ -159,20 +160,4 @@ test("指令進行中 hook 程式停止：不打斷指令，指令做完後才�
   f.speech.end();
   await flush();
   assert.match(f.spoken.join(""), /喚醒鍵/);
-});
-
-test("設了聽寫鍵時 hook 程式停止：夥伴說喚醒鍵和聽寫鍵都停止運作了", () => {
-  const f = makeFakes();
-  const buddy = new Buddy(f.ports);
-  buddy.wakeKeyLost(true);
-  assert.equal(f.view.state, "error");
-  assert.match(f.view.bubble ?? "", /喚醒鍵和聽寫鍵/);
-  assert.match(f.spoken.join(""), /喚醒鍵和聽寫鍵/);
-});
-
-test("沒有設聽寫鍵時 hook 程式停止：夥伴只說喚醒鍵", () => {
-  const f = makeFakes();
-  const buddy = new Buddy(f.ports);
-  buddy.wakeKeyLost(false);
-  assert.doesNotMatch(f.view.bubble ?? "", /聽寫鍵/);
 });

@@ -7,7 +7,7 @@ import { audio, FakeAgent, flush, makeFakes } from "./fakes";
 /** A 夥伴 that runs the 指令 「畫一隻貓」 and waits in Claude Code. */
 async function workingBuddy(opts: { privacyMode?: boolean; voiceReplies?: boolean } = {}) {
   const agent = new FakeAgent();
-  const said: { transcript?: string; agent: FakeAgent } = { transcript: "畫一隻貓", agent };
+  const said: { transcript?: string; agent: FakeAgent } = { transcript: "夥伴，畫一隻貓", agent };
   const f = makeFakes(said);
   const buddy = new Buddy(f.ports);
   buddy.settingsChanged(opts);
@@ -259,18 +259,3 @@ test("開新對話：語音立刻停，等著的旁白清掉", async () => {
   assert.deepEqual(speech.spoken, ["正在打開小畫家。", "好，開始新的對話。"]);
 });
 
-test("準備中連按喚醒鍵：「我還在準備」只念一次，不會一直排隊", async () => {
-  const agent = new FakeAgent();
-  const f = makeFakes({ agent });
-  const buddy = new Buddy(f.ports);
-  void buddy.start();
-  for (let i = 0; i < 3; i++) {
-    buddy.wakeKeyDown();
-    buddy.wakeKeyUp();
-  }
-  assert.equal(f.speech.now, STILL_STARTING);
-  f.speech.end();
-  await flush();
-  assert.equal(f.speech.now, null);
-  assert.deepEqual(f.speech.spoken, [STILL_STARTING]);
-});

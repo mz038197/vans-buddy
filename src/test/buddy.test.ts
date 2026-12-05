@@ -12,7 +12,7 @@ test("點一下圖案就開始聽取，並播放開始提示音", () => {
 });
 
 test("再點一下結束聽取：播放結束提示音、轉錄，對話框顯示聽到的文字", async () => {
-  const f = makeFakes({ transcript: "把 LINE 關掉" });
+  const f = makeFakes({ transcript: "夥伴，把 LINE 關掉" });
   const buddy = new Buddy(f.ports);
   buddy.click();
   f.clock.advance(2000);
@@ -26,7 +26,7 @@ test("再點一下結束聽取：播放結束提示音、轉錄，對話框顯�
   assert.equal(f.view.state, "idle");
 });
 
-test("太短的錄音被略過，不送出轉錄", async () => {
+test("太短的錄音被略過，不送出轉錄，只顯示失敗的樣子", async () => {
   const f = makeFakes({ transcript: "不該出現" });
   const buddy = new Buddy(f.ports);
   buddy.click();
@@ -35,10 +35,10 @@ test("太短的錄音被略過，不送出轉錄", async () => {
   await buddy.recorded(audio());
   assert.equal(f.transcribeCalls.length, 0);
   assert.equal(f.view.bubble, null);
-  assert.equal(f.view.state, "idle");
+  assert.equal(f.view.state, "listening-failed");
 });
 
-test("聽了夠久卻沒有聲音資料：不送出轉錄，並告訴老師檢查麥克風", async () => {
+test("聽了夠久卻沒有聲音資料：不送出轉錄，不說話，只顯示失敗的樣子", async () => {
   const f = makeFakes({ transcript: "不該出現" });
   const buddy = new Buddy(f.ports);
   buddy.click();
@@ -46,13 +46,14 @@ test("聽了夠久卻沒有聲音資料：不送出轉錄，並告訴老師檢�
   buddy.click();
   await buddy.recorded(audio(0));
   assert.equal(f.transcribeCalls.length, 0);
-  assert.match(f.view.bubble ?? "", /麥克風/);
-  assert.equal(f.view.state, "idle");
+  assert.equal(f.view.bubble, null);
+  assert.deepEqual(f.spoken, []);
+  assert.equal(f.view.state, "listening-failed");
 });
 
 test("轉錄的 prompt 附上目前視窗的程式名稱與短標題", async () => {
   const f = makeFakes({
-    transcript: "切到 PowerPoint",
+    transcript: "夥伴，切到 PowerPoint",
     windows: [
       { process: "chrome", title: "教學儀表板 - 智慧題庫 - Google Chrome" },
       { process: "LINE", title: "LINE" },
@@ -72,7 +73,7 @@ test("轉錄的 prompt 附上目前視窗的程式名稱與短標題", async () 
 });
 
 test("讀不到視窗清單時仍然轉錄", async () => {
-  const f = makeFakes({ transcript: "下一頁" });
+  const f = makeFakes({ transcript: "夥伴，下一頁" });
   f.ports.windows.list = async () => { throw new Error("powershell 掛了"); };
   const buddy = new Buddy(f.ports);
   buddy.click();
@@ -90,7 +91,7 @@ async function speakOnce(f: ReturnType<typeof makeFakes>, buddy: Buddy) {
 }
 
 test("對話框的轉錄文字幾秒後自動消失", async () => {
-  const f = makeFakes({ transcript: "下一頁" });
+  const f = makeFakes({ transcript: "夥伴，下一頁" });
   const buddy = new Buddy(f.ports);
   await speakOnce(f, buddy);
   f.clock.advance(3000);
@@ -100,7 +101,7 @@ test("對話框的轉錄文字幾秒後自動消失", async () => {
 });
 
 test("新的聽取開始時，舊的對話框計時不會把新內容提早關掉", async () => {
-  const f = makeFakes({ transcript: "下一頁" });
+  const f = makeFakes({ transcript: "夥伴，下一頁" });
   const buddy = new Buddy(f.ports);
   await speakOnce(f, buddy);
   f.clock.advance(4000);
@@ -109,13 +110,14 @@ test("新的聽取開始時，舊的對話框計時不會把新內容提早關�
   assert.equal(f.view.bubble, "下一頁");
 });
 
-test("轉錄失敗時，夥伴顯示出錯狀態與原因，之後回到待命", async () => {
+test("轉錄失敗時，夥伴只顯示失敗的樣子，buddy.log 寫原因，之後回到待命", async () => {
   const f = makeFakes({ failTranscribe: "router 回應 401" });
   const buddy = new Buddy(f.ports);
   await speakOnce(f, buddy);
-  assert.equal(f.view.state, "error");
-  assert.match(f.view.bubble ?? "", /router 回應 401/);
-  f.clock.advance(10000);
+  assert.equal(f.view.state, "listening-failed");
+  assert.equal(f.view.bubble, null);
+  assert.match(f.logLines[0] ?? "", /router 回應 401/);
+  f.clock.advance(1500);
   assert.equal(f.view.state, "idle");
   assert.equal(f.view.bubble, null);
   buddy.click();
@@ -135,5 +137,5 @@ test("轉錄結果是空的就不顯示對話框", async () => {
   const buddy = new Buddy(f.ports);
   await speakOnce(f, buddy);
   assert.equal(f.view.bubble, null);
-  assert.equal(f.view.state, "idle");
+  assert.equal(f.view.state, "listening-failed");
 });

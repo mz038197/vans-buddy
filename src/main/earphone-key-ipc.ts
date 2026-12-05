@@ -1,5 +1,5 @@
 // Wires the 耳機鍵來源 to the 夥伴核心 and the settings JSON.
-// One press of the 耳機鍵 is the same as a click on the 夥伴圖案. A double press starts 聽寫.
+// One press of the 耳機鍵 is the same as a click on the 夥伴圖案. A double press does nothing (一種聽取, ADR 0006).
 import { app, ipcMain } from "electron";
 import path from "node:path";
 import type { Buddy } from "../core/buddy";
@@ -10,7 +10,7 @@ import type { SettingsStore } from "./settings";
 export function wireEarphoneKey(root: string, buddy: Buddy, settings: SettingsStore): EarphoneKeySource {
   const source = new EarphoneKeySource(launchHelper(path.join(root, "helpers", "earphone-key.ps1")), {
     pressed: () => buddy.click(),
-    doublePressed: () => buddy.earphoneDoublePress(),
+    doublePressed: () => {},
     exited: (code, error) => {
       console.error(`earphone-key helper exited (${error?.message ?? code}); the 耳機鍵 does not work until the 夥伴 restarts`);
       buddy.earphoneKeyLost();
