@@ -8,6 +8,7 @@ import type { BuddyPorts, Clock, MicrophoneEvents } from "../core/ports";
 import { AcpAgent, type McpServer, type PermissionHandler } from "./acp";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
+import { aiWindowTools } from "./ai-window";
 import { shortcutContext, wireBuddyMcp } from "./buddy-mcp-wiring";
 import { buddyGroupName, buddyTabTools } from "./buddy-tab";
 import { wireEarphoneKey } from "./earphone-key-ipc";
@@ -75,7 +76,8 @@ function start() {
   // name, 「夥伴 時:分」 from the time its ACP session started (ADR-0004).
   let groupName = buddyGroupName(clock.now());
   const tabTools = buddyTabTools(desktop.command, clock, () => groupName);
-  const mcpReady = wireBuddyMcp(settings, [askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) }), ...tabTools])
+  // The AI 窗 tool, go_to_ai_window (VC-55), moves the real cursor to an AI 窗 in Orca through the same command port.
+  const mcpReady = wireBuddyMcp(settings, [askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) }), ...tabTools, ...aiWindowTools(desktop.command)])
     .then((mcp) => void (vans = mcp.entry()))
     .catch((err) => console.error("夥伴 MCP did not start:", err));
   // agent-desktop (#5) and the 夥伴 MCP (#6) both reach every ACP session.

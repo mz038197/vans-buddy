@@ -65,6 +65,10 @@ export const BUDDY_RULES = `# 夥伴
 - 錯誤是 \`STALE_REF\` 時，重新讀取元素再試一次。錯誤是 \`AMBIGUOUS_TARGET\` 時，從錯誤內容選一個 \`window_id\`。
 - 只有錯誤的 \`disposition.retry\` 是 \`safe\` 時，才重試同一個動作。
 
+## AI 窗
+
+移到或切到 AI 窗（Orca 裡的一格）時，用 mcp__vans__go_to_ai_window，不用 \`desktop_find\`。「切到」要點一下（click: true），「移到」不點。名字不對時，從回傳的名字裡重選一個。
+
 ## 工作方式
 
 - 老師的指令都在同一個對話裡。「剛剛那個」指的是前面指令提到的東西。

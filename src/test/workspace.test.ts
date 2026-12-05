@@ -147,3 +147,8 @@ test("夥伴規則：捷徑網址和搜尋不再直接用 open_url、web_search"
   assert.doesNotMatch(section, /搜尋…」用 mcp__vans__web_search/);
   assert.match(section, /網址.*網頁段落/);
 });
+
+test("夥伴規則：移到或切到 AI 窗時用 mcp__vans__go_to_ai_window，不用 desktop_find", () => {
+  const section = rulesSection("## AI 窗");
+  assert.match(section, /移到或切到 AI 窗.*mcp__vans__go_to_ai_window.*不用 `desktop_find`/);
+});
