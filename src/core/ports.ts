@@ -13,8 +13,11 @@ export interface TranscribeRequest {
   audio: Uint8Array;
   mime: string;
   prompt: string;
-  /** The audio of a listening from rest. Its failure writes one line in buddy.log, and the 夥伴核心 writes it. */
-  selfLogged?: true;
+  /**
+   * The audio of a listening from rest (指令 or 聽寫). Its words must not go into buddy.log, so the 轉錄器
+   * logs nothing for it. When it fails, the 夥伴核心 writes one line with the reason only.
+   */
+  fromRest?: true;
 }
 export interface Clock {
   now(): number;

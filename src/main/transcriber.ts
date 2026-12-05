@@ -67,6 +67,6 @@ function extensionFor(mime: string): string {
  */
 export function loggedTranscriber(log: Log, inner: { transcribe(req: TranscribeRequest): Promise<string> }) {
   return {
-    transcribe: (req: TranscribeRequest) => (req.selfLogged ? inner.transcribe(req) : timed(log, "transcribe", () => inner.transcribe(req))),
+    transcribe: (req: TranscribeRequest) => (req.fromRest ? inner.transcribe(req) : timed(log, "transcribe", () => inner.transcribe(req))),
   };
 }

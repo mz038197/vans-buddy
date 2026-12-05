@@ -589,11 +589,11 @@ export class Buddy {
 
   /**
    * The words of the last listening, with the one prompt of every listening (呼叫詞 and open windows).
-   * `selfLogged`: a failure writes its own line in buddy.log (a listening from rest). Rejects when it fails.
+   * `fromRest`: the audio of a listening from rest; its words must not be logged. Rejects when it fails.
    */
-  private async transcribe(recording: Recording, selfLogged = false): Promise<string> {
+  private async transcribe(recording: Recording, fromRest = false): Promise<string> {
     const prompt = transcriptionPrompt(this.heardWords.callWords, await this.windowsDuringListen);
-    const request = { audio: recording.data, mime: recording.mime, prompt, ...(selfLogged ? { selfLogged: true as const } : {}) };
+    const request = { audio: recording.data, mime: recording.mime, prompt, ...(fromRest ? { fromRest: true as const } : {}) };
     return (await this.ports.transcriber.transcribe(request)).trim();
   }
 

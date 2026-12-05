@@ -51,7 +51,7 @@ test("buddy.log：回答和插話的轉錄記開始、結束與失敗原因；�
   const lines: string[] = [];
   const failing = { transcribe: async () => { throw new Error("連線逾時"); } };
   const t = loggedTranscriber((line: string) => void lines.push(line), failing);
-  await assert.rejects(t.transcribe({ audio: new Uint8Array([1]), mime: "audio/webm", prompt: "", selfLogged: true }), /連線逾時/);
+  await assert.rejects(t.transcribe({ audio: new Uint8Array([1]), mime: "audio/webm", prompt: "", fromRest: true }), /連線逾時/);
   assert.deepEqual(lines, []);
   await assert.rejects(t.transcribe({ audio: new Uint8Array([1]), mime: "audio/webm", prompt: "" }), /連線逾時/);
   assert.equal(lines.length, 2);
