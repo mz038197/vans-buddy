@@ -55,7 +55,7 @@ test("隱私模式：轉錄失敗時不顯示對話框，只顯示失敗的樣�
   buddy.settingsChanged({ privacyMode: true });
   await speak(f, buddy);
   assert.equal(f.view.bubble, null);
-  assert.equal(f.view.state, "dictation-failed");
+  assert.equal(f.view.state, "listening-failed");
 });
 
 test("關掉隱私模式後，對話框又顯示完整結果", async () => {

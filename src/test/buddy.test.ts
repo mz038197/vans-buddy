@@ -35,7 +35,7 @@ test("太短的錄音被略過，不送出轉錄，只顯示失敗的樣子", as
   await buddy.recorded(audio());
   assert.equal(f.transcribeCalls.length, 0);
   assert.equal(f.view.bubble, null);
-  assert.equal(f.view.state, "dictation-failed");
+  assert.equal(f.view.state, "listening-failed");
 });
 
 test("聽了夠久卻沒有聲音資料：不送出轉錄，不說話，只顯示失敗的樣子", async () => {
@@ -48,7 +48,7 @@ test("聽了夠久卻沒有聲音資料：不送出轉錄，不說話，只顯�
   assert.equal(f.transcribeCalls.length, 0);
   assert.equal(f.view.bubble, null);
   assert.deepEqual(f.spoken, []);
-  assert.equal(f.view.state, "dictation-failed");
+  assert.equal(f.view.state, "listening-failed");
 });
 
 test("轉錄的 prompt 附上目前視窗的程式名稱與短標題", async () => {
@@ -114,7 +114,7 @@ test("轉錄失敗時，夥伴只顯示失敗的樣子，buddy.log 寫原因，�
   const f = makeFakes({ failTranscribe: "router 回應 401" });
   const buddy = new Buddy(f.ports);
   await speakOnce(f, buddy);
-  assert.equal(f.view.state, "dictation-failed");
+  assert.equal(f.view.state, "listening-failed");
   assert.equal(f.view.bubble, null);
   assert.match(f.logLines[0] ?? "", /router 回應 401/);
   f.clock.advance(1500);
@@ -137,5 +137,5 @@ test("轉錄結果是空的就不顯示對話框", async () => {
   const buddy = new Buddy(f.ports);
   await speakOnce(f, buddy);
   assert.equal(f.view.bubble, null);
-  assert.equal(f.view.state, "dictation-failed");
+  assert.equal(f.view.state, "listening-failed");
 });

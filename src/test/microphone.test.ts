@@ -12,7 +12,7 @@ test("錄音只有檔頭（110 bytes）：不送出轉錄，只顯示失敗的�
   await buddy.recorded(audio(110));
   assert.equal(f.transcribeCalls.length, 0);
   assert.equal(f.view.bubble, null);
-  assert.equal(f.view.state, "dictation-failed");
+  assert.equal(f.view.state, "listening-failed");
 });
 
 test("麥克風打開以後才播放開始提示音", () => {
@@ -35,7 +35,7 @@ test("麥克風還沒打開就再點一下：不出聲也不轉錄，只顯示�
   await buddy.recorded(audio(110));
   assert.equal(f.transcribeCalls.length, 0);
   assert.equal(f.view.bubble, null);
-  assert.equal(f.view.state, "dictation-failed");
+  assert.equal(f.view.state, "listening-failed");
   assert.deepEqual(f.log, ["recorder:start", "recorder:stop"]); // 沒有開始提示音，也就沒有結束提示音
 });
 
@@ -49,7 +49,7 @@ test("麥克風打不開：聽取立刻結束，只顯示失敗的樣子", async
   await buddy.recorded(audio(0));
   assert.equal(f.transcribeCalls.length, 0);
   assert.equal(f.view.bubble, null);
-  assert.equal(f.view.state, "dictation-failed");
+  assert.equal(f.view.state, "listening-failed");
 });
 
 test("上一次聽取的麥克風晚到：不影響這一次", () => {
@@ -70,5 +70,5 @@ test("麥克風一直沒打開：60 秒上限結束聽取時，只顯示失敗�
   await buddy.recorded(audio(0));
   assert.equal(f.transcribeCalls.length, 0);
   assert.equal(f.view.bubble, null);
-  assert.equal(f.view.state, "dictation-failed");
+  assert.equal(f.view.state, "listening-failed");
 });

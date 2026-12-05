@@ -27,9 +27,8 @@ body { position: relative; --inset: 48px; }
 
 /* 聽取中: a glowing ring around the picture. */
 .buddy.listening { box-shadow: 0 0 0 3px rgba(255, 211, 77, 0.9), 0 0 18px 8px rgba(255, 159, 28, 0.7); }
-/* 聽寫: a green ring that pulses, so the teacher sees that the words will be typed and not done. */
-/* 聽寫 failed: a short grey shake, with no sound and no bubble. */
-.buddy.dictation-failed { filter: grayscale(0.8) opacity(0.8); animation: shake 0.4s ease-in-out 2; }
+/* 聽取失敗: after a failed listening from rest, a short grey shake, with no sound and no bubble. */
+.buddy.listening-failed { filter: grayscale(0.8) opacity(0.8); animation: shake 0.4s ease-in-out 2; }
 @keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
 /* 確認中: a calm blue ring while the 夥伴 waits for the teacher. */
 .buddy.confirming { box-shadow: 0 0 0 3px rgba(77, 163, 255, 0.9), 0 0 15px 6px rgba(77, 163, 255, 0.5); }

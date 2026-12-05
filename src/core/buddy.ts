@@ -76,7 +76,7 @@ export const HOLD_TO_TALK_MS = 400;
 /** A listening ends by itself after this time: long enough for a full paragraph of 聽寫. */
 export const MAX_LISTEN_MS = 60_000;
 /** The silent failure look of a listening from rest stays this long, then the 夥伴 goes back to idle. */
-export const DICTATION_FAILED_MS = 1500;
+export const LISTENING_FAILED_MS = 1500;
 /** What the 夥伴 says when the teacher gives a 指令 before Claude Code is ready. */
 export const STILL_STARTING = "我還在準備，請稍等一下。";
 /** A 旁白 stays in the bubble until the next one or the result, but not longer than this. */
@@ -179,7 +179,7 @@ export class Buddy {
   /** Idle, or showing an error or a failed listening: a new listening can start. */
   private resting() {
     if (this.hearing) return false;
-    return this.state === "idle" || this.state === "error" || this.state === "dictation-failed";
+    return this.state === "idle" || this.state === "error" || this.state === "listening-failed";
   }
 
   /** The teacher pressed the 喚醒鍵. */
@@ -657,11 +657,11 @@ export class Buddy {
     this.hearing = this.claudeCode === "starting" || this.startEnd !== null;
     this.ports.log?.(`listening failed: ${why}`);
     this.hideBubble();
-    this.setState("dictation-failed");
+    this.setState("listening-failed");
     this.bubbleTimer = this.ports.clock.setTimeout(() => {
       this.bubbleTimer = null;
       this.hearingDone();
-    }, DICTATION_FAILED_MS);
+    }, LISTENING_FAILED_MS);
   }
 
   private endQuestion(answer: TeacherAnswer) {

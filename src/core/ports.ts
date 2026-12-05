@@ -1,10 +1,12 @@
-/**
- * `confirming` (確認中): a 確認點 or 反問 waits for the teacher's answer.
- * `listening`: the one look of every listening. `dictation-failed`: a short, silent look after a failed listening from rest.
- */
 import type { PasteEnd } from "./heard";
 
-export type BuddyState = "starting" | "idle" | "listening" | "processing" | "confirming" | "error" | "dictation-failed";
+/**
+ * `starting` (準備中): Claude Code is not ready yet. `idle`: the 夥伴 rests.
+ * `listening` (聽取中): the one look of every listening. `processing` (處理中): a 指令 runs.
+ * `confirming` (確認中): a 確認點 or 反問 waits for the teacher's answer. `error`: something failed; the bubble tells what.
+ * `listening-failed`: a short, silent look after a failed listening from rest.
+ */
+export type BuddyState = "starting" | "idle" | "listening" | "processing" | "confirming" | "error" | "listening-failed";
 export type Cue = "start" | "stop";
 export interface OpenWindow { process: string; title: string }
 export interface TranscribeRequest {

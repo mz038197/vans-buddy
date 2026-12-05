@@ -106,7 +106,7 @@ test("貼上失敗時不按任何鍵：顯示失敗的樣子", async () => {
   const buddy = new Buddy(f.ports);
   await speak(buddy, f, "大家好，送出");
   assert.deepEqual(f.pasteEnds, []);
-  assert.equal(f.view.state, "dictation-failed");
+  assert.equal(f.view.state, "listening-failed");
 });
 
 test("以呼叫詞開頭的指令不套用結尾口令：口令原樣交給 Claude Code", async () => {

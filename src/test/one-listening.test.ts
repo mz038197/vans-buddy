@@ -51,7 +51,7 @@ for (const said of ["夥伴", "夥伴。", "，伙伴，"]) {
     assert.deepEqual(f.agent.prompts, []);
     assert.deepEqual(f.pasted, []);
     assert.deepEqual(f.spoken, []);
-    assert.equal(f.view.state, "dictation-failed");
+    assert.equal(f.view.state, "listening-failed");
     assert.equal(f.logLines.length, 1);
     f.clock.advance(1500);
     assert.equal(f.view.state, "idle");
@@ -71,7 +71,7 @@ for (const [name, opts, recording, why] of [
     assert.deepEqual(f.pasted, []);
     assert.deepEqual(f.spoken, []);
     assert.equal(f.view.bubble, null);
-    assert.equal(f.view.state, "dictation-failed");
+    assert.equal(f.view.state, "listening-failed");
     assert.equal(f.logLines.length, 1);
     assert.match(f.logLines[0]!, why);
     assert.doesNotMatch(f.logLines[0]!, /不該/);
@@ -85,7 +85,7 @@ test("錄音太短：不轉文字，只顯示失敗的樣子", async () => {
   const buddy = new Buddy(f.ports);
   await speak(buddy, f, audio(), 200);
   assert.equal(f.transcribeCalls.length, 0);
-  assert.equal(f.view.state, "dictation-failed");
+  assert.equal(f.view.state, "listening-failed");
   assert.match(f.logLines[0]!, /recording too short/);
   assert.deepEqual(f.spoken, []);
 });
@@ -96,7 +96,7 @@ test("麥克風打不開：不說話，只顯示失敗的樣子", async () => {
   buddy.click();
   f.microphone.failed();
   await buddy.recorded(audio(0));
-  assert.equal(f.view.state, "dictation-failed");
+  assert.equal(f.view.state, "listening-failed");
   assert.match(f.logLines[0]!, /microphone failed/);
   assert.deepEqual(f.spoken, []);
 });
