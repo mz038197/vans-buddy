@@ -57,12 +57,12 @@ test("句子中間的口令是內文：照樣貼上", async () => {
   assert.deepEqual(f.pasteEnds, [null]);
 });
 
-test("一次只認一個口令：「換行送出」貼上「換行」，再按 Enter", async () => {
+test("口令前面沒有停頓（標點或空白）時是內文：照原文貼上，不按鍵", async () => {
   const f = makeFakes();
   const buddy = new Buddy(f.ports);
-  await speak(buddy, f, "請換行送出");
-  assert.deepEqual(f.pasted, ["請換行"]);
-  assert.deepEqual(f.pasteEnds, ["enter"]);
+  await speak(buddy, f, "作業已經送出");
+  assert.deepEqual(f.pasted, ["作業已經送出"]);
+  assert.deepEqual(f.pasteEnds, [null]);
 });
 
 test("結尾重疊時，比較長而且符合的口令優先（設定的口令有重疊時）", () => {

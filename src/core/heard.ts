@@ -72,14 +72,22 @@ export function sortHeard(text: string, words: HeardWords = DEFAULT_HEARD_WORDS)
   return withEndPhrase(dictation, words.endPhrases);
 }
 
+/** A pause before a 結尾口令: a space or a punctuation mark, such as 「，」. */
+const BREAK = /[\s\p{P}\p{S}]$/u;
+
 /**
  * A 聽寫 sorted by its 結尾口令. Only the end counts, after the punctuation at the end is gone.
+ * A 結尾口令 counts only after a pause or with no text before it: in 「作業已經送出」, 「送出」 is text.
  * Only one 結尾口令 counts; when two match, the longer one wins.
  */
 function withEndPhrase(dictation: string, phrases: EndPhrases): Heard {
   const body = dictation.replace(TRAILING, "");
   const all = END_ACTIONS.flatMap((action) => phrases[action].map((w): [string, PasteEnd | "clear"] => [w, END_KEYS[action]]));
-  const match = all.filter(([w]) => w && body.endsWith(w)).sort((a, b) => b[0].length - a[0].length)[0];
+  const afterPause = (w: string) => {
+    const before = body.slice(0, -w.length);
+    return before === "" || BREAK.test(before);
+  };
+  const match = all.filter(([w]) => w && body.endsWith(w) && afterPause(w)).sort((a, b) => b[0].length - a[0].length)[0];
   if (!match) return { kind: "dictation", text: dictation };
   const [word, action] = match;
   if (action === "clear") return { kind: "discard" };
