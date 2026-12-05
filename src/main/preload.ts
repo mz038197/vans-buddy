@@ -1,5 +1,7 @@
 // Bridge between the pages (renderer/) and the main process. The pages have no Node access.
 import { contextBridge, ipcRenderer } from "electron";
+import type { HeardWords } from "../core/heard";
+import type { HeardWordsFields, HeardWordsResult } from "./settings";
 
 type Listener<T> = (value: T) => void;
 const on = <T>(channel: string, fn: Listener<T>) => ipcRenderer.on(channel, (_e, value: T) => fn(value));
@@ -47,8 +49,8 @@ contextBridge.exposeInMainWorld("buddy", {
   getPermissions: (): Promise<{ name: string; label: string; on: boolean }[]> => ipcRenderer.invoke("settings:permissions"),
   setPermission: (name: string, on: boolean): Promise<{ name: string; label: string; on: boolean }[]> =>
     ipcRenderer.invoke("settings:set-permission", name, on),
-  getHeardWords: (): Promise<unknown> => ipcRenderer.invoke("settings:heard-words"),
-  setHeardWords: (fields: { callWords: string; send: string; newLine: string; clear: string }): Promise<unknown> =>
+  getHeardWords: (): Promise<HeardWords> => ipcRenderer.invoke("settings:heard-words"),
+  setHeardWords: (fields: HeardWordsFields): Promise<HeardWordsResult> =>
     ipcRenderer.invoke("settings:set-heard-words", fields),
-  onSettingsChanged:(fn: Listener<unknown>) => on("settings:changed", fn),
+  onSettingsChanged: (fn: Listener<unknown>) => on("settings:changed", fn),
 });
