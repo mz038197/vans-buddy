@@ -1,8 +1,13 @@
 // Paste (聽寫): put text where the teacher's cursor is, in the window that has the focus now.
 // It writes the text to the clipboard, sends Ctrl+V, then puts back the old clipboard content.
 // Text, HTML, RTF and a picture come back. Other formats, such as copied files, can be lost.
-// No automatic test: test it by hand in Word, Google 文件 and a chat box (see VC-45).
+// After the paste it presses the key of the 結尾口令 (Enter or Shift+Enter), if there is one.
+// No automatic test: test it by hand in Word, Google 文件, a chat box and the AI 窗 (see VC-45, VC-61).
 import { clipboard, ClipboardItem } from "electron";
+import type { PasteEnd } from "../core/heard";
+
+/** The agent-desktop key combo for each end action of a 結尾口令. */
+const END_KEYS: Record<PasteEnd, string> = { enter: "return", "shift+enter": "shift+return" };
 
 /** Sends one key combo to the window that has the focus, for example agent-desktop `press ctrl+v --headed`. */
 export type PressKeys = (combo: string) => Promise<void>;
@@ -52,18 +57,26 @@ async function restore(saved: Saved): Promise<void> {
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** The paste port of the 夥伴核心. Rejects when Ctrl+V could not be sent; the old clipboard comes back in every case. */
-export function clipboardPaste(press: PressKeys): { paste(text: string): Promise<void> } {
+/**
+ * The paste port of the 夥伴核心. Rejects when Ctrl+V could not be sent; the old clipboard comes back in every case.
+ * With "" as the text it does not paste; it only presses the end key. A failed paste presses no end key.
+ */
+export function clipboardPaste(press: PressKeys): { paste(text: string, end?: PasteEnd): Promise<void> } {
   return {
-    async paste(text) {
-      const old = await save();
-      await clipboard.writeText(text);
-      try {
-        await press("ctrl+v");
-        await wait(RESTORE_AFTER_MS);
-      } finally {
-        await restore(old).catch(() => {});
-      }
+    async paste(text, end) {
+      if (text) await pasteText(press, text);
+      if (end) await press(END_KEYS[end]);
     },
   };
+}
+
+async function pasteText(press: PressKeys, text: string): Promise<void> {
+  const old = await save();
+  await clipboard.writeText(text);
+  try {
+    await press("ctrl+v");
+    await wait(RESTORE_AFTER_MS);
+  } finally {
+    await restore(old).catch(() => {});
+  }
 }

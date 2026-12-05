@@ -605,8 +605,9 @@ export class Buddy {
     const heard = sortHeard(text, this.heardWords);
     if (heard.kind === "nothing") return this.listeningFailed(text ? "only the call word" : "empty transcription");
     if (heard.kind === "command") return this.commandHeard(heard.text);
+    if (heard.kind === "discard") return this.hearingDone();
     try {
-      await this.ports.paste.paste(heard.text);
+      await this.ports.paste.paste(heard.text, heard.end);
     } catch (err) {
       return this.listeningFailed(`paste failed: ${reason(err)}`);
     }
