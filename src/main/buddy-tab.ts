@@ -204,7 +204,9 @@ async function renameGroup(command: DesktopCommand, win: WindowInfo, group: stri
   const y = Math.round(box.y + box.height / 2);
   await command(["mouse-click", "--headed", "--button", "right", `--xy=${x},${y}`]);
   // Keys go to the focused element. Without the editor they would go to the web page, so stop here.
-  const field = (await command(["find", "--app", CHROME_TEXT.app, "--role", "textfield", "--name", CHROME_TEXT.groupTitleField, "--first"]).catch(
+  // The editor opens in the same window. Look only there: with more than one Chrome window (a minimized one counts),
+  // a find by --app alone fails with "More than one window matches the target".
+  const field = (await command(["find", "--window-id", win.id, "--role", "textfield", "--name", CHROME_TEXT.groupTitleField, "--first"]).catch(
     () => null,
   )) as { match?: TabMatch | null } | null;
   if (!field?.match) {
@@ -466,6 +468,8 @@ class Adoption {
     for (let attempt = 0; attempt < 6; attempt++) {
       if (attempt) await this.pause(100);
       try {
+        // --surface menu finds the open menu by --app also with several Chrome windows (checked on real Chrome).
+        // A find by --app without --surface fails then, see renameGroup.
         const data = (await this.step(["find", "--app", CHROME_TEXT.app, "--surface", "menu", "--role", "menuitem", "--limit", "0"])) as {
           matches?: MenuItem[];
         };

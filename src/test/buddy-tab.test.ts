@@ -83,6 +83,18 @@ test("顯示夥伴分頁：改名時，狀態符號不同的「⌛Claude」也�
   assert.deepEqual(d.tabs("w-1"), [inGroup("法國鬥牛犬", SESSION)]);
 });
 
+test("顯示夥伴分頁：有好幾個 Chrome 視窗時，也能把「Claude」群組改名", async () => {
+  const d = fakeChrome([
+    { id: "w-1", tabs: ["氣象署", inGroup("Example Domain", "⌛Claude")] },
+    { id: "w-2", tabs: ["卷積神經網路逐步拆解"] },
+    { id: "w-3", tabs: ["Jira Board"] },
+  ]);
+  const reply = await showBuddyTab(d.command)("Example Domain");
+  assert.deepEqual(d.tabs("w-1"), ["氣象署", inGroup("Example Domain", SESSION)]);
+  assert.match(reply, /Example Domain/);
+  assert.deepEqual(d.pageKeys, [], "no key went to the web page");
+});
+
 test("顯示夥伴分頁：老師的剪貼簿不是文字時，改名後不還原，也不說什麼", async () => {
   const d = fakeChrome([{ id: "w-1", tabs: [inGroup("法國鬥牛犬", "Claude")] }], { clipboard: null });
   const reply = await showBuddyTab(d.command)("法國鬥牛犬");
