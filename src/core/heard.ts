@@ -17,6 +17,18 @@ export interface EndPhrases {
   clear: readonly string[];
 }
 
+/** The three end actions of a 結尾口令, one for each list in `EndPhrases`. */
+export const END_ACTIONS = ["send", "newLine", "clear"] as const satisfies readonly (keyof EndPhrases)[];
+export type EndAction = (typeof END_ACTIONS)[number];
+
+/** A full `EndPhrases`: `list` gives the words of each end action. */
+export function endPhrasesOf(list: (action: EndAction) => readonly string[]): EndPhrases {
+  return Object.fromEntries(END_ACTIONS.map((action) => [action, list(action)])) as Record<EndAction, readonly string[]>;
+}
+
+/** What each end action does after the 聽寫: press a key, or discard the 聽寫. */
+const END_KEYS: Record<EndAction, PasteEnd | "clear"> = { send: "enter", newLine: "shift+enter", clear: "clear" };
+
 /** The default 結尾口令. */
 export const DEFAULT_END_PHRASES: EndPhrases = { send: ["送出"], newLine: ["換行"], clear: ["清掉"] };
 
@@ -66,11 +78,7 @@ export function sortHeard(text: string, words: HeardWords = DEFAULT_HEARD_WORDS)
  */
 function withEndPhrase(dictation: string, phrases: EndPhrases): Heard {
   const body = dictation.replace(TRAILING, "");
-  const all: [string, PasteEnd | "clear"][] = [
-    ...phrases.send.map((w): [string, PasteEnd] => [w, "enter"]),
-    ...phrases.newLine.map((w): [string, PasteEnd] => [w, "shift+enter"]),
-    ...phrases.clear.map((w): [string, "clear"] => [w, "clear"]),
-  ];
+  const all = END_ACTIONS.flatMap((action) => phrases[action].map((w): [string, PasteEnd | "clear"] => [w, END_KEYS[action]]));
   const match = all.filter(([w]) => w && body.endsWith(w)).sort((a, b) => b[0].length - a[0].length)[0];
   if (!match) return { kind: "dictation", text: dictation };
   const [word, action] = match;

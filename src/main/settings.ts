@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Shortcut } from "../core/shortcuts";
 import { cleanSwitches, DEFAULT_PERMISSION_SWITCHES, type PermissionSwitch, type PermissionSwitches } from "../core/permissions";
-import { DEFAULT_HEARD_WORDS, type EndPhrases, type HeardWords } from "../core/heard";
+import { DEFAULT_HEARD_WORDS, END_ACTIONS, endPhrasesOf, type EndAction, type EndPhrases, type HeardWords } from "../core/heard";
 
 /** General settings, saved as JSON in the user data folder. Never put a key here. */
 export interface Settings {
@@ -125,7 +125,7 @@ export class SettingsStore {
   setHeardWords(fields: HeardWordsFields): HeardWordsResult {
     const callWords = splitWords(fields.callWords);
     if (callWords.length === 0) return { ok: false, error: "呼叫詞不能是空的，請至少填一個。" };
-    const endPhrases: EndPhrases = { send: splitWords(fields.send), newLine: splitWords(fields.newLine), clear: splitWords(fields.clear) };
+    const endPhrases = endPhrasesOf((action) => splitWords(fields[action]));
     const twice = wordInTwoLists(endPhrases);
     if (twice) return { ok: false, error: `「${twice}」放在兩個結尾口令裡，請只放在一個。` };
     const words = { callWords, endPhrases };
@@ -135,12 +135,7 @@ export class SettingsStore {
 }
 
 /** The 呼叫詞 and the 結尾口令 as the settings window sends them: each field is words split by commas. */
-export interface HeardWordsFields {
-  callWords: unknown;
-  send: unknown;
-  newLine: unknown;
-  clear: unknown;
-}
+export type HeardWordsFields = { callWords?: unknown } & Partial<Record<EndAction, unknown>>;
 export type HeardWordsResult = { ok: true; words: HeardWords } | { ok: false; error: string };
 
 /** Trimmed words from a comma-separated text (「,」, 「，」 or 「、」) or a list. No empty word, no repeated word. */
@@ -153,7 +148,7 @@ function splitWords(field: unknown): string[] {
 /** The first word that is in two 結尾口令 lists, or null. */
 function wordInTwoLists(endPhrases: EndPhrases): string | null {
   const seen = new Set<string>();
-  for (const list of [endPhrases.send, endPhrases.newLine, endPhrases.clear]) {
+  for (const list of END_ACTIONS.map((action) => endPhrases[action])) {
     const twice = list.find((word) => seen.has(word));
     if (twice) return twice;
     for (const word of list) seen.add(word);
@@ -166,10 +161,10 @@ function cleanSavedHeardWords(saved: unknown): HeardWords {
   const raw = (typeof saved === "object" && saved !== null ? saved : {}) as Partial<Record<keyof HeardWords, unknown>>;
   const callWords = splitWords(raw.callWords);
   const ends = (typeof raw.endPhrases === "object" && raw.endPhrases !== null ? raw.endPhrases : {}) as Partial<Record<keyof EndPhrases, unknown>>;
-  const list = (name: keyof EndPhrases) => (Array.isArray(ends[name]) ? splitWords(ends[name]) : [...DEFAULT_HEARD_WORDS.endPhrases[name]]);
+  const list = (name: EndAction) => (Array.isArray(ends[name]) ? splitWords(ends[name]) : [...DEFAULT_HEARD_WORDS.endPhrases[name]]);
   return {
     callWords: callWords.length > 0 ? callWords : [...DEFAULT_HEARD_WORDS.callWords],
-    endPhrases: { send: list("send"), newLine: list("newLine"), clear: list("clear") },
+    endPhrases: endPhrasesOf(list),
   };
 }
 

@@ -13,7 +13,7 @@ export function wireHeardWords(settings: SettingsStore, buddy: HeardWordsTarget)
   buddy.heardWordsChanged(settings.load().heardWords);
   ipcMain.handle("settings:heard-words", () => settings.load().heardWords);
   ipcMain.handle("settings:set-heard-words", (_e, fields: HeardWordsFields) => {
-    const result = settings.setHeardWords(fields ?? { callWords: "", send: "", newLine: "", clear: "" });
+    const result = settings.setHeardWords(fields ?? {});
     if (result.ok) buddy.heardWordsChanged(result.words);
     return result;
   });
