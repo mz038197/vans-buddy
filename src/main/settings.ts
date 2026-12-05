@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Shortcut } from "../core/shortcuts";
 import { cleanSwitches, DEFAULT_PERMISSION_SWITCHES, type PermissionSwitch, type PermissionSwitches } from "../core/permissions";
+import { DEFAULT_HEARD_WORDS, type EndPhrases, type HeardWords } from "../core/heard";
 
 /** General settings, saved as JSON in the user data folder. Never put a key here. */
 export interface Settings {
@@ -25,6 +26,8 @@ export interface Settings {
   shortcuts: Shortcut[];
   /** The 權限開關. All on by default: no limit. */
   permissions: PermissionSwitches;
+  /** The 呼叫詞 (never empty) and the 結尾口令 (an empty list turns that end action off). */
+  heardWords: HeardWords;
 }
 
 /** The states that can have their own picture: 待命、聽取中、處理中、確認中、出錯. */
@@ -45,6 +48,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cursorOverlay: true,
   shortcuts: [],
   permissions: { ...DEFAULT_PERMISSION_SWITCHES },
+  heardWords: DEFAULT_HEARD_WORDS,
 };
 
 /** Trimmed rows with a name and a target. A repeated name keeps only the first row. */
@@ -79,7 +83,12 @@ export class SettingsStore {
       // An old file can have a 聽寫鍵 (dictationKey). The 聽寫鍵 is gone: drop it, so no key is swallowed for it.
       const { dictationKey: _dropped, ...file } = JSON.parse(readFileSync(this.file, "utf8")) as Partial<Settings> & { dictationKey?: unknown };
       const saved = { ...DEFAULT_SETTINGS, ...file };
-      return { ...saved, shortcuts: cleanShortcuts(saved.shortcuts), permissions: cleanSwitches(saved.permissions) };
+      return {
+        ...saved,
+        shortcuts: cleanShortcuts(saved.shortcuts),
+        permissions: cleanSwitches(saved.permissions),
+        heardWords: cleanSavedHeardWords(saved.heardWords),
+      };
     } catch {
       return { ...DEFAULT_SETTINGS, permissions: { ...DEFAULT_PERMISSION_SWITCHES } };
     }
@@ -108,6 +117,60 @@ export class SettingsStore {
     writeFileSync(this.file, JSON.stringify(next, null, 2));
     return next;
   }
+
+  /**
+   * Save the 呼叫詞 and the 結尾口令 from the settings window. Each field holds words split by commas.
+   * No 呼叫詞, or one word in two 結尾口令 lists, is refused: the old setting stays.
+   */
+  setHeardWords(fields: HeardWordsFields): HeardWordsResult {
+    const callWords = splitWords(fields.callWords);
+    if (callWords.length === 0) return { ok: false, error: "呼叫詞不能是空的，請至少填一個。" };
+    const endPhrases: EndPhrases = { send: splitWords(fields.send), newLine: splitWords(fields.newLine), clear: splitWords(fields.clear) };
+    const twice = wordInTwoLists(endPhrases);
+    if (twice) return { ok: false, error: `「${twice}」放在兩個結尾口令裡，請只放在一個。` };
+    const words = { callWords, endPhrases };
+    this.update({ heardWords: words });
+    return { ok: true, words };
+  }
+}
+
+/** The 呼叫詞 and the 結尾口令 as the settings window sends them: each field is words split by commas. */
+export interface HeardWordsFields {
+  callWords: unknown;
+  send: unknown;
+  newLine: unknown;
+  clear: unknown;
+}
+export type HeardWordsResult = { ok: true; words: HeardWords } | { ok: false; error: string };
+
+/** Trimmed words from a comma-separated text (「,」, 「，」 or 「、」) or a list. No empty word, no repeated word. */
+function splitWords(field: unknown): string[] {
+  const parts: unknown[] = typeof field === "string" ? field.split(/[,，、]/) : Array.isArray(field) ? field : [];
+  const words = parts.filter((w): w is string => typeof w === "string").map((w) => w.trim()).filter(Boolean);
+  return [...new Set(words)];
+}
+
+/** The first word that is in two 結尾口令 lists, or null. */
+function wordInTwoLists(endPhrases: EndPhrases): string | null {
+  const seen = new Set<string>();
+  for (const list of [endPhrases.send, endPhrases.newLine, endPhrases.clear]) {
+    const twice = list.find((word) => seen.has(word));
+    if (twice) return twice;
+    for (const word of list) seen.add(word);
+  }
+  return null;
+}
+
+/** The saved 呼叫詞 and 結尾口令. A broken part uses its default. */
+function cleanSavedHeardWords(saved: unknown): HeardWords {
+  const raw = (typeof saved === "object" && saved !== null ? saved : {}) as Partial<Record<keyof HeardWords, unknown>>;
+  const callWords = splitWords(raw.callWords);
+  const ends = (typeof raw.endPhrases === "object" && raw.endPhrases !== null ? raw.endPhrases : {}) as Partial<Record<keyof EndPhrases, unknown>>;
+  const list = (name: keyof EndPhrases) => (Array.isArray(ends[name]) ? splitWords(ends[name]) : [...DEFAULT_HEARD_WORDS.endPhrases[name]]);
+  return {
+    callWords: callWords.length > 0 ? callWords : [...DEFAULT_HEARD_WORDS.callWords],
+    endPhrases: { send: list("send"), newLine: list("newLine"), clear: list("clear") },
+  };
 }
 
 /** The part of Electron `safeStorage` that the key store uses. */
