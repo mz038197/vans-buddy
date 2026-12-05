@@ -4,7 +4,7 @@ import path from "node:path";
 
 /**
  * The rules for Claude Code. The app owns this file and writes it at every start.
- * Each ticket adds its own section here (捷徑清單 #6, 確認點 and ask_teacher #7, agent-desktop #5).
+ * Each ticket adds its own section here (捷徑清單 #6, 確認點 and ask_teacher #7, agent-desktop #5, 移動滑鼠 VC-54).
  */
 export const BUDDY_RULES = `# 夥伴
 
@@ -65,10 +65,6 @@ export const BUDDY_RULES = `# 夥伴
 - 錯誤是 \`STALE_REF\` 時，重新讀取元素再試一次。錯誤是 \`AMBIGUOUS_TARGET\` 時，從錯誤內容選一個 \`window_id\`。
 - 只有錯誤的 \`disposition.retry\` 是 \`safe\` 時，才重試同一個動作。
 
-## AI 窗
-
-移到或切到 AI 窗（Orca 裡的一格）時，用 mcp__vans__go_to_ai_window，不用 \`desktop_find\`。「切到」要點一下（click: true），「移到」不點。名字不對時，從回傳的名字裡重選一個。
-
 ## 工作方式
 
 - 老師的指令都在同一個對話裡。「剛剛那個」指的是前面指令提到的東西。
@@ -99,6 +95,22 @@ export const BUDDY_RULES = `# 夥伴
 - 老師說「用 Edge」時照做，用 agent-desktop 在 Edge 裡操作。
 - Claude in Chrome 不能用時（例如擴充功能沒連上），不說話，直接退回：網址用 mcp__vans__open_url，搜尋用 mcp__vans__web_search，其他操作用 agent-desktop。
 - 下載、上傳、列印的對話框和 Windows 程式，照舊用 agent-desktop。
+
+## 移動滑鼠
+
+老師說「滑鼠移到……」時，把真的游標移到那個東西上，讓學生在投影幕上看到。
+
+1. 要移到有名字的東西（按鈕、文字、分頁）時，先用 \`desktop_find\` 找元素，再用 \`desktop_hover\` 移過去。
+2. 找不到元素時，才用 \`desktop_screenshot\` 截圖，再用 \`desktop_mouse_move\` 移到座標。例如圖片裡的一個點。
+
+- 移動滑鼠和移動後的點擊一律用 agent-desktop，網頁上的東西也一樣，因為 Claude in Chrome 不會移動真的游標。這是「不要用 agent-desktop 操作瀏覽器」的例外。
+- 「移到……」：只移游標，不點。
+- 「移到……並按下」「點……」「切到……」：移過去之後，才在同一個點點一下。
+- 移動滑鼠前後不說旁白，成功後也不說結果，因為老師接著可能要聽寫。這一條蓋過「回覆」段落的「做完了就說結果」。做不到時，才說原因。
+
+## AI 窗
+
+移到或切到 AI 窗（Orca 裡的一格）時，用 mcp__vans__go_to_ai_window，不用 \`desktop_find\`。要點一下時（照「移動滑鼠」段落），給 click: true。名字不對時，從回傳的名字裡重選一個。
 
 ## 確認點和反問
 
