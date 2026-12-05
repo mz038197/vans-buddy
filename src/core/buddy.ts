@@ -627,9 +627,7 @@ export class Buddy {
 
   /** The teacher said a 指令 after a listening from rest. While Claude Code starts, the 夥伴 only says so. */
   private commandHeard(text: string) {
-    this.hearing = false;
-    const end = this.startEnd;
-    this.startEnd = null;
+    const end = this.endHearing();
     if (this.claudeCode === "starting") {
       this.setState("starting");
       return this.tell("notice", STILL_STARTING);
@@ -640,11 +638,17 @@ export class Buddy {
 
   /** The listening from rest ended without a 指令: show how the start of Claude Code ended, or go back. */
   private hearingDone() {
+    const end = this.endHearing();
+    if (end) return end();
+    this.setState(this.claudeCode === "starting" ? "starting" : "idle");
+  }
+
+  /** End the listening from rest. Returns the waiting end of the Claude Code start, if any, and clears it. */
+  private endHearing(): (() => void) | null {
     this.hearing = false;
     const end = this.startEnd;
     this.startEnd = null;
-    if (end) return end();
-    this.setState(this.claudeCode === "starting" ? "starting" : "idle");
+    return end;
   }
 
   /**
