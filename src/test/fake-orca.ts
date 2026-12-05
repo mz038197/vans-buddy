@@ -1,14 +1,7 @@
 // A fake Orca on a fake desktop for the AI 窗 tool (go_to_ai_window). It never runs the real program or moves the real cursor.
 // The tree has the shape that agent-desktop gave for the real Orca on 2026-12-05: a deep chain of groups, then one group
 // for each visible AI 窗, and in it the xterm input 「Terminal input」 at the terminal cursor.
-import type { DesktopCommand } from "../main/buddy-tab";
-
-interface Bounds {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+import type { Bounds, DesktopCommand } from "../main/desktop-types";
 
 /** One visible AI 窗 of the fake Orca: its cell on the screen. */
 export interface FakeCell extends Bounds {

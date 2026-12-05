@@ -80,7 +80,7 @@ export class AgentDesktop {
   }
 
   /**
-   * The agent-desktop command port (DesktopCommand in buddy-tab.ts): run one command outside the session and
+   * The agent-desktop command port (DesktopCommand in desktop-types.ts): run one command outside the session and
    * return `data` of its JSON envelope. The 夥伴分頁 tools use it. Rejects with a reason the teacher can read.
    * It is an arrow property, not a method, so that main.ts can pass `desktop.command` as a function and `this` stays bound.
    */

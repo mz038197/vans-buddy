@@ -1,7 +1,8 @@
 // 顯示夥伴分頁 (VC-13), tested with the fake Chrome. It never runs the real program.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buddyGroupName, buddyTabTools, REASON, type DesktopCommand } from "../main/buddy-tab";
+import { buddyGroupName, buddyTabTools, REASON } from "../main/buddy-tab";
+import type { DesktopCommand } from "../main/desktop-types";
 import { fakeChrome, inGroup } from "./fake-chrome";
 import { FakeClock } from "./fakes";
 

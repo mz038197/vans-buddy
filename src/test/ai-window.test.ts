@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { aiWindowTools } from "../main/ai-window";
-import type { DesktopCommand } from "../main/buddy-tab";
+import type { DesktopCommand } from "../main/desktop-types";
 import { fakeOrca, inputCentre, ORCA_ID, type FakeCell } from "./fake-orca";
 
 function goToAiWindow(command: DesktopCommand) {
@@ -34,6 +34,26 @@ const LAYOUTS: [string, Record<string, FakeCell>][] = [
   ["左右兩個", { 左邊: cell(221, TOP, 1070, BOTTOM), 右邊: cell(1070, TOP, 1920, BOTTOM) }],
   ["上下兩個", { 上面: cell(221, TOP, 1920, 520), 下面: cell(221, 520, 1920, BOTTOM) }],
   ["上二下一", { 左上: cell(221, TOP, 1070, 520), 右上: cell(1070, TOP, 1920, 520), 下面: cell(221, 520, 1920, BOTTOM) }],
+  // A name that occurs more than once gets a number, in reading order: left to right, then top to bottom.
+  [
+    "四個並排",
+    { 左邊: cell(221, TOP, 650, BOTTOM), "中間 1": cell(650, TOP, 1070, BOTTOM), "中間 2": cell(1070, TOP, 1500, BOTTOM), 右邊: cell(1500, TOP, 1920, BOTTOM) },
+  ],
+  [
+    "四個上下疊",
+    { 上面: cell(221, TOP, 1920, 280), "中間 1": cell(221, 280, 1920, 520), "中間 2": cell(221, 520, 1920, 760), 下面: cell(221, 760, 1920, BOTTOM) },
+  ],
+  [
+    "4×4",
+    Object.fromEntries(
+      [
+        ["左上", "中上 1", "中上 2", "右上"],
+        ["左中 1", "中中 1", "中中 2", "右中 1"],
+        ["左中 2", "中中 3", "中中 4", "右中 2"],
+        ["左下", "中下 1", "中下 2", "右下"],
+      ].flatMap((row, r) => row.map((name, c) => [name, cell(221 + c * 425, TOP + r * 243, 221 + (c + 1) * 425, TOP + (r + 1) * 243)])),
+    ),
+  ],
 ];
 
 for (const [layout, cells] of LAYOUTS) {
@@ -80,6 +100,17 @@ test("名字不對時，工具失敗，回傳的文字列出現在的名字，�
   });
   assert.equal(d.cursor(), null);
   assert.deepEqual(d.clicks(), []);
+});
+
+test("重複的名字加上號碼：沒有空格的「中間2」也可以，名字不對時列出有號碼的名字", async () => {
+  const [, fourInARow] = LAYOUTS.find(([layout]) => layout === "四個並排")!;
+  const d = fakeOrca(Object.values(fourInARow));
+  await goToAiWindow(d.command)({ position: "中間2" });
+  assert.deepEqual(d.cursor(), inputCentre(fourInARow["中間 2"]!));
+  await assert.rejects(goToAiWindow(d.command)({ position: "中間" }), (err: Error) => {
+    assert.match(err.message, /左邊、中間 1、中間 2、右邊/);
+    return true;
+  });
 });
 
 test("有好幾個 AI 窗但沒有給名字時，工具失敗，列出現在的名字", async () => {
