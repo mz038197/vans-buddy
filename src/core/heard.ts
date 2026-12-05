@@ -36,7 +36,7 @@ export const DEFAULT_END_PHRASES: EndPhrases = { send: ["送出"], newLine: ["�
 export interface HeardWords {
   /** The 呼叫詞: a sentence that starts with one of them is a 指令. Never empty. */
   callWords: readonly string[];
-  /** The 結尾口令: a 聽寫 that ends with one of them gets its end action. */
+  /** The 結尾口令: a 聽寫 that ends with one of them after a pause gets its end action. */
   endPhrases: EndPhrases;
 }
 
@@ -47,7 +47,7 @@ export const DEFAULT_HEARD_WORDS: HeardWords = { callWords: DEFAULT_CALL_WORDS, 
  * - `command`: a 指令. `text` is the sentence without the 呼叫詞 and the punctuation and spaces after it.
  *   A 指令 keeps its 結尾口令: Claude Code gets it as the teacher said it.
  * - `dictation`: 聽寫. `text` is what to paste, as the transcription wrote it, without the 結尾口令 and the
- *   punctuation before it. `end` is the key to press after the paste. `text` is "" when the teacher said only
+ *   pause before it. A 結尾口令 with no pause before it stays in the text. `end` is the key to press after the paste. `text` is "" when the teacher said only
  *   「送出」 or 「換行」: then the 夥伴 only presses the key.
  * - `discard`: the 聽寫 ended with 「清掉」: paste nothing, press nothing.
  * - `nothing`: no words, or only the 呼叫詞.
@@ -72,8 +72,11 @@ export function sortHeard(text: string, words: HeardWords = DEFAULT_HEARD_WORDS)
   return withEndPhrase(dictation, words.endPhrases);
 }
 
-/** A pause before a 結尾口令: a space or a punctuation mark, such as 「，」. */
-const BREAK = /[\s\p{P}\p{S}]$/u;
+/**
+ * The marks of a pause before a 結尾口令: spaces and punctuation such as 「，」「。」「、」「！」 or a dash.
+ * Brackets and quotes are not a pause: in 「他說「好」送出」, 「送出」 is text.
+ */
+const PAUSE = /[\s\p{Pd}\p{Po}]+$/u;
 
 /**
  * A 聽寫 sorted by its 結尾口令. Only the end counts, after the punctuation at the end is gone.
@@ -85,13 +88,14 @@ function withEndPhrase(dictation: string, phrases: EndPhrases): Heard {
   const all = END_ACTIONS.flatMap((action) => phrases[action].map((w): [string, PasteEnd | "clear"] => [w, END_KEYS[action]]));
   const afterPause = (w: string) => {
     const before = body.slice(0, -w.length);
-    return before === "" || BREAK.test(before);
+    return before === "" || PAUSE.test(before);
   };
   const match = all.filter(([w]) => w && body.endsWith(w) && afterPause(w)).sort((a, b) => b[0].length - a[0].length)[0];
   if (!match) return { kind: "dictation", text: dictation };
   const [word, action] = match;
   if (action === "clear") return { kind: "discard" };
-  return { kind: "dictation", text: body.slice(0, -word.length).replace(TRAILING, ""), end: action };
+  // Remove only the pause: a closing quote before it stays in the text.
+  return { kind: "dictation", text: body.slice(0, -word.length).replace(PAUSE, ""), end: action };
 }
 
 /**

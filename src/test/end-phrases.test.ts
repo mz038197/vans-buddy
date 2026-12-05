@@ -65,9 +65,27 @@ test("口令前面沒有停頓（標點或空白）時是內文：照原文貼�
   assert.deepEqual(f.pasteEnds, [null]);
 });
 
+test("一次只認一個口令：「請換行，送出」貼上「請換行」，再按 Enter", async () => {
+  const f = makeFakes();
+  const buddy = new Buddy(f.ports);
+  await speak(buddy, f, "請換行，送出");
+  assert.deepEqual(f.pasted, ["請換行"]);
+  assert.deepEqual(f.pasteEnds, ["enter"]);
+});
+
+test("右引號不是停頓：「他說「好」送出」照原文貼上；停頓前的右引號照樣貼上", async () => {
+  const f = makeFakes();
+  const buddy = new Buddy(f.ports);
+  await speak(buddy, f, "他說「好」送出");
+  await speak(buddy, f, "他說「好」，送出");
+  assert.deepEqual(f.pasted, ["他說「好」送出", "他說「好」"]);
+  assert.deepEqual(f.pasteEnds, [null, "enter"]);
+});
+
 test("結尾重疊時，比較長而且符合的口令優先（設定的口令有重疊時）", () => {
-  const words = { callWords: ["夥伴"], endPhrases: { send: ["送出"], newLine: ["不送出"], clear: [] } };
-  assert.deepEqual(sortHeard("先寫到這裡，不送出", words), { kind: "dictation", text: "先寫到這裡", end: "shift+enter" });
+  const words = { callWords: ["夥伴"], endPhrases: { send: ["送出"], newLine: ["不 送出"], clear: [] } };
+  // Both 「送出」 (after a space) and 「不 送出」 (after 「，」) count here, so the length decides.
+  assert.deepEqual(sortHeard("先寫到這裡，不 送出", words), { kind: "dictation", text: "先寫到這裡", end: "shift+enter" });
   assert.deepEqual(sortHeard("先寫到這裡，送出", words), { kind: "dictation", text: "先寫到這裡", end: "enter" });
 });
 
