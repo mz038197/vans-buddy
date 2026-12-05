@@ -420,8 +420,7 @@ export class Buddy {
    * 插話 needs no 呼叫詞; when the teacher says one anyway (「夥伴，停」), it does not count.
    */
   private async recordedInterrupt(recording: Recording) {
-    const heard = await this.heardText(recording);
-    const text = withoutCallWord(heard, this.heardWords) ?? heard;
+    const text = this.withoutCallWord(await this.heardText(recording));
     this.interrupting = false;
     const verdict = text ? classifyInterrupt(text) : "continue";
     const current = this.current;
@@ -553,21 +552,28 @@ export class Buddy {
 
   private async recordedAnswer(recording: Recording) {
     this.answering = false;
-    // An answer needs no 呼叫詞; when the teacher says one anyway (「夥伴，好」), it does not count.
     const heard = await this.heardText(recording);
-    const text = withoutCallWord(heard, this.heardWords) ?? heard;
     const open = this.asking;
     if (!open) {
       // The question ended (cancelled) while the teacher spoke.
       this.resume(this.afterAnswer);
       return;
     }
-    const verdict = open.question.kind === "ask_back" ? (text ? "reply" : "unclear") : classifyAnswer(text);
+    // A 反問 answer is free text: Claude Code gets it as heard. A 確認點 answer needs no 呼叫詞;
+    // when the teacher says one anyway (「夥伴，好」), it does not count.
+    const askBack = open.question.kind === "ask_back";
+    const text = askBack ? heard : this.withoutCallWord(heard);
+    const verdict = askBack ? (text ? "reply" : "unclear") : classifyAnswer(text);
     if (verdict !== "unclear" && this.current) this.answered(this.current, text);
     if (verdict === "agree") this.endQuestion({ kind: "agree" });
     else if (verdict === "disagree") this.endQuestion({ kind: "disagree", reason: "said" });
     else if (verdict === "reply") this.endQuestion({ kind: "reply", text });
     else this.poseQuestion(NOT_CLEAR + open.question.question); // ask again, do not guess
+  }
+
+  /** The heard text without a 呼叫詞 at its start (插話, 確認點), or the text as heard when it has none. */
+  private withoutCallWord(heard: string): string {
+    return withoutCallWord(heard, this.heardWords) ?? heard;
   }
 
   /** The text of a short answer. A short recording or a failed transcription gives "": not understood. */

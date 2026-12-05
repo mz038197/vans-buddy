@@ -195,6 +195,14 @@ test("反問等待回答時，按下去是回答，不貼上", async () => {
   assert.deepEqual(f.pasted, []);
 });
 
+test("反問的回答照聽到的原文送出：開頭的呼叫詞不會被拿掉", async () => {
+  const { f, buddy } = await workingBuddy();
+  const answer = buddy.askTeacher({ question: "誰到了？", kind: "ask_back" });
+  f.say("夥伴們都到了");
+  await speak(buddy, f);
+  assert.deepEqual(await answer, { kind: "reply", text: "夥伴們都到了" });
+});
+
 test("Claude Code 啟動中可以聽寫：貼上後回到準備中，準備好後回到待命", async () => {
   const agent = new FakeAgent();
   const f = makeFakes({ transcript: "大家好", agent });
