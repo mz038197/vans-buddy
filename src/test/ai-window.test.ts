@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { aiWindowTools } from "../main/ai-window";
 import type { DesktopCommand } from "../main/buddy-tab";
-import { fakeOrca, inputCentre, type FakeCell } from "./fake-orca";
+import { fakeOrca, inputCentre, ORCA_ID, type FakeCell } from "./fake-orca";
 
 function goToAiWindow(command: DesktopCommand) {
   const tool = aiWindowTools(command).find((t) => t.name === "go_to_ai_window");
@@ -102,4 +102,45 @@ test("隱藏的分頁不算 AI 窗：有分頁藏在後面，名字和位置照�
   const one = fakeOrca([{ ...cell(221, TOP, 1920, BOTTOM), hiddenTabs: 2 }]);
   await goToAiWindow(one.command)({});
   assert.deepEqual(one.cursor(), inputCentre(cell(221, TOP, 1920, BOTTOM)), "one visible AI 窗 needs no name");
+});
+
+// VC-56: Orca is not in front.
+
+test("Orca 被別的視窗蓋住時，先把 Orca 叫到最前面，再移過去", async () => {
+  const d = fakeOrca(Object.values(TWO_BY_TWO), { covered: true });
+  await goToAiWindow(d.command)({ position: "左上", click: true });
+  assert.deepEqual(d.cursor(), inputCentre(TWO_BY_TWO.左上!));
+  assert.equal(d.underCursor(), ORCA_ID, "Orca is in front when the cursor arrives, not Chrome");
+  assert.deepEqual(d.clicks(), [inputCentre(TWO_BY_TWO.左上!)]);
+});
+
+test("Orca 縮到最小時，先還原，再移過去", async () => {
+  const d = fakeOrca(Object.values(TWO_BY_TWO), { minimized: true });
+  await goToAiWindow(d.command)({ position: "右下" });
+  assert.deepEqual(d.cursor(), inputCentre(TWO_BY_TWO.右下!));
+  assert.equal(d.underCursor(), ORCA_ID, "Orca is restored and in front when the cursor arrives");
+});
+
+test("開了好幾個 Orca 視窗時，用最上層、沒有縮到最小的那一個", async () => {
+  const [, sideBySide] = LAYOUTS[2]!;
+  const other = Object.values(sideBySide);
+  // Chrome covers all of them. Above the main Orca there is a minimized Orca; below it there is one more Orca.
+  const d = fakeOrca(Object.values(TWO_BY_TWO), {
+    covered: true,
+    more: [
+      { id: "w-min", cells: other, minimized: true, above: true },
+      { id: "w-below", cells: other },
+    ],
+  });
+  await goToAiWindow(d.command)({ position: "左上", click: true });
+  assert.deepEqual(d.cursor(), inputCentre(TWO_BY_TWO.左上!));
+  assert.equal(d.underCursor(), ORCA_ID);
+});
+
+test("Orca 沒有開時，工具失敗，回傳老師看得懂的原因，游標不動", async () => {
+  const d = fakeOrca([], { open: false });
+  await assert.rejects(goToAiWindow(d.command)({ position: "左上", click: true }), /Orca 沒有開/);
+  assert.equal(d.cursor(), null);
+  assert.deepEqual(d.clicks(), []);
+  assert.deepEqual(d.log.filter((c) => !c.startsWith("list-windows")), [], "no focus change, no snapshot, no mouse");
 });

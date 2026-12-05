@@ -14,7 +14,7 @@ export const ORCA_TEXT = {
 
 /** The failure reasons of the tool. The model reads them and decides what to do next. */
 export const AI_WINDOW_REASON = {
-  noOrca: "找不到 Orca 視窗。",
+  noOrca: "Orca 沒有開，所以找不到 AI 窗。請先打開 Orca。",
   noAiWindow: "Orca 裡找不到 AI 窗。",
   wrongName: (position: string | undefined, names: string[]) =>
     `${position ? `沒有「${position}」的 AI 窗。` : "有好幾個 AI 窗，要給名字。"}現在的 AI 窗：${names.join("、")}。`,
@@ -36,16 +36,26 @@ interface Node {
 interface WindowInfo {
   id: string;
   is_focused?: boolean;
+  minimized?: boolean;
 }
 
 /**
- * The Orca window to use. This ticket assumes that Orca is in front: the focused Orca window, else the first one
- * (list-windows starts at the top window). VC-56 extends this step: a covered or minimized Orca, Orca not open.
+ * The Orca window to use, brought to the front. With several Orca windows, the top one is used:
+ * - the focused Orca window;
+ * - else the first Orca window that is not minimized. list-windows gives the windows in the z-order, the top window
+ *   first (EnumWindows on Windows), so this is the Orca window that the teacher saw last;
+ * - else (all are minimized) the first one.
+ * Orca not open: the tool fails with a reason for the teacher, and the cursor does not move.
  */
 async function orcaWindow(command: DesktopCommand): Promise<WindowInfo> {
   const list = ((await command(["list-windows", "--app", ORCA_TEXT.app])) ?? []) as WindowInfo[];
-  const win = list.find((w) => w.is_focused) ?? list[0];
+  const win = list.find((w) => w.is_focused) ?? list.find((w) => !w.minimized) ?? list[0];
   if (!win) throw new Error(AI_WINDOW_REASON.noOrca);
+  // A minimized window has no AI 窗 on the screen, and focus-window does not restore it. Restore it first: Windows
+  // gives it back its last size (maximized stays maximized). Only a minimized window: restore un-maximizes the others.
+  if (win.minimized) await command(["restore", "--window-id", win.id, "--headed"]);
+  // Another window can cover Orca. --headed permits the focus change. focus-window does not move or resize the window.
+  if (!win.is_focused) await command(["focus-window", "--window-id", win.id, "--headed"]);
   return win;
 }
 
@@ -139,7 +149,7 @@ export function aiWindowTools(command: DesktopCommand): BuddyTool[] {
       description:
         "Move the real cursor to the input of an AI 窗 (a visible terminal cell in Orca), so that the class sees it. " +
         "With click, click there too, so that the AI 窗 takes the focus and the next 聽寫 types into it. Use it for " +
-        "「移到…的 AI 窗」 (no click) and for 「切到…」「點…」「…並按下」 (click), not desktop_find. Orca must be in front. " +
+        "「移到…的 AI 窗」 (no click) and for 「切到…」「點…」「…並按下」 (click), not desktop_find. Orca does not have to be in front: the tool brings it to the front. " +
         "The names follow the layout on the screen: 左上, 左下, 右上, 右下, 左邊, 中間, 右邊, 上面, 下面, and so on. " +
         "With one AI 窗, leave the position out. A wrong name fails with the names that exist now: choose again.",
       inputSchema: {
