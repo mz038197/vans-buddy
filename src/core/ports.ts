@@ -1,8 +1,17 @@
-/** `confirming` (確認中): a 確認點 or 反問 waits for the teacher's answer. */
-export type BuddyState = "starting" | "idle" | "listening" | "processing" | "confirming" | "error";
+/**
+ * `confirming` (確認中): a 確認點 or 反問 waits for the teacher's answer.
+ * `dictating`: the 夥伴 listens for 聽寫. `dictation-failed`: a short, silent look after a failed 聽寫.
+ */
+export type BuddyState = "starting" | "idle" | "listening" | "dictating" | "processing" | "confirming" | "error" | "dictation-failed";
 export type Cue = "start" | "stop";
 export interface OpenWindow { process: string; title: string }
-export interface TranscribeRequest { audio: Uint8Array; mime: string; prompt: string }
+export interface TranscribeRequest {
+  audio: Uint8Array;
+  mime: string;
+  prompt: string;
+  /** The audio of a 聽寫. A failed 聽寫 writes one line in buddy.log, and the 夥伴核心 writes it. */
+  dictation?: true;
+}
 export interface Clock {
   now(): number;
   setTimeout(fn: () => void, ms: number): unknown;
@@ -58,6 +67,10 @@ export interface BuddyPorts {
   /** Claude Code permission settings (權限開關, #9). The 夥伴 applies the rules before each 指令. */
   permissions?: { apply(askRules: string[]): void };
   speech: SpeechPort;
+  /** 聽寫: put the text where the cursor is, in the window that has the focus now. Rejects when it fails. */
+  paste: { paste(text: string): Promise<void> };
+  /** One line in buddy.log. Never the teacher's words. Optional: without it the 夥伴 logs nothing. */
+  log?(line: string): void;
   view: {
     setState(state: BuddyState): void;
     showBubble(text: string): void;

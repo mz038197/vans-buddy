@@ -9,7 +9,9 @@ export interface Settings {
   position: { x: number; y: number } | null;
   /** Windows virtual-key code of the 喚醒鍵, or null when the teacher has not set one. */
   wakeKey: number | null;
-  /** 耳機鍵: the play key of a Bluetooth earphone acts like a click on the 夥伴圖案. Off by default. */
+  /** Windows virtual-key code of the 聽寫鍵, or null: 聽寫 by key is off. Never the same key as the 喚醒鍵. */
+  dictationKey: number | null;
+  /** 耳機鍵: one press of the play key of a Bluetooth earphone acts like a click on the 夥伴圖案; a double press starts 聽寫. Off by default. */
   earphoneKey: boolean;
   /** Path of the main picture (PNG), or null for the default picture. */
   picture: string | null;
@@ -37,6 +39,7 @@ export type { Shortcut };
 export const DEFAULT_SETTINGS: Settings = {
   position: null,
   wakeKey: null,
+  dictationKey: null,
   earphoneKey: false,
   picture: null,
   statePictures: {},
@@ -60,6 +63,17 @@ function cleanShortcuts(list: unknown): Shortcut[] {
     out.push({ name, target });
   }
   return out;
+}
+
+/** The two keys that the keyboard-hook helper swallows. */
+export type KeySetting = "wakeKey" | "dictationKey";
+export type KeyResult = { ok: true; key: number | null } | { ok: false; error: string };
+
+const KEY_NAME: Record<KeySetting, string> = { wakeKey: "喚醒鍵", dictationKey: "聽寫鍵" };
+
+/** A Windows virtual-key code (1 to 255), or null. */
+function cleanKey(vk: unknown): number | null {
+  return typeof vk === "number" && Number.isInteger(vk) && vk > 0 && vk < 256 ? vk : null;
 }
 
 export class SettingsStore {
@@ -88,6 +102,17 @@ export class SettingsStore {
   /** Save the whole 捷徑清單 from the settings window. Returns the list as saved. */
   setShortcuts(list: unknown): Shortcut[] {
     return this.update({ shortcuts: cleanShortcuts(list) }).shortcuts;
+  }
+
+  /** Set the 喚醒鍵 or the 聽寫鍵. The same key cannot be both: that is refused, and nothing changes. */
+  setKey(which: KeySetting, vk: unknown): KeyResult {
+    const key = cleanKey(vk);
+    const other: KeySetting = which === "wakeKey" ? "dictationKey" : "wakeKey";
+    if (key !== null && this.load()[other] === key) {
+      return { ok: false, error: `這個鍵已經是${KEY_NAME[other]}，請換一個鍵。` };
+    }
+    this.update({ [which]: key });
+    return { ok: true, key };
   }
 
   update(patch: Partial<Settings>): Settings {

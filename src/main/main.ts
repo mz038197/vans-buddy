@@ -17,10 +17,11 @@ import { askRulesFile, wirePermissions } from "./permission-ipc";
 import { CHROME_OPTIONS, permissionAsk } from "./permission-settings";
 import { ApiKeyStore, SettingsStore } from "./settings";
 import { askTeacherTool } from "./teacher-tools";
-import { RouterTranscriber } from "./transcriber";
+import { loggedTranscriber, RouterTranscriber } from "./transcriber";
 import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog, timed } from "./log";
 import { PageVoice } from "./page-voice";
+import { clipboardPaste } from "./paste";
 import { listOpenWindows } from "./windows";
 import { buddyFolderPaths, ensureBuddyFolder } from "./buddy-folder";
 
@@ -102,7 +103,7 @@ function start() {
       },
       stop: () => send("buddy:record", false),
     },
-    transcriber: { transcribe: (req) => timed(log, "transcribe", () => transcriber.transcribe(req)) },
+    transcriber: loggedTranscriber(log, transcriber),
     windows: { list: () => listOpenWindows(() => app.getAppMetrics().map((m) => m.pid)) },
     agent: {
       start: () => timed(log, "agent.start", () => agent.start()),
@@ -116,6 +117,9 @@ function start() {
     desktop,
     permissions: askRulesFile(folder.workspace),
     speech: voice,
+    // 聽寫: agent-desktop sends Ctrl+V as real key input (SendInput) to the window that has the focus.
+    paste: clipboardPaste((combo) => desktop.command(["press", combo, "--headed"]).then(() => undefined)),
+    log,
     view: {
       setState: (s) => (log(`state ${s}`), send("buddy:state", s)),
       showBubble: (text) => send("buddy:bubble", text),

@@ -30,7 +30,7 @@ export class FakeClock implements Clock {
  * By default the microphone opens at once: recorder.start() calls ready() before it returns.
  * With `slowMicrophone`, the test calls f.microphone.ready() or f.microphone.failed() itself.
  */
-export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; failTranscribe?: string; agent?: FakeAgent; slowMicrophone?: boolean } = {}) {
+export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; failTranscribe?: string; agent?: FakeAgent; slowMicrophone?: boolean; failPaste?: string } = {}) {
   const clock = new FakeClock();
   const log: string[] = [];
   const view = { state: "idle" as BuddyState, bubble: null as string | null };
@@ -42,7 +42,18 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
   const permissionRules: string[][] = [];
   const microphone: MicrophoneEvents = { ready: () => current?.ready(), failed: () => current?.failed() };
   let current: MicrophoneEvents | null = null;
+  /** The text that the 夥伴 pasted where the cursor is (聽寫). */
+  const pasted: string[] = [];
+  /** The lines that the 夥伴 wrote in buddy.log. */
+  const logLines: string[] = [];
   const ports: BuddyPorts = {
+    paste: {
+      paste: async (text) => {
+        if (opts.failPaste) throw new Error(opts.failPaste);
+        pasted.push(text);
+      },
+    },
+    log: (line) => void logLines.push(line),
     permissions: { apply: (rules) => void permissionRules.push([...rules]) },
     clock,
     recorder: {
@@ -70,7 +81,7 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
       playCue: (cue) => log.push(`cue:${cue}`),
     },
   };
-  return { ports, clock, log, view, transcribeCalls, agent, spoken, speech, permissionRules, microphone };
+  return { ports, clock, log, view, transcribeCalls, agent, spoken, speech, permissionRules, microphone, pasted, logLines };
 }
 
 /**

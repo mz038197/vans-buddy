@@ -49,6 +49,7 @@ function startSource(slowExit = false) {
     },
     {
       pressed: () => events.push("pressed"),
+      doublePressed: () => events.push("double"),
       exited: (code) => events.push(`exited ${code}`),
     },
   );
@@ -66,10 +67,19 @@ test("耳機鍵按一下（PLAY 或 PAUSE）各算一次按壓", async () => {
   assert.deepEqual(h.events, ["pressed", "pressed"]);
 });
 
-test("按兩下（NEXT）、按三下（PREVIOUS）和不認得的按鈕不觸發任何事", async () => {
+test("耳機鍵按兩下（NEXT）算一次按兩下；AirPods 的按三下（NEXT 再 PAUSE）是按兩下加按一下", async () => {
   const h = startSource();
   h.say("READY");
   h.say("BUTTON NEXT");
+  h.say("BUTTON NEXT");
+  h.say("BUTTON PAUSE");
+  await tick();
+  assert.deepEqual(h.events, ["double", "double", "pressed"]);
+});
+
+test("PREVIOUS 和不認得的按鈕不觸發任何事", async () => {
+  const h = startSource();
+  h.say("READY");
   h.say("BUTTON PREVIOUS");
   h.say("BUTTON STOP");
   h.say("BUTTON");
