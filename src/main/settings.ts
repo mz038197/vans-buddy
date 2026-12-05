@@ -9,9 +9,7 @@ export interface Settings {
   position: { x: number; y: number } | null;
   /** Windows virtual-key code of the 喚醒鍵, or null when the teacher has not set one. */
   wakeKey: number | null;
-  /** Windows virtual-key code of the 聽寫鍵, or null: 聽寫 by key is off. Never the same key as the 喚醒鍵. */
-  dictationKey: number | null;
-  /** 耳機鍵: one press of the play key of a Bluetooth earphone acts like a click on the 夥伴圖案; a double press starts 聽寫. Off by default. */
+  /** 耳機鍵: one press of the play key of a Bluetooth earphone acts like a click on the 夥伴圖案; a double press does nothing. Off by default. */
   earphoneKey: boolean;
   /** Path of the main picture (PNG), or null for the default picture. */
   picture: string | null;
@@ -39,7 +37,6 @@ export type { Shortcut };
 export const DEFAULT_SETTINGS: Settings = {
   position: null,
   wakeKey: null,
-  dictationKey: null,
   earphoneKey: false,
   picture: null,
   statePictures: {},
@@ -65,12 +62,6 @@ function cleanShortcuts(list: unknown): Shortcut[] {
   return out;
 }
 
-/** The two keys that the keyboard-hook helper swallows. */
-export type KeySetting = "wakeKey" | "dictationKey";
-export type KeyResult = { ok: true; key: number | null } | { ok: false; error: string };
-
-const KEY_NAME: Record<KeySetting, string> = { wakeKey: "喚醒鍵", dictationKey: "聽寫鍵" };
-
 /** A Windows virtual-key code (1 to 255), or null. */
 function cleanKey(vk: unknown): number | null {
   return typeof vk === "number" && Number.isInteger(vk) && vk > 0 && vk < 256 ? vk : null;
@@ -85,7 +76,9 @@ export class SettingsStore {
 
   load(): Settings {
     try {
-      const saved = { ...DEFAULT_SETTINGS, ...(JSON.parse(readFileSync(this.file, "utf8")) as Partial<Settings>) };
+      // An old file can have a 聽寫鍵 (dictationKey). The 聽寫鍵 is gone: drop it, so no key is swallowed for it.
+      const { dictationKey: _dropped, ...file } = JSON.parse(readFileSync(this.file, "utf8")) as Partial<Settings> & { dictationKey?: unknown };
+      const saved = { ...DEFAULT_SETTINGS, ...file };
       return { ...saved, shortcuts: cleanShortcuts(saved.shortcuts), permissions: cleanSwitches(saved.permissions) };
     } catch {
       return { ...DEFAULT_SETTINGS, permissions: { ...DEFAULT_PERMISSION_SWITCHES } };
@@ -104,15 +97,9 @@ export class SettingsStore {
     return this.update({ shortcuts: cleanShortcuts(list) }).shortcuts;
   }
 
-  /** Set the 喚醒鍵 or the 聽寫鍵. The same key cannot be both: that is refused, and nothing changes. */
-  setKey(which: KeySetting, vk: unknown): KeyResult {
-    const key = cleanKey(vk);
-    const other: KeySetting = which === "wakeKey" ? "dictationKey" : "wakeKey";
-    if (key !== null && this.load()[other] === key) {
-      return { ok: false, error: `這個鍵已經是${KEY_NAME[other]}，請換一個鍵。` };
-    }
-    this.update({ [which]: key });
-    return { ok: true, key };
+  /** Set the 喚醒鍵, the one key that the keyboard-hook helper swallows. Returns the key as saved: a bad code is null. */
+  setWakeKey(vk: unknown): number | null {
+    return this.update({ wakeKey: cleanKey(vk) }).wakeKey;
   }
 
   update(patch: Partial<Settings>): Settings {

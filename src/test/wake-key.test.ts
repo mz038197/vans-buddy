@@ -133,6 +133,7 @@ test("喚醒鍵的 hook 程式意外停止：夥伴進入出錯狀態，顯示�
   assert.equal(f.view.state, "error");
   assert.match(f.view.bubble ?? "", /喚醒鍵/);
   assert.match(f.spoken.join(""), /喚醒鍵/);
+  assert.doesNotMatch(f.view.bubble ?? "", /聽寫鍵/);
   f.clock.advance(10000);
   assert.equal(f.view.state, "idle");
 });
@@ -159,20 +160,4 @@ test("指令進行中 hook 程式停止：不打斷指令，指令做完後才�
   f.speech.end();
   await flush();
   assert.match(f.spoken.join(""), /喚醒鍵/);
-});
-
-test("設了聽寫鍵時 hook 程式停止：夥伴說喚醒鍵和聽寫鍵都停止運作了", () => {
-  const f = makeFakes();
-  const buddy = new Buddy(f.ports);
-  buddy.wakeKeyLost(true);
-  assert.equal(f.view.state, "error");
-  assert.match(f.view.bubble ?? "", /喚醒鍵和聽寫鍵/);
-  assert.match(f.spoken.join(""), /喚醒鍵和聽寫鍵/);
-});
-
-test("沒有設聽寫鍵時 hook 程式停止：夥伴只說喚醒鍵", () => {
-  const f = makeFakes();
-  const buddy = new Buddy(f.ports);
-  buddy.wakeKeyLost(false);
-  assert.doesNotMatch(f.view.bubble ?? "", /聽寫鍵/);
 });

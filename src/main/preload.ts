@@ -1,6 +1,5 @@
 // Bridge between the pages (renderer/) and the main process. The pages have no Node access.
 import { contextBridge, ipcRenderer } from "electron";
-import type { KeyResult } from "./settings";
 
 type Listener<T> = (value: T) => void;
 const on = <T>(channel: string, fn: Listener<T>) => ipcRenderer.on(channel, (_e, value: T) => fn(value));
@@ -33,9 +32,7 @@ contextBridge.exposeInMainWorld("buddy", {
   getWakeKey: (): Promise<number | null> => ipcRenderer.invoke("settings:wake-key"),
   detectKey: (on: boolean) => ipcRenderer.send("settings:detect", on),
   onKeySeen: (fn: Listener<number>) => on("settings:key-seen", fn),
-  setWakeKey: (vk: number | null): Promise<KeyResult> => ipcRenderer.invoke("settings:set-wake-key", vk),
-  getDictationKey: (): Promise<number | null> => ipcRenderer.invoke("settings:dictation-key"),
-  setDictationKey: (vk: number | null): Promise<KeyResult> => ipcRenderer.invoke("settings:set-dictation-key", vk),
+  setWakeKey: (vk: number | null): Promise<number | null> => ipcRenderer.invoke("settings:set-wake-key", vk),
   getEarphoneKey: (): Promise<boolean> => ipcRenderer.invoke("settings:earphone-key"),
   setEarphoneKey: (on: boolean): Promise<boolean> => ipcRenderer.invoke("settings:set-earphone-key", on),
   getCursorOverlay: (): Promise<boolean> => ipcRenderer.invoke("settings:cursor-overlay"),

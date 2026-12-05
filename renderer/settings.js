@@ -31,15 +31,9 @@ function keyName(vk) {
 let detecting = false;
 let lastSeen = null;
 
-// The 喚醒鍵 and the 聽寫鍵 use one detect flow. The same key cannot be both: the main process refuses it.
-const KEYS = {
-  wake: { label: "喚醒鍵", text: "wakeKey", get: () => window.buddy.getWakeKey(), set: (vk) => window.buddy.setWakeKey(vk) },
-  dictation: { label: "聽寫鍵", text: "dictationKey", get: () => window.buddy.getDictationKey(), set: (vk) => window.buddy.setDictationKey(vk) },
-};
-async function showKey(which, vk) {
-  const k = KEYS[which];
-  if (vk === undefined) vk = await k.get();
-  $(k.text).textContent = `目前的${k.label}：${keyName(vk)}`;
+async function showKey(vk) {
+  if (vk === undefined) vk = await window.buddy.getWakeKey();
+  $("wakeKey").textContent = `目前的喚醒鍵：${keyName(vk)}`;
 }
 function setDetecting(on) {
   detecting = on;
@@ -47,7 +41,6 @@ function setDetecting(on) {
   window.buddy.detectKey(on);
   $("detect").textContent = on ? "停止偵測" : "偵測按鍵";
   $("useKey").disabled = true;
-  $("useDictationKey").disabled = true;
   $("seen").className = "";
   $("seen").textContent = on ? "偵測中…請按簡報筆上的一個按鍵。" : "";
 }
@@ -57,32 +50,22 @@ window.buddy.onKeySeen((vk) => {
   $("seen").className = "";
   $("seen").textContent = `最近按下：${keyName(vk)}`;
   $("useKey").disabled = false;
-  $("useDictationKey").disabled = false;
 });
-async function useSeenKey(which) {
+async function useSeenKey() {
   if (!lastSeen) return;
-  const r = await KEYS[which].set(lastSeen);
-  if (!r.ok) {
-    // Detect mode stays on: the teacher can press another key.
-    $("seen").className = "error";
-    $("seen").textContent = r.error;
-    return;
-  }
+  const key = await window.buddy.setWakeKey(lastSeen);
   setDetecting(false);
-  showKey(which, r.key);
+  showKey(key);
 }
-async function clearKey(which) {
-  const r = await KEYS[which].set(null);
+async function clearKey() {
+  const key = await window.buddy.setWakeKey(null);
   if (detecting) setDetecting(false);
-  showKey(which, r.ok ? r.key : undefined);
+  showKey(key);
 }
 $("detect").addEventListener("click", () => setDetecting(!detecting));
-$("useKey").addEventListener("click", () => useSeenKey("wake"));
-$("useDictationKey").addEventListener("click", () => useSeenKey("dictation"));
-$("clearKey").addEventListener("click", () => clearKey("wake"));
-$("clearDictationKey").addEventListener("click", () => clearKey("dictation"));
-showKey("wake");
-showKey("dictation");
+$("useKey").addEventListener("click", useSeenKey);
+$("clearKey").addEventListener("click", clearKey);
+showKey();
 // ---- 耳機鍵 ----
 window.buddy.getEarphoneKey().then((on) => ($("earphoneKey").checked = on));
 $("earphoneKey").addEventListener("change", async (e) => {
