@@ -1,4 +1,5 @@
 import type { PasteEnd } from "./heard";
+import type { BuddyLanguage } from "./text";
 
 /**
  * `starting` (準備中): Claude Code is not ready yet. `idle`: the 夥伴 rests.
@@ -13,6 +14,8 @@ export interface TranscribeRequest {
   audio: Uint8Array;
   mime: string;
   prompt: string;
+  /** The 夥伴語言 when the listening started. */
+  language: BuddyLanguage;
   /**
    * The audio of a listening from rest (指令 or 聽寫). Its words must not go into buddy.log, so the 轉錄器
    * logs nothing for it. When it fails, the 夥伴核心 writes one line with the reason only.

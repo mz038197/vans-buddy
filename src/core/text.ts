@@ -4,10 +4,16 @@
 
 import type { PermissionSwitch } from "./permissions";
 
-/** The 夥伴語言. Only 繁體中文 for now. */
-export type BuddyLanguage = "zh-TW";
+/** The 夥伴語言: 繁體中文 or English. */
+export const BUDDY_LANGUAGES = ["zh-TW", "en"] as const;
+export type BuddyLanguage = (typeof BUDDY_LANGUAGES)[number];
 
 export const DEFAULT_LANGUAGE: BuddyLanguage = "zh-TW";
+
+/** A saved or sent value as a 夥伴語言. Anything else (an old settings file, a bad value) is 繁體中文. */
+export function cleanLanguage(value: unknown): BuddyLanguage {
+  return BUDDY_LANGUAGES.find((language) => language === value) ?? DEFAULT_LANGUAGE;
+}
 
 /**
  * The text of the pages (renderer/). Plain strings only, so that it can go through IPC.
@@ -226,10 +232,10 @@ const ZH_TW: BuddyText = {
   },
 };
 
-/** The text table, keyed by the 夥伴語言. */
-const BUDDY_TEXT: Record<BuddyLanguage, BuddyText> = { "zh-TW": ZH_TW };
+/** The text table, keyed by the 夥伴語言. English text comes later (VC-72): until then, English uses 繁體中文. */
+const BUDDY_TEXT: Partial<Record<BuddyLanguage, BuddyText>> = { "zh-TW": ZH_TW };
 
 /** The 夥伴's own text in a 夥伴語言. */
 export function buddyText(language: BuddyLanguage = DEFAULT_LANGUAGE): BuddyText {
-  return BUDDY_TEXT[language];
+  return BUDDY_TEXT[language] ?? ZH_TW;
 }

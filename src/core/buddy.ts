@@ -43,12 +43,14 @@ interface OpenQuestion {
 /** A finished recording from the microphone. */
 export interface Recording { data: Uint8Array; mime: string }
 
-/** The microphone of one listening. */
+/** The microphone and the 夥伴語言 of one listening. */
 interface Listening {
   /** When the microphone opened; null until it opens. */
   micReadyAt: number | null;
   /** The microphone did not open, or it did not open before the listening limit. */
   micFailed: boolean;
+  /** The 夥伴語言 when the listening started. A change during the listening applies to the next one. */
+  language: BuddyLanguage;
 }
 
 /** The last press of the 喚醒鍵. */
@@ -89,14 +91,14 @@ export const NARRATION_MS = 60_000;
  */
 export class Buddy {
   private state: BuddyState = "idle";
-  /** The 夥伴語言. Only 繁體中文 for now. */
+  /** The 夥伴語言 of the next listening, and of the 夥伴's own text. */
   private language: BuddyLanguage = DEFAULT_LANGUAGE;
   /** The 夥伴's own text in the 夥伴語言. */
   private get text(): BuddyText {
     return buddyText(this.language);
   }
   /** The last listening. The microphone events of an older listening do nothing. */
-  private listening: Listening = { micReadyAt: null, micFailed: false };
+  private listening: Listening = { micReadyAt: null, micFailed: false, language: DEFAULT_LANGUAGE };
   /** How long the last listening recorded: from the open microphone to the end. 0 when it never opened. */
   private listenMs = 0;
   private windowsDuringListen: Promise<OpenWindow[]> = Promise.resolve([]);
@@ -141,6 +143,14 @@ export class Buddy {
   /** The teacher changed a 權限開關. It applies to the next 指令; the 夥伴 does not restart. */
   permissionsChanged(patch: Partial<PermissionSwitches>): void {
     this.switches = { ...this.switches, ...patch };
+  }
+
+  /**
+   * The teacher changed the 夥伴語言. It applies to the next listening; the 夥伴 does not restart.
+   * A listening keeps the 夥伴語言 that it started with.
+   */
+  languageChanged(language: BuddyLanguage): void {
+    this.language = language;
   }
 
   /** The teacher changed the 呼叫詞 or the 結尾口令. They apply to the next listening; the 夥伴 does not restart. */
@@ -583,12 +593,14 @@ export class Buddy {
   }
 
   /**
-   * The words of the last listening, with the one prompt of every listening (呼叫詞 and open windows).
+   * The words of the last listening, with the one prompt of every listening (呼叫詞 and open windows),
+   * in the 夥伴語言 that the listening started with.
    * `fromRest`: the audio of a listening from rest; its words must not be logged. Rejects when it fails.
    */
   private async transcribe(recording: Recording, fromRest = false): Promise<string> {
-    const prompt = transcriptionPrompt(this.heardWords.callWords, await this.windowsDuringListen);
-    const request = { audio: recording.data, mime: recording.mime, prompt, ...(fromRest ? { fromRest: true as const } : {}) };
+    const { language } = this.listening;
+    const prompt = transcriptionPrompt(language, this.heardWords.callWords, await this.windowsDuringListen);
+    const request = { audio: recording.data, mime: recording.mime, prompt, language, ...(fromRest ? { fromRest: true as const } : {}) };
     return (await this.ports.transcriber.transcribe(request)).trim();
   }
 
@@ -692,7 +704,7 @@ export class Buddy {
     this.voice.stop();
     this.hideBubble();
     this.setState("listening");
-    const listening: Listening = { micReadyAt: null, micFailed: false };
+    const listening: Listening = { micReadyAt: null, micFailed: false, language: this.language };
     this.listening = listening;
     const isCurrentListening = () => this.listening === listening && this.state === "listening";
     this.windowsDuringListen = this.ports.windows.list().catch(() => []);
