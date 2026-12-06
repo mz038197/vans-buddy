@@ -1,3 +1,5 @@
+import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
+import type { Sentence } from "./ports";
 import { TEXT } from "./text";
 
 /** What the teacher chose for the 夥伴's bubble and voice. Comes from the settings JSON. */
@@ -25,24 +27,28 @@ export type MessageKind = "transcript" | "result" | "error" | "notice" | "questi
 /** What the bubble shows and what the voice says. `null` means nothing. */
 export interface Presentation {
   bubble: string | null;
-  speak: string | null;
+  speak: Sentence | null;
 }
 
-/** The one place that decides how 隱私模式 and the voice setting change an output. */
-export function present(kind: MessageKind, text: string, options: OutputOptions): Presentation {
-  const voice = (s: string) => (options.voiceReplies ? s : null);
+/**
+ * The one place that decides how 隱私模式 and the voice setting change an output.
+ * `language`: the language of `text`. The words of 隱私模式 are the 夥伴's own text, so they are 繁體中文.
+ */
+export function present(kind: MessageKind, text: string, options: OutputOptions, language: BuddyLanguage = DEFAULT_LANGUAGE): Presentation {
+  const sentence = (s: string, l = language): Sentence => ({ text: s, language: l });
+  const voice = (s: Sentence) => (options.voiceReplies ? s : null);
   switch (kind) {
     case "question":
-      return { bubble: text, speak: text };
+      return { bubble: text, speak: sentence(text) };
     case "notice":
-      return { bubble: text, speak: voice(text) };
+      return { bubble: text, speak: voice(sentence(text)) };
     case "transcript":
       return { bubble: options.privacyMode ? null : text, speak: null };
     case "narration":
-      return options.privacyMode ? { bubble: null, speak: null } : { bubble: text, speak: voice(text) };
+      return options.privacyMode ? { bubble: null, speak: null } : { bubble: text, speak: voice(sentence(text)) };
     case "result": {
-      const shown = options.privacyMode ? TEXT.privateDone : text;
-      return { bubble: shown, speak: voice(shown) };
+      const shown = options.privacyMode ? sentence(TEXT.privateDone, DEFAULT_LANGUAGE) : sentence(text);
+      return { bubble: shown.text, speak: voice(shown) };
     }
     case "error":
       return { bubble: options.privacyMode ? TEXT.privateFailed : text, speak: null };

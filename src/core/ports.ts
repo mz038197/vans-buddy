@@ -40,7 +40,7 @@ export interface AgentPort {
   start(): Promise<void>;
   /**
    * Send one 指令 in the current 對話. Steps and 旁白 go to `progress` in the order they come.
-   * Resolves with the result when the turn ends: only what the model said after its last tool call.
+   * Resolves with the result when the turn ends: only what the model said after its last tool call, or "" when it said nothing.
    * `language`: the 夥伴語言 of the 指令, from its start. Claude Code replies, narrates and asks in it.
    */
   prompt(text: string, progress: AgentProgress, language: BuddyLanguage): Promise<string>;
@@ -50,12 +50,17 @@ export interface AgentPort {
   newConversation(): Promise<void>;
 }
 /**
- * Computer voice (zh-TW). It speaks one sentence at a time. The voice queue (core/voice.ts) decides
- * what it speaks and when. A new sentence replaces the one that sounds now.
+ * One sentence for the computer voice, in its own language: the 夥伴's own text is 繁體中文,
+ * and what Claude Code says in a 指令 is in the 夥伴語言 of that 指令.
+ */
+export interface Sentence { text: string; language: BuddyLanguage }
+/**
+ * Computer voice. It speaks one sentence at a time, with a voice for the language of the sentence.
+ * The voice queue (core/voice.ts) decides what it speaks and when. A new sentence replaces the one that sounds now.
  */
 export interface SpeechPort {
   /** Speak one sentence. Resolves when it ends: by itself, by stop(), or when a new sentence replaces it. */
-  speak(text: string): Promise<void>;
+  speak(sentence: Sentence): Promise<void>;
   /** Stop the voice at once. Does nothing when the voice is silent. */
   stop(): void;
 }

@@ -82,12 +82,12 @@ test("旁白和結果只留中文：英文的工作筆記丟掉；結果只有�
   assert.equal(reply, "畫好了。");
 });
 
-test("最後一次工具呼叫之後沒有話時，結果是「完成了。」", async (t) => {
+test("最後一次工具呼叫之後沒有話時，結果是空的（夥伴自己說「完成了。」）", async (t) => {
   const { agent } = makeAgent();
   t.after(() => agent.close());
   await agent.start();
   const reply = await agent.prompt("畫一張圖（旁白、沒結果）", ignore);
-  assert.equal(reply, "完成了。");
+  assert.equal(reply, "");
 });
 
 test("連續兩個指令在同一個 session 裡", async (t) => {

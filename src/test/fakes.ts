@@ -1,4 +1,4 @@
-import type { AgentProgress, BuddyPorts, BuddyState, Clock, MicrophoneEvents, OpenWindow, TranscribeRequest } from "../core/ports";
+import type { AgentProgress, BuddyPorts, BuddyState, Clock, MicrophoneEvents, OpenWindow, Sentence, TranscribeRequest } from "../core/ports";
 import type { PasteEnd } from "../core/heard";
 import type { BuddyLanguage } from "../core/language";
 
@@ -94,16 +94,20 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
 /**
  * The page voice. One sentence sounds at a time. `now` is what the teacher hears now.
  * `log` keeps "speak:<text>" and "stop" in order. end() lets the current sentence end by itself.
+ * `said` keeps each sentence with its language.
  */
 export class FakeSpeech {
   spoken: string[] = [];
+  said: Sentence[] = [];
   log: string[] = [];
   now: string | null = null;
   private ended: (() => void) | null = null;
 
-  speak(text: string): Promise<void> {
+  speak(sentence: Sentence): Promise<void> {
+    const { text } = sentence;
     this.silence();
     this.spoken.push(text);
+    this.said.push(sentence);
     this.log.push(`speak:${text}`);
     this.now = text;
     return new Promise((resolve) => (this.ended = resolve));

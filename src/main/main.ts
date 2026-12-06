@@ -63,7 +63,7 @@ function start() {
 
   buddyWindow = createBuddyWindow(settings);
   const send = (channel: string, value?: unknown) => buddyWindow?.webContents.send(channel, value);
-  const voice = new PageVoice(send, settings.language);
+  const voice = new PageVoice(send);
 
   const clock: Clock = {
     now: () => Date.now(),

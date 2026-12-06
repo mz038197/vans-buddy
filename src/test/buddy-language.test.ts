@@ -111,3 +111,96 @@ test("English：指令照原文交給 Claude Code，並帶著 English", async ()
   assert.deepEqual(agent.prompts, ["open the class site"]);
   assert.deepEqual(agent.promptLanguages, ["en"]);
 });
+
+// ---- the computer voice speaks each sentence in its own language ----
+
+test("English：Claude Code 的回覆用英文語音念", async () => {
+  const agent = new FakeAgent();
+  const said = { transcript: "buddy, open the class site", agent };
+  const { f, buddy } = await englishBuddy(said);
+  const running = speak(f, buddy);
+  await flush();
+  await agent.reply("The class site is open.");
+  await running;
+  assert.deepEqual(f.speech.said, [{ text: "The class site is open.", language: "en" }]);
+});
+
+test("English：旁白用英文語音念，停下時夥伴的「已經停下來了。」用中文語音念", async () => {
+  const agent = new FakeAgent();
+  const said = { transcript: "buddy, draw a cat", agent };
+  const { f, buddy } = await englishBuddy(said);
+  const running = speak(f, buddy);
+  await flush();
+  agent.narrate("Opening Paint.");
+  agent.step("open Paint");
+  f.speech.end();
+  said.transcript = "stop";
+  await speak(f, buddy);
+  await running;
+  assert.deepEqual(f.speech.said, [
+    { text: "Opening Paint.", language: "en" },
+    { text: "已經停下來了。", language: "zh-TW" },
+  ]);
+});
+
+test("English 的隱私模式：「完成」用中文語音念", async () => {
+  const agent = new FakeAgent();
+  const said = { transcript: "buddy, open the grades", agent };
+  const { f, buddy } = await englishBuddy(said);
+  buddy.settingsChanged({ privacyMode: true });
+  const running = speak(f, buddy);
+  await flush();
+  await agent.reply("The grades of Tom are open.");
+  await running;
+  assert.deepEqual(f.speech.said, [{ text: "完成", language: "zh-TW" }]);
+});
+
+test("English：Claude Code 最後沒有說話時，夥伴用中文語音念「完成了。」", async () => {
+  const agent = new FakeAgent();
+  const said = { transcript: "buddy, close LINE", agent };
+  const { f, buddy } = await englishBuddy(said);
+  const running = speak(f, buddy);
+  await flush();
+  await agent.reply("");
+  await running;
+  assert.equal(f.view.bubble, "完成了。");
+  assert.deepEqual(f.speech.said, [{ text: "完成了。", language: "zh-TW" }]);
+  assert.equal(buddy.history()[0].result, "完成了。");
+});
+
+test("English：Claude Code 的確認點用英文語音念；聽不清楚時，「我沒聽清楚。」用中文語音念", async () => {
+  const agent = new FakeAgent();
+  const said = { transcript: "buddy, send the form", agent };
+  const { f, buddy } = await englishBuddy(said);
+  void speak(f, buddy);
+  await flush();
+  const answer = buddy.askTeacher({ question: "Send the form?", kind: "confirm" });
+  assert.deepEqual(f.speech.said, [{ text: "Send the form?", language: "en" }]);
+
+  f.speech.end();
+  said.transcript = "hmm";
+  await speak(f, buddy);
+  assert.equal(f.view.bubble, "我沒聽清楚。Send the form?");
+  f.speech.end();
+  await flush();
+  assert.deepEqual(f.speech.said.slice(1), [
+    { text: "我沒聽清楚。", language: "zh-TW" },
+    { text: "Send the form?", language: "en" },
+  ]);
+
+  said.transcript = "yes";
+  await speak(f, buddy);
+  assert.deepEqual(await answer, { kind: "agree" });
+});
+
+test("English：權限開關的確認點是夥伴自己的話，用中文語音念", async () => {
+  const agent = new FakeAgent();
+  const said = { transcript: "buddy, run the script", agent };
+  const { f, buddy } = await englishBuddy(said);
+  buddy.permissionsChanged({ commands: false });
+  void speak(f, buddy);
+  await flush();
+  void buddy.permissionRequest({ tool: "Bash", options: [{ optionId: "a", kind: "allow_once" }, { optionId: "r", kind: "reject_once" }] });
+  await flush();
+  assert.deepEqual(f.speech.said, [{ text: "「執行指令」被關掉了，要臨時允許一次嗎？", language: "zh-TW" }]);
+});

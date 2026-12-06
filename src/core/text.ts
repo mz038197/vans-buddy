@@ -57,7 +57,7 @@ export interface BuddyText {
   /** The words of 隱私模式. */
   privateDone: string;
   privateFailed: string;
-  /** The result when Claude Code says nothing after its last tool call. */
+  /** The result when Claude Code says nothing after its last tool call. The 夥伴核心 says it. */
   emptyResult: string;
   permissionLabels: Record<PermissionSwitch, string>;
   /** The 確認點 question when a switched-off 權限開關 is needed. */

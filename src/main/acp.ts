@@ -107,7 +107,7 @@ export class AcpAgent implements AgentPort {
   /**
    * Send one 指令 in the 夥伴語言 `language` (default: 繁體中文). The last line in that language before a tool call
    * is a 旁白: it goes to progress.onNarration when the tool call arrives.
-   * Resolves with the result: the last line in that language after the last tool call, or the empty result (「完成了。」) when there is none.
+   * Resolves with the result: the last line in that language after the last tool call, or "" when there is none.
    */
   async prompt(text: string, progress: AgentProgress, language: BuddyLanguage = DEFAULT_LANGUAGE): Promise<string> {
     if (!this.sessionId) throw new Error(TEXT.claudeCodeNotReady);
@@ -117,7 +117,7 @@ export class AcpAgent implements AgentPort {
       const note = this.opts.promptContext?.(text, language);
       const prompt = [{ type: "text", text }, ...(note ? [{ type: "text", text: note }] : [])];
       await this.request("session/prompt", { sessionId: this.sessionId, prompt });
-      return lastLineIn(turn.text, language) || TEXT.emptyResult;
+      return lastLineIn(turn.text, language);
     } finally {
       if (this.turn === turn) this.turn = null;
     }
