@@ -4,7 +4,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { PermissionOptionKind } from "../core/permissions";
 import type { AgentPort, AgentProgress } from "../core/ports";
-import { buddyText } from "../core/text";
+import { buddyText, type BuddyLanguage, type BuddyText } from "../core/text";
 
 /** An MCP server for session/new, in the ACP shape. */
 export type McpServer =
@@ -33,6 +33,8 @@ export interface AcpAgentOptions {
   promptContext?: (text: string) => string | null;
   /** Answers session/request_permission. Default: allow once (權限開關 default: all on). */
   onPermission?: PermissionHandler;
+  /** The 夥伴語言 of the error messages and of the empty result. Default 繁體中文. */
+  language?: () => BuddyLanguage;
   /** Called with the id of each new session (a new 對話): at start() and at newConversation(). */
   onSession?: (sessionId: string) => void;
 }
@@ -41,9 +43,6 @@ export interface AcpAgentOptions {
 const AUTH_REQUIRED = -32000;
 /** Tool calls that are not real steps of a 指令. */
 const HIDDEN_TOOLS = new Set(["ToolSearch"]);
-
-/** The result when the model says nothing after its last tool call. */
-export const EMPTY_RESULT = buddyText().emptyResult;
 
 /**
  * The last line of the text that is Chinese: it has more Chinese characters than English words.
@@ -72,6 +71,11 @@ export class AcpAgent implements AgentPort {
   sessionId: string | null = null;
 
   constructor(private readonly opts: AcpAgentOptions) {}
+
+  /** The 夥伴's own text in the current 夥伴語言. */
+  private get text(): BuddyText {
+    return buddyText(this.opts.language?.());
+  }
 
   /** Start the adapter and open a new session. Each start of the 夥伴 is a new 對話. */
   async start(): Promise<void> {
@@ -108,14 +112,14 @@ export class AcpAgent implements AgentPort {
    * Resolves with the result: the last Chinese line after the last tool call, or 「完成了。」 when there is none.
    */
   async prompt(text: string, progress: AgentProgress): Promise<string> {
-    if (!this.sessionId) throw new Error(buddyText().claudeCodeNotReady);
+    if (!this.sessionId) throw new Error(this.text.claudeCodeNotReady);
     const turn: Turn = { text: "", progress };
     this.turn = turn;
     try {
       const note = this.opts.promptContext?.(text);
       const prompt = [{ type: "text", text }, ...(note ? [{ type: "text", text: note }] : [])];
       await this.request("session/prompt", { sessionId: this.sessionId, prompt });
-      return lastChineseLine(turn.text) || EMPTY_RESULT;
+      return lastChineseLine(turn.text) || this.text.emptyResult;
     } finally {
       if (this.turn === turn) this.turn = null;
     }
@@ -155,8 +159,8 @@ export class AcpAgent implements AgentPort {
       for (const p of this.pending.values()) p.reject(err);
       this.pending.clear();
     };
-    child.on("error", (err) => fail(new Error(buddyText().claudeCodeCannotStart(err.message))));
-    child.on("exit", (code) => fail(new Error(buddyText().claudeCodeExited(code))));
+    child.on("error", (err) => fail(new Error(this.text.claudeCodeCannotStart(err.message))));
+    child.on("exit", (code) => fail(new Error(this.text.claudeCodeExited(code))));
   }
 
   private onLine(line: string) {
@@ -177,7 +181,7 @@ export class AcpAgent implements AgentPort {
     if (!p) return;
     this.pending.delete(msg.id);
     if (!msg.error) return p.resolve(msg.result);
-    if (msg.error.code === AUTH_REQUIRED) p.reject(new Error(buddyText().notLoggedIn));
+    if (msg.error.code === AUTH_REQUIRED) p.reject(new Error(this.text.notLoggedIn));
     else p.reject(new Error(msg.error.message));
   }
 
@@ -214,7 +218,7 @@ export class AcpAgent implements AgentPort {
   }
 
   private request(method: string, params: unknown): Promise<any> {
-    if (!this.child) return Promise.reject(this.exitError ?? new Error(buddyText().claudeCodeNotRunning));
+    if (!this.child) return Promise.reject(this.exitError ?? new Error(this.text.claudeCodeNotRunning));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });

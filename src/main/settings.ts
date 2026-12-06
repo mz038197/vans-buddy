@@ -135,10 +135,10 @@ export class SettingsStore {
    */
   setHeardWords(fields: HeardWordsFields): HeardWordsResult {
     const callWords = splitWords(fields.callWords);
-    if (callWords.length === 0) return { ok: false, error: buddyText().emptyCallWords };
+    if (callWords.length === 0) return { ok: false, error: buddyText(this.load().language).emptyCallWords };
     const endPhrases = endPhrasesOf((action) => splitWords(fields[action]));
     const twice = wordInTwoLists(endPhrases);
-    if (twice) return { ok: false, error: buddyText().endPhraseTwice(twice) };
+    if (twice) return { ok: false, error: buddyText(this.load().language).endPhraseTwice(twice) };
     const words = { callWords, endPhrases };
     this.update({ heardWords: words });
     return { ok: true, words };
@@ -192,7 +192,13 @@ export type ApiKeySource = "env" | "stored" | "none";
 export class ApiKeyStore {
   private readonly file: string;
 
-  constructor(dir: string, private readonly cipher: Cipher, private readonly env: NodeJS.ProcessEnv = process.env) {
+  /** `language` gives the 夥伴語言 of the error messages. */
+  constructor(
+    dir: string,
+    private readonly cipher: Cipher,
+    private readonly env: NodeJS.ProcessEnv = process.env,
+    private readonly language: () => BuddyLanguage = () => DEFAULT_LANGUAGE,
+  ) {
     this.file = path.join(dir, "api-key.bin");
   }
 
@@ -208,7 +214,7 @@ export class ApiKeyStore {
   }
 
   save(key: string): void {
-    if (!this.cipher.isEncryptionAvailable()) throw new Error(buddyText().noEncryption);
+    if (!this.cipher.isEncryptionAvailable()) throw new Error(buddyText(this.language()).noEncryption);
     mkdirSync(path.dirname(this.file), { recursive: true });
     writeFileSync(this.file, this.cipher.encryptString(key.trim()));
   }
