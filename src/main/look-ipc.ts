@@ -3,7 +3,6 @@
 import { BrowserWindow, dialog, ipcMain, Menu, type Tray } from "electron";
 import path from "node:path";
 import type { Buddy } from "../core/buddy";
-import { buddyText } from "../core/text";
 import { loadLook } from "./look";
 import { buddyMenu, type MenuActions } from "./menu";
 import { PICTURE_STATES, type PictureState, type Settings, type SettingsStore } from "./settings";
@@ -37,7 +36,7 @@ export function wireLook({ root, buddy, settings, buddyWindow, tray, actions }: 
   };
   const sendLook = () => buddyWindow.webContents.send("buddy:look", loadLook(settings.load(), defaults));
 
-  const text = () => buddyText(settings.load().language);
+  const text = settings.text;
   const menu = () => Menu.buildFromTemplate(buddyMenu({ ...actions, setPrivacyMode }, settings.load().privacyMode, text()));
   const refreshMenu = () => tray.setContextMenu(menu());
 

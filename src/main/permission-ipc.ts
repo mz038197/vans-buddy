@@ -1,7 +1,6 @@
 // 權限開關 (#9): the settings window switches, and the Claude Code permission file.
 import { ipcMain } from "electron";
 import { permissionSwitches, type PermissionSwitch, type PermissionSwitches } from "../core/permissions";
-import { buddyText } from "../core/text";
 import { writeAskRules } from "./permission-settings";
 import type { SettingsStore } from "./settings";
 
@@ -19,7 +18,7 @@ export function wirePermissions(settings: SettingsStore, buddy: PermissionTarget
   const view = () => {
     const saved = settings.load().permissions;
     // The names in the 夥伴語言 of now.
-    return permissionSwitches(buddyText(settings.load().language)).map((s) => ({ name: s.name, label: s.label, on: saved[s.name] }));
+    return permissionSwitches(settings.text()).map((s) => ({ name: s.name, label: s.label, on: saved[s.name] }));
   };
   ipcMain.handle("settings:permissions", view);
   ipcMain.handle("settings:set-permission", (_e, name: unknown, on: unknown) => {

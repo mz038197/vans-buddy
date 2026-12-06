@@ -13,8 +13,8 @@ interface LanguageTarget {
  * `changed` runs after the teacher changes it: the menus and the pages show the new text.
  */
 export function wireLanguage(settings: SettingsStore, buddy: LanguageTarget, changed: (language: BuddyLanguage) => void): void {
-  buddy.languageChanged(settings.load().language);
-  ipcMain.handle("settings:language", () => settings.load().language);
+  buddy.languageChanged(settings.language());
+  ipcMain.handle("settings:language", settings.language);
   ipcMain.handle("settings:set-language", (_e, language: unknown) => {
     const saved = settings.setLanguage(language);
     buddy.languageChanged(saved);

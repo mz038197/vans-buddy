@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Shortcut } from "../core/shortcuts";
-import { BUDDY_LANGUAGES, buddyText, cleanLanguage, DEFAULT_LANGUAGE, type BuddyLanguage } from "../core/text";
+import { buddyText, cleanLanguage, DEFAULT_LANGUAGE, knownLanguage, type BuddyLanguage, type BuddyText } from "../core/text";
 import { cleanSwitches, DEFAULT_PERMISSION_SWITCHES, type PermissionSwitch, type PermissionSwitches } from "../core/permissions";
 import { DEFAULT_HEARD_WORDS, END_ACTIONS, endPhrasesOf, type EndAction, type EndPhrases, type HeardWords } from "../core/heard";
 
@@ -118,9 +118,16 @@ export class SettingsStore {
 
   /** Set the 夥伴語言 from the settings window. Returns the 夥伴語言 as saved: an unknown value changes nothing. */
   setLanguage(language: unknown): BuddyLanguage {
-    const known = BUDDY_LANGUAGES.find((l) => l === language);
-    return known ? this.update({ language: known }).language : this.load().language;
+    const known = knownLanguage(language);
+    return known ? this.update({ language: known }).language : this.language();
   }
+
+  /**
+   * The saved 夥伴語言, and the 夥伴's own text in it. Arrow properties, not methods,
+   * so that main.ts can pass `settings.language` as a function and `this` stays bound.
+   */
+  language = (): BuddyLanguage => this.load().language;
+  text = (): BuddyText => buddyText(this.language());
 
   update(patch: Partial<Settings>): Settings {
     const next = { ...this.load(), ...patch };
@@ -135,10 +142,10 @@ export class SettingsStore {
    */
   setHeardWords(fields: HeardWordsFields): HeardWordsResult {
     const callWords = splitWords(fields.callWords);
-    if (callWords.length === 0) return { ok: false, error: buddyText(this.load().language).emptyCallWords };
+    if (callWords.length === 0) return { ok: false, error: this.text().emptyCallWords };
     const endPhrases = endPhrasesOf((action) => splitWords(fields[action]));
     const twice = wordInTwoLists(endPhrases);
-    if (twice) return { ok: false, error: buddyText(this.load().language).endPhraseTwice(twice) };
+    if (twice) return { ok: false, error: this.text().endPhraseTwice(twice) };
     const words = { callWords, endPhrases };
     this.update({ heardWords: words });
     return { ok: true, words };

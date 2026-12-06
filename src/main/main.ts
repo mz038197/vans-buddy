@@ -5,7 +5,6 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { Buddy } from "../core/buddy";
 import type { BuddyPorts, Clock, MicrophoneEvents } from "../core/ports";
-import { buddyText } from "../core/text";
 import { AcpAgent, type McpServer, type PermissionHandler } from "./acp";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
@@ -55,18 +54,18 @@ function start() {
     copyError = ensureBuddyFolder(folder, oldUserData);
   } catch (err) {
     // The settings may be in a folder that was there before; without it, the text is 繁體中文.
-    const words = buddyText(new SettingsStore(folder.root).load().language);
+    const words = new SettingsStore(folder.root).text();
     dialog.showErrorBox(words.startFailed, words.cannotCreateFolder(folder.root, (err as Error).message));
     app.quit();
     return;
   }
   const settings = new SettingsStore(folder.root);
-  const apiKeys = new ApiKeyStore(folder.root, safeStorage, process.env, () => settings.load().language);
-  const text = () => buddyText(settings.load().language);
+  const apiKeys = new ApiKeyStore(folder.root, safeStorage, process.env, settings.language);
+  const text = settings.text;
 
   buddyWindow = createBuddyWindow(settings);
   const send = (channel: string, value?: unknown) => buddyWindow?.webContents.send(channel, value);
-  const voice = new PageVoice(send, () => settings.load().language);
+  const voice = new PageVoice(send, settings.language);
 
   const clock: Clock = {
     now: () => Date.now(),
@@ -173,7 +172,7 @@ function start() {
 
   ipcMain.handle("settings:history", () => buddy.history());
   // The pages (renderer/*.js) ask for their text in the 夥伴語言.
-  ipcMain.handle("text:pages", () => buddyText(settings.load().language).pages);
+  ipcMain.handle("text:pages", () => text().pages);
   ipcMain.handle("settings:key-source", () => apiKeys.source());
   ipcMain.handle("settings:save-key", (_e, key: string) => {
     try {
@@ -221,7 +220,7 @@ function createAgent(
     claudeOptions: () => ({ disallowedTools: [...DESKTOP_DISALLOWED_TOOLS], ...CHROME_OPTIONS }),
     onPermission,
     onSession,
-    language: () => settings.load().language,
+    language: settings.language,
     promptContext: commandContext(settings),
   });
 }
