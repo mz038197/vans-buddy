@@ -11,7 +11,7 @@ interface Waiting {
 }
 
 const nothing = (): Waiting => ({ sounding: null, narration: null, sentences: [] });
-const same = (a: Sentence, b: Sentence) => a.text === b.text && a.language === b.language;
+const sameSentence = (a: Sentence, b: Sentence) => a.text === b.text && a.language === b.language;
 
 /**
  * The voice queue: it decides what the computer voice (SpeechPort) speaks and when.
@@ -36,7 +36,7 @@ export class VoiceQueue {
     const w = this.waiting;
     w.narration = null;
     if (w.sounding === null) return this.sound(sentence);
-    if (!same(w.sounding, sentence) && !w.sentences.some((s) => same(s, sentence))) w.sentences.push(sentence);
+    if (!sameSentence(w.sounding, sentence) && !w.sentences.some((s) => sameSentence(s, sentence))) w.sentences.push(sentence);
   }
 
   /** Stop the voice at once and clear what waits. */
