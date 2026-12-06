@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Buddy } from "../core/buddy";
-import { audio, makeFakes } from "./fakes";
+import { audio, FakeAgent, flush, makeFakes } from "./fakes";
 
 const windows = [{ process: "LINE", title: "LINE" }];
 
@@ -54,4 +54,37 @@ test("聽取進行中改夥伴語言：這次聽取維持開始時的語言，�
   await speak(buddy, f);
   assert.equal(f.transcribeCalls[1]!.language, "en");
   assert.match(f.transcribeCalls[1]!.prompt, /English/);
+});
+
+/** A 夥伴 with Claude Code ready. The teacher says `said.transcript` at each speak(). */
+async function readyBuddy(transcript: string) {
+  const agent = new FakeAgent();
+  const said = { transcript, agent };
+  const f = makeFakes(said);
+  const buddy = new Buddy(f.ports);
+  const started = buddy.start();
+  await agent.ready();
+  await started;
+  return { f, buddy, agent, said };
+}
+
+test("預設夥伴語言是繁體中文：指令帶著繁體中文送給 Claude Code", async () => {
+  const { f, buddy, agent } = await readyBuddy("夥伴，畫一隻貓");
+  void speak(buddy, f);
+  await flush();
+  assert.deepEqual(agent.prompts, ["畫一隻貓"]);
+  assert.deepEqual(agent.promptLanguages, ["zh-TW"]);
+});
+
+test("指令進行中改夥伴語言：這個指令維持開始時的語言，下一個指令才用新的語言", async () => {
+  const { f, buddy, agent, said } = await readyBuddy("夥伴，畫一隻貓");
+  void speak(buddy, f);
+  await flush();
+  buddy.languageChanged("en");
+  await agent.reply("畫好了。");
+  said.transcript = "夥伴，把小畫家關掉";
+  void speak(buddy, f);
+  await flush();
+  assert.deepEqual(agent.prompts, ["畫一隻貓", "把小畫家關掉"]);
+  assert.deepEqual(agent.promptLanguages, ["zh-TW", "en"]);
 });

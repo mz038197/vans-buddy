@@ -1,5 +1,6 @@
 import type { AgentProgress, BuddyPorts, BuddyState, Clock, MicrophoneEvents, OpenWindow, TranscribeRequest } from "../core/ports";
 import type { PasteEnd } from "../core/heard";
+import type { BuddyLanguage } from "../core/text";
 
 /** A clock that only moves when the test calls advance(). */
 export class FakeClock implements Clock {
@@ -130,6 +131,8 @@ export class FakeSpeech {
  */
 export class FakeAgent {
   prompts: string[] = [];
+  /** The 夥伴語言 of each prompt. */
+  promptLanguages: BuddyLanguage[] = [];
   startCalls = 0;
   cancelCalls = 0;
   newConversationCalls = 0;
@@ -145,8 +148,9 @@ export class FakeAgent {
     if (this.autoReply) return Promise.resolve();
     return new Promise((resolve, reject) => (this.startWaiter = { resolve, reject }));
   }
-  prompt(text: string, progress: AgentProgress): Promise<string> {
+  prompt(text: string, progress: AgentProgress, language: BuddyLanguage): Promise<string> {
     this.prompts.push(text);
+    this.promptLanguages.push(language);
     if (this.autoReply) return Promise.resolve(this.autoReply(text));
     return new Promise((resolve, reject) => (this.promptWaiter = { resolve, reject, progress }));
   }

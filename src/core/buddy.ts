@@ -308,6 +308,7 @@ export class Buddy {
   private async runCommand(text: string): Promise<void> {
     if (isNewConversation(text)) return this.newConversation();
     const clock = this.ports.clock;
+    const language = this.language; // A 指令 keeps the 夥伴語言 it started with.
     const record = this.commands.begin(text, clock.now());
     const current: RunningCommand = { record, cancelled: false, next: null, quiet: false, narration: null, teacherWords: text };
     this.current = current;
@@ -321,7 +322,7 @@ export class Buddy {
         await this.ports.agent.prompt(text, {
           onStep: (step) => this.stepDone(current, step.title),
           onNarration: (narration) => this.narrated(current, narration),
-        })
+        }, language)
       ).trim();
     } catch (err) {
       failure = reason(err);
