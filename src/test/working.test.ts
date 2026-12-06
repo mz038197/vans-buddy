@@ -107,6 +107,35 @@ test("「停止播放音樂」是新的指令，不是「停」：先問要不�
   assert.equal(f.view.state, "confirming");
 });
 
+// VC-68: English and Chinese both work, whatever the 夥伴語言.
+for (const phrase of ["stop", "Stop.", "cancel", "Never mind", "forget it!", "夥伴，stop"])
+  test(`工作中說英文的停止「${phrase}」：取消目前的指令`, async () => {
+    const { f, buddy, agent, first, say } = await workingBuddy();
+    say(phrase);
+    await speak(f, buddy);
+    await first;
+    assert.equal(agent.cancelCalls, 1);
+    assert.equal(f.view.state, "idle");
+  });
+
+for (const phrase of ["go on", "Continue.", "keep going", "Go on!"])
+  test(`工作中說英文的繼續「${phrase}」：不取消，指令照常進行`, async () => {
+    const { f, buddy, agent, say } = await workingBuddy();
+    say(phrase);
+    await speak(f, buddy);
+    assert.equal(agent.cancelCalls, 0);
+    assert.equal(f.view.state, "processing");
+  });
+
+test("「stop the music」是新的指令，不是停止：先問要不要中止", async () => {
+  const { f, buddy, agent, say } = await workingBuddy();
+  say("stop the music");
+  void speak(f, buddy);
+  await flush();
+  assert.equal(agent.cancelCalls, 0);
+  assert.equal(f.view.state, "confirming");
+});
+
 test("工作中按喚醒鍵後說話太短或聽不到：當作繼續", async () => {
   const { f, buddy, agent, say } = await workingBuddy();
   say("");

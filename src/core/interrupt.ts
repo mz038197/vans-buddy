@@ -9,9 +9,10 @@ import { stripSpoken as strip } from "./spoken";
  */
 export type InterruptVerdict = "stop" | "continue" | "command";
 
-// Only the whole sentence counts. 「停止播放音樂」 is a new 指令, not 「停」.
-const STOP = /^(請|先)?(停|停止|停下|停下來|停一下|停掉|中止|取消|算了|不要做了|別做了|不用做了|stop)(吧|了)?$/;
-const CONTINUE = /^(請)?(繼續|繼續做|繼續吧|你繼續|沒事|沒事了|沒事繼續|不用停)(吧|了)?$/;
+// Only the whole sentence counts. 「停止播放音樂」 is a new 指令, not 「停」; 「stop the music」 is not 「stop」.
+// Chinese and English always both count, whatever the 夥伴語言. strip() removes the spaces: 「never mind」 → 「nevermind」.
+const STOP = /^(請|先)?(停|停止|停下|停下來|停一下|停掉|中止|取消|算了|不要做了|別做了|不用做了)(吧|了)?$|^(stop|cancel|nevermind|forgetit)$/;
+const CONTINUE = /^(請)?(繼續|繼續做|繼續吧|你繼續|沒事|沒事了|沒事繼續|不用停)(吧|了)?$|^(goon|continue|keepgoing)$/;
 
 export function classifyInterrupt(text: string): InterruptVerdict {
   const s = strip(text);
