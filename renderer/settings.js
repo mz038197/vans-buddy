@@ -188,12 +188,12 @@ $("language").addEventListener("change", async (e) => {
 });
 
 function showText(text) {
-  T = text.settings;
+  T = text;
   for (const e of document.querySelectorAll("[data-text]")) e.textContent = T.html[e.dataset.text];
 }
 
 // ---- 開始：先拿到文字，再讀設定 ----
-window.buddy.getText().then((text) => {
+window.buddy.getSettingsText().then((text) => {
   showText(text);
   showSource();
   showKey();

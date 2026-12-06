@@ -164,8 +164,8 @@ function start() {
   wireDrag(settings);
 
   ipcMain.handle("settings:history", () => buddy.history());
-  // The pages (renderer/*.js) ask for their text.
-  ipcMain.handle("text:pages", () => TEXT.pages);
+  // The settings window (renderer/settings.js) asks for its text.
+  ipcMain.handle("text:settings", () => TEXT.settingsWindow);
   ipcMain.handle("settings:key-source", () => apiKeys.source());
   ipcMain.handle("settings:save-key", (_e, key: string) => {
     try {
