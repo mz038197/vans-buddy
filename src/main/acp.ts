@@ -82,9 +82,9 @@ export class AcpAgent implements AgentPort {
 
   constructor(private readonly opts: AcpAgentOptions) {}
 
-  /** The 夥伴's own text in the current 夥伴語言. */
+  /** The 夥伴's own text: in the 夥伴語言 of the running 指令, or else in the current 夥伴語言. */
   private get text(): BuddyText {
-    return buddyText(this.opts.language?.());
+    return buddyText(this.turn?.language ?? this.opts.language?.());
   }
 
   /** Start the adapter and open a new session. Each start of the 夥伴 is a new 對話. */
@@ -123,7 +123,7 @@ export class AcpAgent implements AgentPort {
    * Resolves with the result: the last line in that language after the last tool call, or the empty result (「完成了。」) when there is none.
    */
   async prompt(text: string, progress: AgentProgress, language: BuddyLanguage = this.opts.language?.() ?? DEFAULT_LANGUAGE): Promise<string> {
-    if (!this.sessionId) throw new Error(this.text.claudeCodeNotReady);
+    if (!this.sessionId) throw new Error(buddyText(language).claudeCodeNotReady);
     const turn: Turn = { text: "", progress, language };
     this.turn = turn;
     try {

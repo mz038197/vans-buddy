@@ -231,3 +231,10 @@ test("夥伴語言是 English 時，Claude Code 還沒準備好的錯誤是英�
   const { agent } = makeAgent("ok", { language: () => "en" });
   await assert.rejects(agent.prompt("hi", ignore), /Claude Code is not ready/);
 });
+
+test("指令進行中 adapter 結束時，錯誤用這個指令的夥伴語言，不用目前的夥伴語言", async (t) => {
+  const { agent } = makeAgent("ok", { language: () => "zh-TW" });
+  t.after(() => agent.close());
+  await agent.start();
+  await assert.rejects(agent.prompt("exit now (結束程序)", ignore, "en"), /Claude Code stopped \(code 4\)/);
+});
