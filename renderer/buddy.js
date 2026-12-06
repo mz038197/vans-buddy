@@ -4,17 +4,6 @@ const img = document.getElementById("buddy");
 const bubble = document.getElementById("bubble");
 let state = "idle";
 
-// ---- text in the 夥伴語言 (src/core/text.ts). buddy.html holds the zh-TW text for the first paint. ----
-function showText(text) {
-  document.documentElement.lang = text.lang;
-  document.title = text.buddy.title;
-  img.alt = text.buddy.pictureAlt;
-  document.getElementById("badge").textContent = text.buddy.starting;
-}
-window.buddy.getText().then(showText);
-// The teacher changed the 夥伴語言 in the settings window.
-window.buddy.onTextChanged(() => window.buddy.getText().then(showText));
-
 // ---- picture state and bubble ----
 window.buddy.onState((s) => {
   state = s;
@@ -227,7 +216,7 @@ img.addEventListener("contextmenu", (e) => {
   window.buddy.menu();
 });
 
-// ---- computer voice (in the 夥伴語言, src/main/page-voice.ts) ----
+// ---- computer voice (each sentence in its own language, src/main/page-voice.ts) ----
 // One sentence at a time. The voice queue (src/core/voice.ts) in the main process decides what to speak and when.
 // The page tells the main process when a sentence ends by itself. A stopped sentence needs no report.
 let speaking = null;

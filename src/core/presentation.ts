@@ -1,4 +1,4 @@
-import { buddyText, type BuddyText } from "./text";
+import { TEXT } from "./text";
 
 /** What the teacher chose for the 夥伴's bubble and voice. Comes from the settings JSON. */
 export interface OutputOptions {
@@ -28,8 +28,8 @@ export interface Presentation {
   speak: string | null;
 }
 
-/** The one place that decides how 隱私模式 and the voice setting change an output. `words` gives the words of 隱私模式. */
-export function present(kind: MessageKind, text: string, options: OutputOptions, words: BuddyText = buddyText()): Presentation {
+/** The one place that decides how 隱私模式 and the voice setting change an output. */
+export function present(kind: MessageKind, text: string, options: OutputOptions): Presentation {
   const voice = (s: string) => (options.voiceReplies ? s : null);
   switch (kind) {
     case "question":
@@ -41,10 +41,10 @@ export function present(kind: MessageKind, text: string, options: OutputOptions,
     case "narration":
       return options.privacyMode ? { bubble: null, speak: null } : { bubble: text, speak: voice(text) };
     case "result": {
-      const shown = options.privacyMode ? words.privateDone : text;
+      const shown = options.privacyMode ? TEXT.privateDone : text;
       return { bubble: shown, speak: voice(shown) };
     }
     case "error":
-      return { bubble: options.privacyMode ? words.privateFailed : text, speak: null };
+      return { bubble: options.privacyMode ? TEXT.privateFailed : text, speak: null };
   }
 }

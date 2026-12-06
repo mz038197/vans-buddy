@@ -29,11 +29,8 @@ contextBridge.exposeInMainWorld("buddy", {
   dragEnd: () => ipcRenderer.send("buddy:drag-end"),
   menu: () => ipcRenderer.send("buddy:menu"),
   spoken: (id: number) => ipcRenderer.send("buddy:spoken", id),
-  // both pages: their text in the 夥伴語言
-  getText: (): Promise<PageText> => ipcRenderer.invoke("text:pages"),
-  /** The 夥伴語言 changed: get the text again. */
-  onTextChanged: (fn: Listener<void>) => on("text:changed", fn),
   // settings page
+  getText: (): Promise<PageText> => ipcRenderer.invoke("text:pages"),
   getKeySource: (): Promise<string> => ipcRenderer.invoke("settings:key-source"),
   getHistory: (): Promise<unknown[]> => ipcRenderer.invoke("settings:history"),
   saveKey: (key: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke("settings:save-key", key),

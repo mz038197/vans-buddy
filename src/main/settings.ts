@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Shortcut } from "../core/shortcuts";
-import { buddyText, type BuddyText } from "../core/text";
+import { TEXT } from "../core/text";
 import { cleanLanguage, DEFAULT_LANGUAGE, knownLanguage, type BuddyLanguage } from "../core/language";
 import { cleanSwitches, DEFAULT_PERMISSION_SWITCHES, type PermissionSwitch, type PermissionSwitches } from "../core/permissions";
 import { DEFAULT_HEARD_WORDS, END_ACTIONS, endPhrasesOf, type EndAction, type EndPhrases, type HeardWords } from "../core/heard";
@@ -123,12 +123,8 @@ export class SettingsStore {
     return known ? this.update({ language: known }).language : this.language();
   }
 
-  /**
-   * The saved 夥伴語言, and the 夥伴's own text in it. Arrow properties, not methods,
-   * so that main.ts can pass `settings.language` as a function and `this` stays bound.
-   */
+  /** The saved 夥伴語言. An arrow property, not a method, so that it can be passed as a function and `this` stays bound. */
   language = (): BuddyLanguage => this.load().language;
-  text = (): BuddyText => buddyText(this.language());
 
   update(patch: Partial<Settings>): Settings {
     const next = { ...this.load(), ...patch };
@@ -143,10 +139,10 @@ export class SettingsStore {
    */
   setHeardWords(fields: HeardWordsFields): HeardWordsResult {
     const callWords = splitWords(fields.callWords);
-    if (callWords.length === 0) return { ok: false, error: this.text().emptyCallWords };
+    if (callWords.length === 0) return { ok: false, error: TEXT.emptyCallWords };
     const endPhrases = endPhrasesOf((action) => splitWords(fields[action]));
     const twice = wordInTwoLists(endPhrases);
-    if (twice) return { ok: false, error: this.text().endPhraseTwice(twice) };
+    if (twice) return { ok: false, error: TEXT.endPhraseTwice(twice) };
     const words = { callWords, endPhrases };
     this.update({ heardWords: words });
     return { ok: true, words };
@@ -200,12 +196,10 @@ export type ApiKeySource = "env" | "stored" | "none";
 export class ApiKeyStore {
   private readonly file: string;
 
-  /** `language` gives the 夥伴語言 of the error messages. */
   constructor(
     dir: string,
     private readonly cipher: Cipher,
     private readonly env: NodeJS.ProcessEnv = process.env,
-    private readonly language: () => BuddyLanguage = () => DEFAULT_LANGUAGE,
   ) {
     this.file = path.join(dir, "api-key.bin");
   }
@@ -222,7 +216,7 @@ export class ApiKeyStore {
   }
 
   save(key: string): void {
-    if (!this.cipher.isEncryptionAvailable()) throw new Error(buddyText(this.language()).noEncryption);
+    if (!this.cipher.isEncryptionAvailable()) throw new Error(TEXT.noEncryption);
     mkdirSync(path.dirname(this.file), { recursive: true });
     writeFileSync(this.file, this.cipher.encryptString(key.trim()));
   }

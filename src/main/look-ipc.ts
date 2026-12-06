@@ -4,6 +4,7 @@ import { BrowserWindow, dialog, ipcMain, Menu, type Tray } from "electron";
 import path from "node:path";
 import type { Buddy } from "../core/buddy";
 import { loadLook } from "./look";
+import { TEXT } from "../core/text";
 import { buddyMenu, type MenuActions } from "./menu";
 import { PICTURE_STATES, type PictureState, type Settings, type SettingsStore } from "./settings";
 
@@ -28,16 +29,14 @@ const lookSettings = (s: Settings) => ({
   voiceReplies: s.voiceReplies,
 });
 
-/** Returns `refreshMenu`: build the tray menu again, for example in a new 夥伴語言. */
-export function wireLook({ root, buddy, settings, buddyWindow, tray, actions }: LookWiring): { refreshMenu(): void } {
+export function wireLook({ root, buddy, settings, buddyWindow, tray, actions }: LookWiring): void {
   const defaults = {
     picture: path.join(root, "assets", "fadou-superhero.png"),
     blink: path.join(root, "assets", "fadou-superhero-blink.png"),
   };
   const sendLook = () => buddyWindow.webContents.send("buddy:look", loadLook(settings.load(), defaults));
 
-  const text = settings.text;
-  const menu = () => Menu.buildFromTemplate(buddyMenu({ ...actions, setPrivacyMode }, settings.load().privacyMode, text()));
+  const menu = () => Menu.buildFromTemplate(buddyMenu({ ...actions, setPrivacyMode }, settings.load().privacyMode));
   const refreshMenu = () => tray.setContextMenu(menu());
 
   // Tell the 夥伴核心, the tray and every open settings window about a change.
@@ -66,7 +65,7 @@ export function wireLook({ root, buddy, settings, buddyWindow, tray, actions }: 
   ipcMain.handle("settings:pick-picture", async (e, slot: unknown) => {
     if (!isSlot(slot)) return lookSettings(settings.load());
     const owner = BrowserWindow.fromWebContents(e.sender);
-    const options = { title: text().pickPicture, filters: [{ name: text().pngPictures, extensions: ["png"] }], properties: ["openFile" as const] };
+    const options = { title: TEXT.pickPicture, filters: [{ name: TEXT.pngPictures, extensions: ["png"] }], properties: ["openFile" as const] };
     const r = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
     if (r.canceled || !r.filePaths[0]) return lookSettings(settings.load());
     return setPicture(slot, r.filePaths[0]);
@@ -85,8 +84,6 @@ export function wireLook({ root, buddy, settings, buddyWindow, tray, actions }: 
     changed(next);
     return lookSettings(next);
   }
-
-  return { refreshMenu };
 }
 
 function withPicture(pictures: Settings["statePictures"], state: PictureState, file: string | null) {
