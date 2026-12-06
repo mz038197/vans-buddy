@@ -42,7 +42,6 @@ interface AskedQuestion {
 
 /** The question that waits for the teacher (確認中). */
 interface OpenQuestion extends AskedQuestion {
-  resolve(answer: TeacherAnswer): void;
   timer: unknown;
   /** The state to go back to after the answer. */
   after: BuddyState;
