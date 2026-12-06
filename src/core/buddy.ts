@@ -82,8 +82,6 @@ export const HOLD_TO_TALK_MS = 400;
 export const MAX_LISTEN_MS = 60_000;
 /** The silent failure look of a listening from rest stays this long, then the 夥伴 goes back to idle. */
 export const LISTENING_FAILED_MS = 1500;
-/** What the 夥伴 says when the teacher gives a 指令 before Claude Code is ready. */
-export const STILL_STARTING = buddyText().stillStarting;
 /** A 旁白 stays in the bubble until the next one or the result, but not longer than this. */
 export const NARRATION_MS = 60_000;
 
