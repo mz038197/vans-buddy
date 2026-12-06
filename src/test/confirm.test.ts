@@ -69,6 +69,38 @@ test("確認點：聽不清楚時再問一次，不猜；第二次說「可以�
   assert.deepEqual(await answer, { kind: "agree" });
 });
 
+// VC-68: English and Chinese answers both work, whatever the 夥伴語言.
+for (const said of ["yes", "Yes!", "sure", "OK.", "go ahead", "Sure, go ahead."])
+  test(`確認點：老師說英文的同意「${said}」→ 回傳同意`, async () => {
+    const { f, buddy, say } = await busyBuddy();
+    const answer = buddy.askTeacher({ question: "要送出表單嗎？", kind: "confirm" });
+    say(said);
+    await answerByVoice(f, buddy);
+    assert.deepEqual(await answer, { kind: "agree" });
+  });
+
+for (const said of ["no", "No.", "don't", "Don't do it", "not now", "no, ok", "OK, no", "好，don't"])
+  test(`確認點：老師說英文或混合的不同意「${said}」→ 回傳不同意`, async () => {
+    const { f, buddy, say } = await busyBuddy();
+    const answer = buddy.askTeacher({ question: "要送出表單嗎？", kind: "confirm" });
+    say(said);
+    await answerByVoice(f, buddy);
+    assert.deepEqual(await answer, { kind: "disagree", reason: "said" });
+  });
+
+for (const said of ["maybe", "let me think", "hmm"])
+  test(`確認點：不清楚的英文回答「${said}」→ 再問一次，不猜`, async () => {
+    const { f, buddy, say } = await busyBuddy();
+    let settled = false;
+    const answer = buddy.askTeacher({ question: "要刪除這個檔案嗎？", kind: "confirm" });
+    void answer.then(() => (settled = true));
+    say(said);
+    await answerByVoice(f, buddy);
+    await flush();
+    assert.equal(settled, false);
+    assert.equal(f.view.bubble, "我沒聽清楚。要刪除這個檔案嗎？");
+  });
+
 test("確認點：轉錄失敗或錄音太短也算聽不清楚，再問一次", async () => {
   const { f, buddy } = await busyBuddy();
   const answer = buddy.askTeacher({ question: "要關掉沒存檔的文件嗎？", kind: "confirm" });
