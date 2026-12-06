@@ -148,3 +148,58 @@ test("English：指令出錯時，錯誤訊息是英文", async () => {
   assert.equal(f.view.state, "error");
   assert.equal(f.view.bubble, "Claude Code error: Tom.xlsx not found");
 });
+
+// A 指令 keeps the 夥伴語言 it started with: a change during the 指令 applies to the next one.
+
+test("指令中途改成繁體中文：停下時，泡泡和指令紀錄仍是 English", async () => {
+  const agent = new FakeAgent();
+  const said = { transcript: "buddy, fill in the form", agent };
+  const { f, buddy } = await englishBuddy(said);
+  const first = speak(f, buddy);
+  await flush();
+  buddy.languageChanged("zh-TW");
+
+  said.transcript = "stop";
+  await speak(f, buddy);
+  await first;
+  assert.equal(f.view.bubble, "Stopped.");
+  assert.equal(buddy.history()[0].error, "Cancelled");
+});
+
+test("指令中途改成繁體中文：出錯時，錯誤訊息仍是 English", async () => {
+  const agent = new FakeAgent();
+  const said = { transcript: "buddy, open the grades of Tom", agent };
+  const { f, buddy } = await englishBuddy(said);
+  const running = speak(f, buddy);
+  await flush();
+  buddy.languageChanged("zh-TW");
+  await agent.fail("Tom.xlsx not found");
+  await running;
+  assert.equal(f.view.bubble, "Claude Code error: Tom.xlsx not found");
+});
+
+test("隱私模式下指令中途改成繁體中文：結果仍只顯示 Done", async () => {
+  const agent = new FakeAgent();
+  const said = { transcript: "buddy, open the grades", agent };
+  const { f, buddy } = await englishBuddy(said);
+  buddy.settingsChanged({ privacyMode: true });
+  const running = speak(f, buddy);
+  await flush();
+  buddy.languageChanged("zh-TW");
+  await agent.reply("The grades of Tom are open.");
+  await running;
+  assert.equal(f.view.bubble, "Done");
+});
+
+test("隱私模式下指令中途改成繁體中文：出錯時仍只顯示 Failed", async () => {
+  const agent = new FakeAgent();
+  const said = { transcript: "buddy, open the grades of Tom", agent };
+  const { f, buddy } = await englishBuddy(said);
+  buddy.settingsChanged({ privacyMode: true });
+  const running = speak(f, buddy);
+  await flush();
+  buddy.languageChanged("zh-TW");
+  await agent.fail("Tom.xlsx not found");
+  await running;
+  assert.equal(f.view.bubble, "Failed");
+});

@@ -28,6 +28,8 @@ interface RunningCommand {
   narration: string | null;
   /** What the teacher said last for this 指令: the 指令 itself, or the last answer to a question. */
   teacherWords: string;
+  /** The 夥伴's own text in the 夥伴語言 that the 指令 started with. A change during the 指令 applies to the next one. */
+  text: BuddyText;
 }
 
 /** The question that waits for the teacher (確認中). */
@@ -287,8 +289,8 @@ export class Buddy {
    * Show a sentence in the bubble and speak it, as 隱私模式 and the voice setting allow.
    * A 確認點 uses kind `question`: it is always shown and spoken.
    */
-  private tell(kind: MessageKind, text: string, ms = BUBBLE_MS, then?: () => void) {
-    const out = present(kind, text, this.output, this.text);
+  private tell(kind: MessageKind, text: string, ms = BUBBLE_MS, then?: () => void, words: BuddyText = this.text) {
+    const out = present(kind, text, this.output, words);
     if (out.bubble !== null) this.showBubble(out.bubble, ms, then);
     else {
       this.hideBubble();
@@ -310,7 +312,9 @@ export class Buddy {
     const clock = this.ports.clock;
     const language = this.language; // A 指令 keeps the 夥伴語言 it started with.
     const record = this.commands.begin(text, clock.now());
-    const current: RunningCommand = { record, cancelled: false, next: null, quiet: false, narration: null, teacherWords: text };
+    const current: RunningCommand = {
+      record, cancelled: false, next: null, quiet: false, narration: null, teacherWords: text, text: buddyText(language),
+    };
     this.current = current;
     this.setState("processing");
     this.showWork(current);
@@ -329,7 +333,7 @@ export class Buddy {
     }
     record.finishedAt = clock.now();
     if (this.current === current) this.current = null;
-    if (current.cancelled) record.error = this.text.cancelled;
+    if (current.cancelled) record.error = current.text.cancelled;
     else if (failure !== null) record.error = failure;
     else record.result = reply;
     return this.commandEnded(current, reply, failure);
@@ -340,7 +344,7 @@ export class Buddy {
     if (current.cancelled) {
       if (current.next !== null) return this.runCommand(current.next);
       if (current.quiet) return;
-      this.tell("notice", this.text.stopped);
+      this.tell("notice", current.text.stopped, BUBBLE_MS, undefined, current.text);
       this.setState("idle");
       return;
     }
@@ -348,9 +352,9 @@ export class Buddy {
     if (this.interrupting || this.state !== "processing") return this.commandEndedMeanwhile();
     if (failure !== null) {
       this.voice.stop();
-      return this.showError(this.text.claudeCodeError(failure));
+      return this.showError(current.text.claudeCodeError(failure), "error", current.text);
     }
-    this.tell("result", reply);
+    this.tell("result", reply, BUBBLE_MS, undefined, current.text);
     this.setState("idle");
   }
 
@@ -374,7 +378,7 @@ export class Buddy {
     current.narration = text;
     if (current.cancelled || this.current !== current) return;
     if (this.teacherFirst() || this.state !== "processing") return;
-    this.tell("narration", text, NARRATION_MS);
+    this.tell("narration", text, NARRATION_MS, undefined, current.text);
   }
 
   /**
@@ -384,8 +388,8 @@ export class Buddy {
   private showWork(current: RunningCommand) {
     const before = current.narration === null;
     const shown = before
-      ? present("transcript", current.teacherWords, this.output, this.text).bubble
-      : present("narration", current.narration!, this.output, this.text).bubble;
+      ? present("transcript", current.teacherWords, this.output, current.text).bubble
+      : present("narration", current.narration!, this.output, current.text).bubble;
     if (shown === null) this.hideBubble();
     else this.showBubble(shown, before ? null : NARRATION_MS);
   }
@@ -743,9 +747,9 @@ export class Buddy {
   }
 
   /** 出錯. An error from outside uses kind `error`; a fixed sentence of the 夥伴 itself (`notice`) is also spoken. */
-  private showError(message: string, kind: "error" | "notice" = "error") {
+  private showError(message: string, kind: "error" | "notice" = "error", words: BuddyText = this.text) {
     this.setState("error");
-    this.tell(kind, message, ERROR_MS, () => this.setState("idle"));
+    this.tell(kind, message, ERROR_MS, () => this.setState("idle"), words);
   }
 
   /** Show the bubble. It hides itself after `ms`; with null it stays until the next bubble. */
