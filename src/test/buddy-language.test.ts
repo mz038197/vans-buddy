@@ -13,16 +13,21 @@ async function speak(f: ReturnType<typeof makeFakes>, buddy: Buddy) {
   await buddy.recorded(audio());
 }
 
-/** A started 夥伴 in English with an English 呼叫詞. `said.transcript` is what the teacher says next. */
-async function englishBuddy(said: { transcript?: string; agent: FakeAgent }) {
+/**
+ * A 夥伴 in English with an English 呼叫詞. `said.transcript` is what the teacher says next.
+ * With `ready: false`, Claude Code still starts: the test settles `said.agent` and awaits `started` itself.
+ */
+async function englishBuddy(said: { transcript?: string; agent: FakeAgent }, { ready = true } = {}) {
   const f = makeFakes(said);
   const buddy = new Buddy(f.ports);
   buddy.heardWordsChanged({ callWords: ["buddy"], endPhrases: { send: [], newLine: [], clear: [] } });
   buddy.languageChanged("en");
   const started = buddy.start();
-  await said.agent.ready();
-  await started;
-  return { f, buddy };
+  if (ready) {
+    await said.agent.ready();
+    await started;
+  }
+  return { f, buddy, started };
 }
 // ---- the 夥伴's own text is 繁體中文 in both 夥伴語言 ----
 
@@ -43,11 +48,7 @@ test("English：說 stop 停下指令時，泡泡、語音和指令紀錄都是�
 
 test("English：Claude Code 還在準備時，提示是繁體中文", async () => {
   const agent = new FakeAgent();
-  const f = makeFakes({ transcript: "buddy, close LINE", agent });
-  const buddy = new Buddy(f.ports);
-  buddy.heardWordsChanged({ callWords: ["buddy"], endPhrases: { send: [], newLine: [], clear: [] } });
-  buddy.languageChanged("en");
-  const started = buddy.start();
+  const { f, buddy, started } = await englishBuddy({ transcript: "buddy, close LINE", agent }, { ready: false });
   await speak(f, buddy);
   assert.equal(f.view.bubble, "我還在準備，請稍等一下。");
   await agent.ready();
@@ -67,11 +68,7 @@ test("English：指令出錯時，錯誤訊息是繁體中文", async () => {
   const agent = new FakeAgent(() => {
     throw new Error("Tom.xlsx not found");
   });
-  const f = makeFakes({ transcript: "buddy, open the grades of Tom", agent });
-  const buddy = new Buddy(f.ports);
-  buddy.heardWordsChanged({ callWords: ["buddy"], endPhrases: { send: [], newLine: [], clear: [] } });
-  buddy.languageChanged("en");
-  await buddy.start();
+  const { f, buddy } = await englishBuddy({ transcript: "buddy, open the grades of Tom", agent });
   await speak(f, buddy);
   assert.equal(f.view.state, "error");
   assert.equal(f.view.bubble, "Claude Code 出錯：Tom.xlsx not found");
