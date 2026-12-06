@@ -1,22 +1,36 @@
 import type { SpeechPort } from "../core/ports";
+import type { BuddyLanguage } from "../core/text";
+
+/**
+ * The voice for each 夥伴語言: the language of the sentence, and the page voices to look for, in order.
+ * "en-*" means any English voice. When no voice matches, the page uses the system default voice.
+ */
+const VOICES: Record<BuddyLanguage, { lang: string; voices: string[] }> = {
+  "zh-TW": { lang: "zh-TW", voices: ["zh-TW"] },
+  en: { lang: "en-US", voices: ["en-US", "en-*"] },
+};
 
 /**
  * The speech port on the 夥伴 page. The page speaks one sentence at a time; the voice queue (core/voice.ts) decides what.
  * Each sentence has an id: the page reports its end with that id, so a late end of an old sentence
  * cannot end the new one.
+ * Each sentence uses the voice of the 夥伴語言 at that time, so a change applies to the next sentence.
  */
 export class PageVoice implements SpeechPort {
   private nextId = 1;
   private current: { id: number; end: () => void } | null = null;
 
-  constructor(private readonly send: (channel: string, value?: unknown) => void) {}
+  constructor(
+    private readonly send: (channel: string, value?: unknown) => void,
+    private readonly language: () => BuddyLanguage,
+  ) {}
 
   speak(text: string): Promise<void> {
     this.finish();
     const id = this.nextId++;
     return new Promise((end) => {
       this.current = { id, end };
-      this.send("buddy:speak", { id, text });
+      this.send("buddy:speak", { id, text, ...VOICES[this.language()] });
     });
   }
 
