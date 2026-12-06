@@ -34,7 +34,7 @@ export class RouterTranscriber {
 
   async transcribe(req: TranscribeRequest): Promise<string> {
     const key = this.options.apiKey();
-    if (!key) throw new Error(buddyText().noApiKey);
+    if (!key) throw new Error(buddyText(req.language).noApiKey);
     const form = new FormData();
     form.append("file", new Blob([req.audio], { type: req.mime }), `audio.${extensionFor(req.mime)}`);
     form.append("model", TRANSCRIBE_MODEL);
@@ -53,10 +53,10 @@ export class RouterTranscriber {
       });
       body = await res.text();
     } catch (err) {
-      if (signal.aborted) throw new Error(buddyText().routerTimeout(Math.round(limit / 1000)));
+      if (signal.aborted) throw new Error(buddyText(req.language).routerTimeout(Math.round(limit / 1000)));
       throw err;
     }
-    if (!res.ok) throw new Error(buddyText().routerStatus(res.status, body.slice(0, 200)));
+    if (!res.ok) throw new Error(buddyText(req.language).routerStatus(res.status, body.slice(0, 200)));
     return String((JSON.parse(body) as { text?: unknown }).text ?? "").trim();
   }
 }

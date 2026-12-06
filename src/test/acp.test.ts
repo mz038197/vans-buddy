@@ -226,3 +226,8 @@ test("cancel 時，還沒回答的權限請求回答 cancelled（只回答一次
   const answers = sent().filter((m) => m.id === 1000);
   assert.deepEqual(answers.map((m) => m.result), [{ outcome: { outcome: "cancelled" } }]);
 });
+
+test("夥伴語言是 English 時，Claude Code 還沒準備好的錯誤是英文", async () => {
+  const { agent } = makeAgent("ok", { language: () => "en" });
+  await assert.rejects(agent.prompt("hi", ignore), /Claude Code is not ready/);
+});
