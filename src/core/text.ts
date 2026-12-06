@@ -305,7 +305,7 @@ const EN: BuddyText = {
         languageHint: "Set the call words and the end phrases in this language",
         heardWordsTitle: "Call words and end phrases",
         heardWordsHint:
-          'Words that start with a call word are a command. Other words are dictation. When dictation ends with an end phrase, Buddy does that action. Stop a moment before the end phrase (for example "homework is due today, send"), or it is part of the text. Put more than one word in a field with commas between them. Clear an end phrase field to turn that action off. The change starts at the next listening.',
+          'Words that start with a call word are a command. Buddy types other words at the cursor. When they end with an end phrase, Buddy does that action. Stop a moment before the end phrase (for example "homework is due today, send"), or it is part of the text. Put more than one word in a field with commas between them. Clear an end phrase field to turn that action off. The change starts at the next listening.',
         callWords: "Call words",
         endSend: "Send (paste, then press Enter)",
         endNewLine: "New line (paste, then press Shift+Enter)",
@@ -321,7 +321,7 @@ const EN: BuddyText = {
         voiceReplies: " Speak the replies (Buddy always speaks its questions)",
         picturesTitle: "Buddy pictures",
         picturesHint: "PNG only. A state with no picture uses the main picture.",
-        historyTitle: "Command history (last 20, cleared when Buddy quits)",
+        historyTitle: "Recent commands (last 20, cleared when Buddy quits)",
       },
       keySource: {
         env: "Buddy uses the environment variable VCR_API_KEY. It comes before the key that you enter here.",
