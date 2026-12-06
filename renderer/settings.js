@@ -1,12 +1,12 @@
-const SOURCE_TEXT = {
-  env: "目前使用環境變數 VCR_API_KEY。環境變數優先於這裡輸入的金鑰。",
-  stored: "目前使用這台電腦上加密儲存的金鑰。",
-  none: "還沒有金鑰。請輸入 Classroom API Key。",
-};
+// The text of this window comes from the main process, in the 夥伴語言 (src/core/text.ts).
+// It is set before the first load below; the event handlers run later.
+let T = null;
+/** `{name}` in a text → the value. */
+const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
 const $ = (id) => document.getElementById(id);
 
 async function showSource() {
-  $("source").textContent = SOURCE_TEXT[await window.buddy.getKeySource()] ?? "";
+  $("source").textContent = T.keySource[await window.buddy.getKeySource()] ?? "";
 }
 
 $("save").addEventListener("click", async () => {
@@ -14,17 +14,16 @@ $("save").addEventListener("click", async () => {
   if (!key) return;
   const r = await window.buddy.saveKey(key);
   $("key").value = "";
-  $("result").textContent = r.ok ? "已加密儲存。" : r.error;
+  $("result").textContent = r.ok ? T.keySaved : r.error;
   $("result").className = r.ok ? "" : "error";
   showSource();
 });
 
-showSource();
 
 // ---------- 喚醒鍵 ----------
 function keyName(vk) {
-  if (!vk) return "未設定";
-  const named = { 0x21: "Page Up", 0x22: "Page Down", 0x1b: "Esc", 0x0d: "Enter", 0x20: "空白鍵", 0x25: "←", 0x26: "↑", 0x27: "→", 0x28: "↓", 0x74: "F5", 0xbe: "句點" };
+  if (!vk) return T.noWakeKey;
+  const named = { 0x21: "Page Up", 0x22: "Page Down", 0x1b: "Esc", 0x0d: "Enter", 0x20: T.keyNames.space, 0x25: "←", 0x26: "↑", 0x27: "→", 0x28: "↓", 0x74: "F5", 0xbe: T.keyNames.period };
   const extra = named[vk] ?? (vk >= 0x30 && vk <= 0x5a ? String.fromCharCode(vk) : vk >= 0x70 && vk <= 0x87 ? `F${vk - 0x6f}` : "");
   return `${extra ? extra + " " : ""}(VK ${vk})`;
 }
@@ -33,22 +32,22 @@ let lastSeen = null;
 
 async function showKey(vk) {
   if (vk === undefined) vk = await window.buddy.getWakeKey();
-  $("wakeKey").textContent = `目前的喚醒鍵：${keyName(vk)}`;
+  $("wakeKey").textContent = fill(T.wakeKey, { key: keyName(vk) });
 }
 function setDetecting(on) {
   detecting = on;
   lastSeen = null;
   window.buddy.detectKey(on);
-  $("detect").textContent = on ? "停止偵測" : "偵測按鍵";
+  $("detect").textContent = on ? T.stopDetect : T.detect;
   $("useKey").disabled = true;
   $("seen").className = "";
-  $("seen").textContent = on ? "偵測中…請按簡報筆上的一個按鍵。" : "";
+  $("seen").textContent = on ? T.detecting : "";
 }
 window.buddy.onKeySeen((vk) => {
   if (!detecting) return;
   lastSeen = vk;
   $("seen").className = "";
-  $("seen").textContent = `最近按下：${keyName(vk)}`;
+  $("seen").textContent = fill(T.lastSeen, { key: keyName(vk) });
   $("useKey").disabled = false;
 });
 async function useSeenKey() {
@@ -65,14 +64,11 @@ async function clearKey() {
 $("detect").addEventListener("click", () => setDetecting(!detecting));
 $("useKey").addEventListener("click", useSeenKey);
 $("clearKey").addEventListener("click", clearKey);
-showKey();
 // ---- 耳機鍵 ----
-window.buddy.getEarphoneKey().then((on) => ($("earphoneKey").checked = on));
 $("earphoneKey").addEventListener("change", async (e) => {
   e.target.checked = await window.buddy.setEarphoneKey(e.target.checked);
 });
 // ---- 操作畫面：cursor overlay ----
-window.buddy.getCursorOverlay().then((on) => ($("cursorOverlay").checked = on));
 $("cursorOverlay").addEventListener("change", async (e) => {
   e.target.checked = await window.buddy.setCursorOverlay(e.target.checked);
 });
@@ -88,7 +84,6 @@ function showPermissions(list) {
     box.append(label);
   }
 }
-window.buddy.getPermissions().then(showPermissions);
 // ---- 呼叫詞與結尾口令 ----
 function showHeardWords(words) {
   $("callWords").value = words.callWords.join(", ");
@@ -104,16 +99,15 @@ $("saveHeardWords").addEventListener("click", async () => {
     clear: $("endClear").value,
   });
   if (r.ok) showHeardWords(r.words);
-  $("heardWordsResult").textContent = r.ok ? "已儲存。下一次聽取開始使用。" : r.error;
+  $("heardWordsResult").textContent = r.ok ? T.heardWordsSaved : r.error;
   $("heardWordsResult").className = r.ok ? "" : "error";
 });
-window.buddy.getHeardWords().then(showHeardWords);
 // ---- 捷徑清單 ----
 function shortcutRow(s = { name: "", target: "" }) {
   const row = el("div", "shortcut", "");
-  const name = Object.assign(document.createElement("input"), { className: "name", value: s.name, placeholder: "名稱，例如 課程網站" });
-  const target = Object.assign(document.createElement("input"), { className: "target", value: s.target, placeholder: "網址或檔案路徑" });
-  const remove = Object.assign(document.createElement("button"), { textContent: "刪除" });
+  const name = Object.assign(document.createElement("input"), { className: "name", value: s.name, placeholder: T.shortcutName });
+  const target = Object.assign(document.createElement("input"), { className: "target", value: s.target, placeholder: T.shortcutTarget });
+  const remove = Object.assign(document.createElement("button"), { textContent: T.remove });
   remove.addEventListener("click", () => row.remove());
   row.append(name, target, remove);
   return row;
@@ -127,46 +121,36 @@ $("saveShortcuts").addEventListener("click", async () => {
   const list = rows.map((r) => ({ name: r.querySelector(".name").value, target: r.querySelector(".target").value }));
   const saved = await window.buddy.setShortcuts(list);
   showShortcuts(saved);
-  $("shortcutResult").textContent = `已儲存 ${saved.length} 個捷徑。`;
+  $("shortcutResult").textContent = fill(T.shortcutsSaved, { count: saved.length });
 });
-window.buddy.getShortcuts().then(showShortcuts);
 
 // ---- 指令紀錄 ----
-const time = (ms) => new Date(ms).toLocaleTimeString("zh-TW", { hour12: false });
-const secs = (from, to) => `${((to - from) / 1000).toFixed(1)} 秒`;
+const time = (ms) => new Date(ms).toLocaleTimeString(T.timeLocale, { hour12: false });
+const secs = (from, to) => fill(T.seconds, { seconds: ((to - from) / 1000).toFixed(1) });
 const el = (tag, className, text) => Object.assign(document.createElement(tag), { className, textContent: text });
 
 async function showHistory() {
   const records = await window.buddy.getHistory();
   const list = $("history");
   list.replaceChildren();
-  if (!records.length) list.append(el("li", "muted", "還沒有指令。"));
+  if (!records.length) list.append(el("li", "muted", T.noCommands));
   for (const r of records) {
     const li = el("li", "", "");
     li.append(el("div", "", `${time(r.startedAt)}「${r.text}」`));
     // A step is a tool call; a 旁白 shows in 「」.
     for (const e of r.entries) {
-      const what = e.kind === "narration" ? `旁白「${e.text}」` : e.title;
+      const what = e.kind === "narration" ? fill(T.narration, { text: e.text }) : e.title;
       li.append(el("div", "steps", `+${secs(r.startedAt, e.at)} ${what}`));
     }
-    if (r.error) li.append(el("div", "error", `錯誤：${r.error}（${secs(r.startedAt, r.finishedAt)}）`));
-    else if (r.result !== undefined) li.append(el("div", "", `結果：${r.result}（${secs(r.startedAt, r.finishedAt)}）`));
-    else li.append(el("div", "muted", "處理中…"));
+    if (r.error) li.append(el("div", "error", fill(T.error, { error: r.error, time: secs(r.startedAt, r.finishedAt) })));
+    else if (r.result !== undefined) li.append(el("div", "", fill(T.result, { result: r.result, time: secs(r.startedAt, r.finishedAt) })));
+    else li.append(el("div", "muted", T.working));
     list.append(li);
   }
 }
-showHistory();
-setInterval(showHistory, 1000);
 
 // ---- 隱私模式、語音回覆、圖案 ----
-const SLOTS = [
-  ["main", "主圖案"],
-  ["idle", "待命"],
-  ["listening", "聽取中"],
-  ["processing", "處理中"],
-  ["confirming", "確認中"],
-  ["error", "出錯"],
-];
+const SLOTS = ["main", "idle", "listening", "processing", "confirming", "error"];
 const fileName = (p) => p.split(/[\\/]/).pop();
 
 function showLook(s) {
@@ -174,17 +158,17 @@ function showLook(s) {
   $("voiceReplies").checked = s.voiceReplies;
   const table = $("pictures");
   table.replaceChildren();
-  for (const [slot, name] of SLOTS) {
+  for (const slot of SLOTS) {
     const file = slot === "main" ? s.picture : s.statePictures[slot];
     const tr = document.createElement("tr");
-    const fallback = slot === "main" ? "預設（法鬥超人）" : "使用主圖案";
-    tr.append(el("td", "name", name), el("td", "file", file ? fileName(file) : fallback));
+    const fallback = slot === "main" ? T.defaultPicture : T.useMainPicture;
+    tr.append(el("td", "name", T.slots[slot]), el("td", "file", file ? fileName(file) : fallback));
     const actions = el("td", "", "");
-    const pick = el("button", "", "選擇 PNG");
+    const pick = el("button", "", T.pickPng);
     pick.addEventListener("click", async () => showLook(await window.buddy.pickPicture(slot)));
     actions.append(pick);
     if (file) {
-      const clear = el("button", "", "清除");
+      const clear = el("button", "", T.clear);
       clear.addEventListener("click", async () => showLook(await window.buddy.clearPicture(slot)));
       actions.append(clear);
     }
@@ -195,5 +179,21 @@ function showLook(s) {
 $("privacyMode").addEventListener("change", async (e) => showLook(await window.buddy.setOutput({ privacyMode: e.target.checked })));
 $("voiceReplies").addEventListener("change", async (e) => showLook(await window.buddy.setOutput({ voiceReplies: e.target.checked })));
 // The tray menu can change 隱私模式 while this window is open.
-window.buddy.onSettingsChanged(showLook);
-window.buddy.getLook().then(showLook);
+window.buddy.onSettingsChanged((s) => T && showLook(s));
+
+// ---- 開始：先拿到文字，再讀設定 ----
+window.buddy.getText().then((text) => {
+  T = text.settings;
+  document.documentElement.lang = text.lang;
+  for (const e of document.querySelectorAll("[data-text]")) e.textContent = T.html[e.dataset.text];
+  showSource();
+  showKey();
+  window.buddy.getEarphoneKey().then((on) => ($("earphoneKey").checked = on));
+  window.buddy.getCursorOverlay().then((on) => ($("cursorOverlay").checked = on));
+  window.buddy.getPermissions().then(showPermissions);
+  window.buddy.getHeardWords().then(showHeardWords);
+  window.buddy.getShortcuts().then(showShortcuts);
+  showHistory();
+  setInterval(showHistory, 1000);
+  window.buddy.getLook().then(showLook);
+});

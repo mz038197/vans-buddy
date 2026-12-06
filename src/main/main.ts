@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { Buddy } from "../core/buddy";
 import type { BuddyPorts, Clock, MicrophoneEvents } from "../core/ports";
+import { buddyText } from "../core/text";
 import { AcpAgent, type McpServer, type PermissionHandler } from "./acp";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
@@ -52,7 +53,7 @@ function start() {
   try {
     copyError = ensureBuddyFolder(folder, oldUserData);
   } catch (err) {
-    dialog.showErrorBox("夥伴無法啟動", `夥伴無法建立資料夾 ${folder.root}。\n${(err as Error).message}`);
+    dialog.showErrorBox(buddyText().startFailed, buddyText().cannotCreateFolder(folder.root, (err as Error).message));
     app.quit();
     return;
   }
@@ -161,6 +162,8 @@ function start() {
   wireDrag(settings);
 
   ipcMain.handle("settings:history", () => buddy.history());
+  // The pages (renderer/*.js) ask for their text in the 夥伴語言.
+  ipcMain.handle("text:pages", () => buddyText().pages);
   ipcMain.handle("settings:key-source", () => apiKeys.source());
   ipcMain.handle("settings:save-key", (_e, key: string) => {
     try {
@@ -172,7 +175,7 @@ function start() {
   });
 
   tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
-  tray.setToolTip("夥伴");
+  tray.setToolTip(buddyText().name);
   // The tray and the right click on the picture share one menu (設定、隱私模式、開新對話、結束).
   wireLook({
     root: ROOT,
@@ -263,7 +266,7 @@ function openSettings() {
   settingsWindow = new BrowserWindow({
     width: 460,
     height: 760,
-    title: "夥伴設定",
+    title: buddyText().settingsTitle,
     icon: ICON,
     autoHideMenuBar: true,
     webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true },

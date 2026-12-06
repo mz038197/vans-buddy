@@ -1,3 +1,5 @@
+import { buddyText, type BuddyText } from "./text";
+
 /** What the teacher chose for the 夥伴's bubble and voice. Comes from the settings JSON. */
 export interface OutputOptions {
   /** 隱私模式: the bubble and the normal voice reply say only 完成 or 失敗. */
@@ -8,9 +10,6 @@ export interface OutputOptions {
 
 export const DEFAULT_OUTPUT: OutputOptions = { privacyMode: false, voiceReplies: true };
 
-/** The words of 隱私模式. */
-export const PRIVATE_DONE = "完成";
-export const PRIVATE_FAILED = "失敗";
 
 /**
  * The kind of a sentence that the 夥伴 shows:
@@ -29,8 +28,8 @@ export interface Presentation {
   speak: string | null;
 }
 
-/** The one place that decides how 隱私模式 and the voice setting change an output. */
-export function present(kind: MessageKind, text: string, options: OutputOptions): Presentation {
+/** The one place that decides how 隱私模式 and the voice setting change an output. `words` gives the words of 隱私模式. */
+export function present(kind: MessageKind, text: string, options: OutputOptions, words: BuddyText = buddyText()): Presentation {
   const voice = (s: string) => (options.voiceReplies ? s : null);
   switch (kind) {
     case "question":
@@ -42,10 +41,10 @@ export function present(kind: MessageKind, text: string, options: OutputOptions)
     case "narration":
       return options.privacyMode ? { bubble: null, speak: null } : { bubble: text, speak: voice(text) };
     case "result": {
-      const shown = options.privacyMode ? PRIVATE_DONE : text;
+      const shown = options.privacyMode ? words.privateDone : text;
       return { bubble: shown, speak: voice(shown) };
     }
     case "error":
-      return { bubble: options.privacyMode ? PRIVATE_FAILED : text, speak: null };
+      return { bubble: options.privacyMode ? words.privateFailed : text, speak: null };
   }
 }

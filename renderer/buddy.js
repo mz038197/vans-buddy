@@ -4,6 +4,14 @@ const img = document.getElementById("buddy");
 const bubble = document.getElementById("bubble");
 let state = "idle";
 
+// ---- text in the 夥伴語言 (src/core/text.ts). buddy.html holds the zh-TW text for the first paint. ----
+window.buddy.getText().then((text) => {
+  document.documentElement.lang = text.lang;
+  document.title = text.buddy.title;
+  img.alt = text.buddy.pictureAlt;
+  document.getElementById("badge").textContent = text.buddy.starting;
+});
+
 // ---- picture state and bubble ----
 window.buddy.onState((s) => {
   state = s;

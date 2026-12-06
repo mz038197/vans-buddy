@@ -27,15 +27,23 @@ export const NOT_CLEAR = "我沒聽清楚。";
 export type Verdict = "agree" | "disagree" | "unclear";
 
 // Check 不同意 first: 「不要」 contains 「要」, 「不好」 contains 「好」. A mixed answer is 不同意.
-const DISAGREE = /不要|不行|不可以|不用|不好|不對|不是|不同意|不送|先不|別|取消|算了|停|^不$|^no|^nope/;
-const AGREE = /好|可以|^對|^是|同意|確定|沒問題|^行|^要|送出|^ok|^okay|^yes/; // not 「嗯」: it is often a pause, not a yes
+// Chinese and English answers always both count, whatever the 夥伴語言.
+const DISAGREE = /不要|不行|不可以|不用|不好|不對|不是|不同意|不送|先不|別|取消|算了|停|^不$/;
+const AGREE = /好|可以|^對|^是|同意|確定|沒問題|^行|^要|送出/; // not 「嗯」: it is often a pause, not a yes
+// English is matched by whole words, so 「no」 in 「know」 does not count.
+const EN_DISAGREE = /\b(no|nope|don'?t|not now)\b/;
+const EN_AGREE = /\b(yes|sure|ok|okay|go ahead)\b/;
+
+/** Lower case, with each run of punctuation and space made one space. The apostrophe stays: 「Don’t!」 → 「don't」. */
+const words = (s: string) => s.toLowerCase().replace(/[’‘`]/g, "'").replace(/[^\p{L}\p{N}']+/gu, " ").trim();
 
 /** Read a spoken answer to a 確認點. Anything not clearly yes or no is `unclear`: the 夥伴 does not guess. */
 export function classifyAnswer(text: string): Verdict {
   const s = strip(text);
   if (!s) return "unclear";
-  if (DISAGREE.test(s)) return "disagree";
-  if (AGREE.test(s)) return "agree";
+  const w = words(text);
+  if (DISAGREE.test(s) || EN_DISAGREE.test(w)) return "disagree";
+  if (AGREE.test(s) || EN_AGREE.test(w)) return "agree";
   return "unclear";
 }
 

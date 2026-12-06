@@ -4,6 +4,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { PermissionOptionKind } from "../core/permissions";
 import type { AgentPort, AgentProgress } from "../core/ports";
+import { buddyText } from "../core/text";
 
 /** An MCP server for session/new, in the ACP shape. */
 export type McpServer =
@@ -42,7 +43,7 @@ const AUTH_REQUIRED = -32000;
 const HIDDEN_TOOLS = new Set(["ToolSearch"]);
 
 /** The result when the model says nothing after its last tool call. */
-export const EMPTY_RESULT = "完成了。";
+export const EMPTY_RESULT = buddyText().emptyResult;
 
 /**
  * The last line of the text that is Chinese: it has more Chinese characters than English words.
@@ -107,7 +108,7 @@ export class AcpAgent implements AgentPort {
    * Resolves with the result: the last Chinese line after the last tool call, or 「完成了。」 when there is none.
    */
   async prompt(text: string, progress: AgentProgress): Promise<string> {
-    if (!this.sessionId) throw new Error("Claude Code 還沒準備好");
+    if (!this.sessionId) throw new Error(buddyText().claudeCodeNotReady);
     const turn: Turn = { text: "", progress };
     this.turn = turn;
     try {
@@ -154,8 +155,8 @@ export class AcpAgent implements AgentPort {
       for (const p of this.pending.values()) p.reject(err);
       this.pending.clear();
     };
-    child.on("error", (err) => fail(new Error(`Claude Code 無法啟動：${err.message}`)));
-    child.on("exit", (code) => fail(new Error(`Claude Code 已結束（代碼 ${code}）`)));
+    child.on("error", (err) => fail(new Error(buddyText().claudeCodeCannotStart(err.message))));
+    child.on("exit", (code) => fail(new Error(buddyText().claudeCodeExited(code))));
   }
 
   private onLine(line: string) {
@@ -176,7 +177,7 @@ export class AcpAgent implements AgentPort {
     if (!p) return;
     this.pending.delete(msg.id);
     if (!msg.error) return p.resolve(msg.result);
-    if (msg.error.code === AUTH_REQUIRED) p.reject(new Error("Claude 還沒登入。請在終端機執行 claude 並登入一次。"));
+    if (msg.error.code === AUTH_REQUIRED) p.reject(new Error(buddyText().notLoggedIn));
     else p.reject(new Error(msg.error.message));
   }
 
@@ -213,7 +214,7 @@ export class AcpAgent implements AgentPort {
   }
 
   private request(method: string, params: unknown): Promise<any> {
-    if (!this.child) return Promise.reject(this.exitError ?? new Error("Claude Code 沒有在執行"));
+    if (!this.child) return Promise.reject(this.exitError ?? new Error(buddyText().claudeCodeNotRunning));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
