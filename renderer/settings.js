@@ -1,4 +1,4 @@
-// The text of this window comes from the main process, in the 夥伴語言 (src/core/text.ts).
+// The text of this window comes from the main process (src/core/text.ts).
 // It is set before the first load below; the event handlers run later.
 let T = null;
 /** `{name}` in a text → the value. */
@@ -91,29 +91,17 @@ function showHeardWords(words) {
   $("endNewLine").value = words.endPhrases.newLine.join(", ");
   $("endClear").value = words.endPhrases.clear.join(", ");
 }
-/** The last save: null before it, "saved", or the fields that were not saved. The 夥伴語言 change shows it again. */
-let heardWordsLast = null;
-function showHeardWordsResult(r) {
-  $("heardWordsResult").textContent = r.ok ? T.heardWordsSaved : r.error;
-  $("heardWordsResult").className = r.ok ? "" : "error";
-}
 $("saveHeardWords").addEventListener("click", async () => {
-  const fields = {
+  const r = await window.buddy.setHeardWords({
     callWords: $("callWords").value,
     send: $("endSend").value,
     newLine: $("endNewLine").value,
     clear: $("endClear").value,
-  };
-  const r = await window.buddy.setHeardWords(fields);
+  });
   if (r.ok) showHeardWords(r.words);
-  heardWordsLast = r.ok ? "saved" : fields;
-  showHeardWordsResult(r);
+  $("heardWordsResult").textContent = r.ok ? T.heardWordsSaved : r.error;
+  $("heardWordsResult").className = r.ok ? "" : "error";
 });
-/** Show the result of the last save in the new 夥伴語言. Fields that were not saved fail again, so nothing is saved. */
-async function refreshHeardWordsResult() {
-  if (heardWordsLast === null) return;
-  showHeardWordsResult(heardWordsLast === "saved" ? { ok: true } : await window.buddy.setHeardWords(heardWordsLast));
-}
 // ---- 捷徑清單 ----
 function shortcutRow(s = { name: "", target: "" }) {
   const row = el("div", "shortcut", "");
@@ -137,7 +125,7 @@ $("saveShortcuts").addEventListener("click", async () => {
 });
 
 // ---- 指令紀錄 ----
-const time = (ms) => new Date(ms).toLocaleTimeString(T.timeLocale, { hour12: false });
+const time = (ms) => new Date(ms).toLocaleTimeString("zh-TW", { hour12: false });
 const secs = (from, to) => fill(T.seconds, { seconds: ((to - from) / 1000).toFixed(1) });
 const el = (tag, className, text) => Object.assign(document.createElement(tag), { className, textContent: text });
 
@@ -194,25 +182,18 @@ $("voiceReplies").addEventListener("change", async (e) => showLook(await window.
 window.buddy.onSettingsChanged((s) => T && showLook(s));
 
 // ---- 夥伴語言 ----
-// The text of this window follows the 夥伴語言 at once. The typed fields keep what the teacher typed.
+// It changes only 聽寫 and what Claude Code says. The text of this window stays 繁體中文.
 $("language").addEventListener("change", async (e) => {
   $("language").value = await window.buddy.setLanguage(e.target.value);
-  showText(await window.buddy.getText());
-  showSource();
-  showKey();
-  refreshHeardWordsResult();
-  window.buddy.getPermissions().then(showPermissions);
-  window.buddy.getLook().then(showLook);
 });
 
 function showText(text) {
-  T = text.settings;
-  document.documentElement.lang = text.lang;
+  T = text;
   for (const e of document.querySelectorAll("[data-text]")) e.textContent = T.html[e.dataset.text];
 }
 
 // ---- 開始：先拿到文字，再讀設定 ----
-window.buddy.getText().then((text) => {
+window.buddy.getSettingsText().then((text) => {
   showText(text);
   showSource();
   showKey();

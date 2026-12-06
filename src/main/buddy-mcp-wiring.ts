@@ -2,7 +2,7 @@
 // main.ts passes ask_teacher (#7) as `moreTools`.
 import { app, ipcMain } from "electron";
 import { commandNote } from "../core/command-note";
-import type { BuddyLanguage } from "../core/text";
+import type { BuddyLanguage } from "../core/language";
 import { startBuddyMcp, type BuddyMcp, type BuddyTool } from "./buddy-mcp";
 import { createDeskActions } from "./desk-actions";
 import { windowsDeskSystem } from "./desk-system";

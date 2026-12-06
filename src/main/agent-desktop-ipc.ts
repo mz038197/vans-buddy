@@ -7,7 +7,6 @@ export function wireAgentDesktop(settings: SettingsStore): AgentDesktop {
   const desktop = new AgentDesktop({
     exe: findAgentDesktop(),
     overlay: () => settings.load().cursorOverlay,
-    language: settings.language,
   });
 
   // End the agent-desktop session before the app exits, so the cursor overlay goes away.

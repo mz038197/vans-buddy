@@ -143,8 +143,3 @@ test("指令 port：找不到 agent-desktop 程式時，說明原因", async () 
   const desktop = new AgentDesktop({ exe: null, run: fakeRunner().run, overlay: () => true });
   await assert.rejects(desktop.command(["list-windows"]), /找不到 agent-desktop/);
 });
-
-test("夥伴語言是 English 時，找不到 agent-desktop 的原因是英文", async () => {
-  const desktop = new AgentDesktop({ exe: null, run: fakeRunner().run, overlay: () => true, language: () => "en" });
-  await assert.rejects(desktop.prepare(), /Cannot find agent-desktop/);
-});

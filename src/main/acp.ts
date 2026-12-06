@@ -4,7 +4,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { PermissionOptionKind } from "../core/permissions";
 import type { AgentPort, AgentProgress } from "../core/ports";
-import { buddyText, DEFAULT_LANGUAGE, type BuddyLanguage, type BuddyText } from "../core/text";
+import { TEXT } from "../core/text";
+import { DEFAULT_LANGUAGE, type BuddyLanguage } from "../core/language";
 
 /** An MCP server for session/new, in the ACP shape. */
 export type McpServer =
@@ -33,8 +34,6 @@ export interface AcpAgentOptions {
   promptContext?: (text: string, language: BuddyLanguage) => string | null;
   /** Answers session/request_permission. Default: allow once (權限開關 default: all on). */
   onPermission?: PermissionHandler;
-  /** The 夥伴語言 of the error messages and of the empty result. Default 繁體中文. */
-  language?: () => BuddyLanguage;
   /** Called with the id of each new session (a new 對話): at start() and at newConversation(). */
   onSession?: (sessionId: string) => void;
 }
@@ -75,11 +74,6 @@ export class AcpAgent implements AgentPort {
 
   constructor(private readonly opts: AcpAgentOptions) {}
 
-  /** The 夥伴's own text: in the 夥伴語言 of the running 指令, or else in the current 夥伴語言. */
-  private get text(): BuddyText {
-    return buddyText(this.turn?.language ?? this.opts.language?.());
-  }
-
   /** Start the adapter and open a new session. Each start of the 夥伴 is a new 對話. */
   async start(): Promise<void> {
     if (!this.child) this.spawnAdapter();
@@ -111,19 +105,19 @@ export class AcpAgent implements AgentPort {
   }
 
   /**
-   * Send one 指令 in the 夥伴語言 `language` (default: the current one). The last line in that language before a tool call
+   * Send one 指令 in the 夥伴語言 `language` (default: 繁體中文). The last line in that language before a tool call
    * is a 旁白: it goes to progress.onNarration when the tool call arrives.
-   * Resolves with the result: the last line in that language after the last tool call, or the empty result (「完成了。」) when there is none.
+   * Resolves with the result: the last line in that language after the last tool call, or "" when there is none.
    */
-  async prompt(text: string, progress: AgentProgress, language: BuddyLanguage = this.opts.language?.() ?? DEFAULT_LANGUAGE): Promise<string> {
-    if (!this.sessionId) throw new Error(buddyText(language).claudeCodeNotReady);
+  async prompt(text: string, progress: AgentProgress, language: BuddyLanguage = DEFAULT_LANGUAGE): Promise<string> {
+    if (!this.sessionId) throw new Error(TEXT.claudeCodeNotReady);
     const turn: Turn = { text: "", progress, language };
     this.turn = turn;
     try {
       const note = this.opts.promptContext?.(text, language);
       const prompt = [{ type: "text", text }, ...(note ? [{ type: "text", text: note }] : [])];
       await this.request("session/prompt", { sessionId: this.sessionId, prompt });
-      return lastLineIn(turn.text, language) || buddyText(language).emptyResult;
+      return lastLineIn(turn.text, language);
     } finally {
       if (this.turn === turn) this.turn = null;
     }
@@ -163,8 +157,8 @@ export class AcpAgent implements AgentPort {
       for (const p of this.pending.values()) p.reject(err);
       this.pending.clear();
     };
-    child.on("error", (err) => fail(new Error(this.text.claudeCodeCannotStart(err.message))));
-    child.on("exit", (code) => fail(new Error(this.text.claudeCodeExited(code))));
+    child.on("error", (err) => fail(new Error(TEXT.claudeCodeCannotStart(err.message))));
+    child.on("exit", (code) => fail(new Error(TEXT.claudeCodeExited(code))));
   }
 
   private onLine(line: string) {
@@ -185,7 +179,7 @@ export class AcpAgent implements AgentPort {
     if (!p) return;
     this.pending.delete(msg.id);
     if (!msg.error) return p.resolve(msg.result);
-    if (msg.error.code === AUTH_REQUIRED) p.reject(new Error(this.text.notLoggedIn));
+    if (msg.error.code === AUTH_REQUIRED) p.reject(new Error(TEXT.notLoggedIn));
     else p.reject(new Error(msg.error.message));
   }
 
@@ -222,7 +216,7 @@ export class AcpAgent implements AgentPort {
   }
 
   private request(method: string, params: unknown): Promise<any> {
-    if (!this.child) return Promise.reject(this.exitError ?? new Error(this.text.claudeCodeNotRunning));
+    if (!this.child) return Promise.reject(this.exitError ?? new Error(TEXT.claudeCodeNotRunning));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });

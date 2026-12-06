@@ -92,7 +92,8 @@ test("確認點的問題不受隱私模式與語音開關影響：照常顯示�
   const q = "要送出這份報名表嗎？";
   for (const privacyMode of [false, true]) {
     for (const voiceReplies of [false, true]) {
-      assert.deepEqual(present("question", q, { privacyMode, voiceReplies }), { bubble: q, speak: q });
+      const asked = { text: q, language: "zh-TW" } as const;
+      assert.deepEqual(present("question", asked, { privacyMode, voiceReplies }), { bubble: q, speak: [asked] });
     }
   }
 });

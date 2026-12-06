@@ -1,6 +1,6 @@
 // 權限開關: which kinds of work the 夥伴 may do without asking the teacher.
 
-import { buddyText, type BuddyText } from "./text";
+import { TEXT } from "./text";
 
 /** One 權限開關 for each kind of work. `true` = on (no limit). */
 export interface PermissionSwitches {
@@ -21,13 +21,11 @@ export type PermissionSwitch = keyof PermissionSwitches;
 /** The switches in the order of the settings window. */
 const SWITCH_ORDER: PermissionSwitch[] = ["commands", "files", "desktop", "browser", "web"];
 
-/** The switches in the order of the settings window, with the teacher's names in a 夥伴語言. */
-export function permissionSwitches(text: BuddyText = buddyText()): { name: PermissionSwitch; label: string }[] {
-  return SWITCH_ORDER.map((name) => ({ name, label: text.permissionLabels[name] }));
-}
-
-/** The switches with the teacher's names in the default 夥伴語言. */
-export const PERMISSION_SWITCHES = permissionSwitches();
+/** The switches in the order of the settings window, with the teacher's names. */
+export const PERMISSION_SWITCHES: { name: PermissionSwitch; label: string }[] = SWITCH_ORDER.map((name) => ({
+  name,
+  label: TEXT.permissionLabels[name],
+}));
 
 /** All switches on: no limit. */
 export const DEFAULT_PERMISSION_SWITCHES: PermissionSwitches = {
@@ -84,10 +82,10 @@ export interface PermissionAsk {
 }
 
 /** The 確認點 question for a permission request. It names the switch the teacher knows. */
-export function permissionQuestion(ask: PermissionAsk, text: BuddyText = buddyText()): string {
+export function permissionQuestion(ask: PermissionAsk): string {
   const name = ask.tool ? switchForTool(ask.tool) : null;
-  const label = name ? shortLabel(text.permissionLabels[name]) : ask.title || ask.tool || text.unknownTool;
-  return text.permissionQuestion(label);
+  const label = name ? shortLabel(TEXT.permissionLabels[name]) : ask.title || ask.tool || TEXT.unknownTool;
+  return TEXT.permissionQuestion(label);
 }
 
 /** The label without the part in brackets: 「執行指令（Bash、PowerShell）」 → 「執行指令」. */

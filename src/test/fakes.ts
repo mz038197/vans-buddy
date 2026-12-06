@@ -1,6 +1,6 @@
-import type { AgentProgress, BuddyPorts, BuddyState, Clock, MicrophoneEvents, OpenWindow, TranscribeRequest } from "../core/ports";
+import type { AgentProgress, BuddyPorts, BuddyState, Clock, MicrophoneEvents, OpenWindow, Sentence, TranscribeRequest } from "../core/ports";
 import type { PasteEnd } from "../core/heard";
-import type { BuddyLanguage } from "../core/text";
+import type { BuddyLanguage } from "../core/language";
 
 /** A clock that only moves when the test calls advance(). */
 export class FakeClock implements Clock {
@@ -40,7 +40,6 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
   // Default agent: an echo that replies at once, so tests about listening and transcription stay simple.
   const agent = opts.agent ?? new FakeAgent((text) => text);
   const speech = new FakeSpeech();
-  const spoken = speech.spoken;
   const permissionRules: string[][] = [];
   const microphone: MicrophoneEvents = { ready: () => current?.ready(), failed: () => current?.failed() };
   let current: MicrophoneEvents | null = null;
@@ -88,25 +87,30 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
   };
   /** What the teacher says in the next listening. */
   const say = (text: string) => void (opts.transcript = text);
-  return { ports, clock, log, view, transcribeCalls, agent, spoken, speech, permissionRules, microphone, pasted, pasteEnds, logLines, say };
+  return { ports, clock, log, view, transcribeCalls, agent, get spoken() { return speech.spoken; }, speech, permissionRules, microphone, pasted, pasteEnds, logLines, say };
 }
 
 /**
  * The page voice. One sentence sounds at a time. `now` is what the teacher hears now.
  * `log` keeps "speak:<text>" and "stop" in order. end() lets the current sentence end by itself.
+ * `said` keeps each sentence with its language; `spoken` is only their text.
  */
 export class FakeSpeech {
-  spoken: string[] = [];
+  said: Sentence[] = [];
   log: string[] = [];
   now: string | null = null;
   private ended: (() => void) | null = null;
 
-  speak(text: string): Promise<void> {
+  speak(sentence: Sentence): Promise<void> {
+    const { text } = sentence;
     this.silence();
-    this.spoken.push(text);
+    this.said.push(sentence);
     this.log.push(`speak:${text}`);
     this.now = text;
     return new Promise((resolve) => (this.ended = resolve));
+  }
+  get spoken(): string[] {
+    return this.said.map((s) => s.text);
   }
   stop(): void {
     this.log.push("stop");

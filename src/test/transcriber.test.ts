@@ -68,8 +68,8 @@ test("buddy.log：回答和插話的轉錄記開始、結束與失敗原因；�
   assert.match(lines[1]!, /^transcribe failed \d+ms: 連線逾時$/);
 });
 
-test("夥伴語言是 English 時，沒有 API Key 的錯誤訊息是英文", async () => {
+test("夥伴語言是 English 時，沒有 API Key 的錯誤訊息仍是繁體中文", async () => {
   const f = fakeFetch({ status: 200, body: { text: "x" } });
   const t = new RouterTranscriber({ baseUrl: "https://router.test", apiKey: () => null, fetch: f.fetch });
-  await assert.rejects(t.transcribe({ audio: new Uint8Array([1]), mime: "audio/webm", prompt: "", language: "en" }), /^Error: No API key/);
+  await assert.rejects(t.transcribe({ audio: new Uint8Array([1]), mime: "audio/webm", prompt: "", language: "en" }), /^Error: 沒有 API Key/);
 });

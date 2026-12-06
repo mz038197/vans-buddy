@@ -1,5 +1,6 @@
 import type { TranscribeRequest } from "../core/ports";
-import { buddyText, type BuddyLanguage } from "../core/text";
+import { TEXT } from "../core/text";
+import type { BuddyLanguage } from "../core/language";
 import { timed, type Log } from "./log";
 
 export const ROUTER_BASE_URL = "https://ai.vanscoding.com";
@@ -34,7 +35,7 @@ export class RouterTranscriber {
 
   async transcribe(req: TranscribeRequest): Promise<string> {
     const key = this.options.apiKey();
-    if (!key) throw new Error(buddyText(req.language).noApiKey);
+    if (!key) throw new Error(TEXT.noApiKey);
     const form = new FormData();
     form.append("file", new Blob([req.audio], { type: req.mime }), `audio.${extensionFor(req.mime)}`);
     form.append("model", TRANSCRIBE_MODEL);
@@ -53,10 +54,10 @@ export class RouterTranscriber {
       });
       body = await res.text();
     } catch (err) {
-      if (signal.aborted) throw new Error(buddyText(req.language).routerTimeout(Math.round(limit / 1000)));
+      if (signal.aborted) throw new Error(TEXT.routerTimeout(Math.round(limit / 1000)));
       throw err;
     }
-    if (!res.ok) throw new Error(buddyText(req.language).routerStatus(res.status, body.slice(0, 200)));
+    if (!res.ok) throw new Error(TEXT.routerStatus(res.status, body.slice(0, 200)));
     return String((JSON.parse(body) as { text?: unknown }).text ?? "").trim();
   }
 }

@@ -2,7 +2,7 @@
 // the 夥伴語言 rule, then the 捷徑清單 note when the 指令 names a shortcut.
 // The CLAUDE.md rules stay in Chinese and tell Claude Code to follow this rule (VC-70).
 import { shortcutHint, type Shortcut } from "./shortcuts";
-import type { BuddyLanguage } from "./text";
+import type { BuddyLanguage } from "./language";
 
 const LANGUAGE_RULES: Record<BuddyLanguage, string> = {
   "zh-TW": "（夥伴語言：繁體中文。這個指令的回覆、旁白和問題都只用台灣的繁體中文，用台灣的說法，不要用簡體字。）",

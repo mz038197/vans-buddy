@@ -1,4 +1,4 @@
-import type { BuddyPorts, BuddyState, OpenWindow } from "./ports";
+import type { BuddyPorts, BuddyState, OpenWindow, Sentence } from "./ports";
 import { CommandHistory, type CommandRecord } from "./history";
 import { transcriptionPrompt } from "./vocabulary";
 import { DEFAULT_HEARD_WORDS, sortHeard, withoutCallWord, type HeardWords } from "./heard";
@@ -13,7 +13,8 @@ import {
 import { ANSWER_TIMEOUT_MS, classifyAnswer, NOT_CLEAR, type TeacherAnswer, type TeacherQuestion } from "./teacher-question";
 import { classifyInterrupt, isNewConversation } from "./interrupt";
 import { VoiceQueue } from "./voice";
-import { buddyText, DEFAULT_LANGUAGE, type BuddyLanguage, type BuddyText } from "./text";
+import { ownSentence, TEXT } from "./text";
+import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
 
 /** The 指令 that Claude Code works on now. */
 interface RunningCommand {
@@ -28,14 +29,19 @@ interface RunningCommand {
   narration: string | null;
   /** What the teacher said last for this 指令: the 指令 itself, or the last answer to a question. */
   teacherWords: string;
-  /** The 夥伴's own text in the 夥伴語言 that the 指令 started with. A change during the 指令 applies to the next one. */
-  text: BuddyText;
+  /** The 夥伴語言 that the 指令 started with. A change during the 指令 applies to the next one. */
+  language: BuddyLanguage;
+}
+
+/** A question and the language that it is in: 繁體中文 for the 夥伴's own questions, the 夥伴語言 of the 指令 for Claude Code's. */
+interface AskedQuestion {
+  question: TeacherQuestion;
+  language: BuddyLanguage;
+  resolve(answer: TeacherAnswer): void;
 }
 
 /** The question that waits for the teacher (確認中). */
-interface OpenQuestion {
-  question: TeacherQuestion;
-  resolve(answer: TeacherAnswer): void;
+interface OpenQuestion extends AskedQuestion {
   timer: unknown;
   /** The state to go back to after the answer. */
   after: BuddyState;
@@ -91,12 +97,8 @@ export const NARRATION_MS = 60_000;
  */
 export class Buddy {
   private state: BuddyState = "idle";
-  /** The 夥伴語言 of the next listening, and of the 夥伴's own text. */
+  /** The 夥伴語言 of the next listening and the next 指令. The 夥伴's own text is always 繁體中文 (TEXT). */
   private language: BuddyLanguage = DEFAULT_LANGUAGE;
-  /** The 夥伴's own text in the 夥伴語言. */
-  private get text(): BuddyText {
-    return buddyText(this.language);
-  }
   /** The last listening. The microphone events of an older listening do nothing. */
   private listening: Listening = { micReadyAt: null, micFailed: false, language: DEFAULT_LANGUAGE };
   /** How long the last listening recorded: from the open microphone to the end. 0 when it never opened. */
@@ -108,7 +110,7 @@ export class Buddy {
   private readonly commands = new CommandHistory();
   private output: OutputOptions = { ...DEFAULT_OUTPUT };
   private asking: OpenQuestion | null = null;
-  private waitingQuestions: { question: TeacherQuestion; resolve(answer: TeacherAnswer): void }[] = [];
+  private waitingQuestions: AskedQuestion[] = [];
   /** The current listening is the answer to a question, not a new 指令. */
   private answering = false;
   private afterAnswer: BuddyState = "idle";
@@ -228,7 +230,7 @@ export class Buddy {
    * While it works on something, the error waits until it goes back to idle.
    */
   wakeKeyLost(): void {
-    this.keyLost(this.text.wakeKeyLost);
+    this.keyLost(TEXT.wakeKeyLost);
   }
 
   /**
@@ -236,7 +238,7 @@ export class Buddy {
    * and while it works on something, the error waits until it goes back to idle.
    */
   earphoneKeyLost(): void {
-    this.keyLost(this.text.earphoneKeyLost);
+    this.keyLost(TEXT.earphoneKeyLost);
   }
 
   private keyLost(message: string) {
@@ -271,11 +273,11 @@ export class Buddy {
       this.claudeCode = "ready";
       const error = desktopError;
       ended = error
-        ? () => this.showError(this.text.desktopUnavailable(error))
+        ? () => this.showError(TEXT.desktopUnavailable(error))
         : () => this.setState("idle");
     } catch (err) {
       this.claudeCode = "failed";
-      const message = this.text.claudeCodeFailed(reason(err));
+      const message = TEXT.claudeCodeFailed(reason(err));
       ended = () => this.showError(message);
     }
     // A listening from rest runs: the start shows its end after it.
@@ -286,9 +288,10 @@ export class Buddy {
   /**
    * Show a sentence in the bubble and speak it, as 隱私模式 and the voice setting allow.
    * A 確認點 uses kind `question`: it is always shown and spoken.
+   * The 夥伴's own text is 繁體中文 (ownSentence); what Claude Code says is in the 夥伴語言 of the 指令.
    */
-  private tell(kind: MessageKind, text: string, ms = BUBBLE_MS, then?: () => void, words: BuddyText = this.text) {
-    const out = present(kind, text, this.output, words);
+  private tell(kind: MessageKind, said: Sentence | Sentence[], ms = BUBBLE_MS, then?: () => void) {
+    const out = present(kind, said, this.output);
     if (out.bubble !== null) this.showBubble(out.bubble, ms, then);
     else {
       this.hideBubble();
@@ -299,9 +302,10 @@ export class Buddy {
         }, ms);
       }
     }
-    if (out.speak === null) return;
-    if (kind === "narration") this.voice.narrate(out.speak);
-    else this.voice.say(out.speak);
+    for (const sentence of out.speak) {
+      if (kind === "narration") this.voice.narrate(sentence);
+      else this.voice.say(sentence);
+    }
   }
 
   /** Send one 指令 to Claude Code, then show and speak the reply. 開新對話 never goes to Claude Code. */
@@ -311,7 +315,7 @@ export class Buddy {
     const language = this.language; // A 指令 keeps the 夥伴語言 it started with.
     const record = this.commands.begin(text, clock.now());
     const current: RunningCommand = {
-      record, cancelled: false, next: null, quiet: false, narration: null, teacherWords: text, text: buddyText(language),
+      record, cancelled: false, next: null, quiet: false, narration: null, teacherWords: text, language,
     };
     this.current = current;
     this.setState("processing");
@@ -331,9 +335,9 @@ export class Buddy {
     }
     record.finishedAt = clock.now();
     if (this.current === current) this.current = null;
-    if (current.cancelled) record.error = current.text.cancelled;
+    if (current.cancelled) record.error = TEXT.cancelled;
     else if (failure !== null) record.error = failure;
-    else record.result = reply;
+    else record.result = reply || TEXT.emptyResult;
     return this.commandEnded(current, reply, failure);
   }
 
@@ -342,7 +346,7 @@ export class Buddy {
     if (current.cancelled) {
       if (current.next !== null) return this.runCommand(current.next);
       if (current.quiet) return;
-      this.tell("notice", current.text.stopped, BUBBLE_MS, undefined, current.text);
+      this.tell("notice", ownSentence(TEXT.stopped));
       this.setState("idle");
       return;
     }
@@ -350,9 +354,10 @@ export class Buddy {
     if (this.interrupting || this.state !== "processing") return this.commandEndedMeanwhile();
     if (failure !== null) {
       this.voice.stop();
-      return this.showError(current.text.claudeCodeError(failure), "error", current.text);
+      return this.showError(TEXT.claudeCodeError(failure));
     }
-    this.tell("result", reply, BUBBLE_MS, undefined, current.text);
+    // Claude Code said nothing after its last tool call: the 夥伴 says its own 「完成了。」.
+    this.tell("result", reply ? { text: reply, language: current.language } : ownSentence(TEXT.emptyResult));
     this.setState("idle");
   }
 
@@ -376,7 +381,7 @@ export class Buddy {
     current.narration = text;
     if (current.cancelled || this.current !== current) return;
     if (this.teacherFirst() || this.state !== "processing") return;
-    this.tell("narration", text, NARRATION_MS, undefined, current.text);
+    this.tell("narration", { text, language: current.language }, NARRATION_MS);
   }
 
   /**
@@ -386,8 +391,8 @@ export class Buddy {
   private showWork(current: RunningCommand) {
     const before = current.narration === null;
     const shown = before
-      ? present("transcript", current.teacherWords, this.output, current.text).bubble
-      : present("narration", current.narration!, this.output, current.text).bubble;
+      ? present("transcript", { text: current.teacherWords, language: current.language }, this.output).bubble
+      : present("narration", { text: current.narration!, language: current.language }, this.output).bubble;
     if (shown === null) this.hideBubble();
     else this.showBubble(shown, before ? null : NARRATION_MS);
   }
@@ -441,7 +446,7 @@ export class Buddy {
     if (verdict === "stop") return this.cancelCommand(current, null);
     this.resume("processing");
     if (verdict === "continue") return this.resumeQuestions();
-    const answer = await this.askTeacher({ question: this.text.switchQuestion, kind: "confirm" });
+    const answer = await this.ask({ question: TEXT.switchQuestion, kind: "confirm" }, DEFAULT_LANGUAGE);
     if (answer.kind !== "agree") return;
     if (this.current === current) this.cancelCommand(current, text);
     else if (!this.current && this.state === "idle") await this.runCommand(text);
@@ -474,7 +479,7 @@ export class Buddy {
    * The 夥伴 does it itself: a running 指令 and an open question end, and Claude Code gets a new session.
    */
   async newConversation(): Promise<void> {
-    if (this.state === "starting") return this.tell("notice", this.text.stillStarting);
+    if (this.state === "starting") return this.tell("notice", ownSentence(TEXT.stillStarting));
     if (this.state === "listening" || this.hearing) return; // the teacher speaks now: that comes first
     this.voice.stop();
     this.cancelQuestions();
@@ -490,10 +495,10 @@ export class Buddy {
     try {
       await this.ports.agent.newConversation();
     } catch (err) {
-      this.showError(this.text.newConversationFailed(reason(err)));
+      this.showError(TEXT.newConversationFailed(reason(err)));
       return;
     }
-    this.tell("notice", this.text.newConversationDone);
+    this.tell("notice", ownSentence(TEXT.newConversationDone));
     this.setState("idle");
   }
 
@@ -503,8 +508,13 @@ export class Buddy {
    * No answer in 60 s is 不同意. One question at a time: a second question waits for the first.
    */
   askTeacher(question: TeacherQuestion): Promise<TeacherAnswer> {
+    return this.ask(question, this.current?.language ?? this.language);
+  }
+
+  /** Ask a question in `language`. One question at a time: a second question waits for the first. */
+  private ask(question: TeacherQuestion, language: BuddyLanguage): Promise<TeacherAnswer> {
     return new Promise((resolve) => {
-      this.waitingQuestions.push({ question, resolve });
+      this.waitingQuestions.push({ question, language, resolve });
       // While the teacher speaks to the 夥伴 (插話), the question waits for that first.
       if (!this.asking && !this.teacherFirst()) this.nextQuestion();
     });
@@ -516,7 +526,7 @@ export class Buddy {
    * Resolves with the chosen option id, or null when the request has no such option.
    */
   async permissionRequest(ask: PermissionAsk): Promise<string | null> {
-    const answer = await this.askTeacher({ question: permissionQuestion(ask, this.text), kind: "confirm", signal: ask.signal });
+    const answer = await this.ask({ question: permissionQuestion(ask), kind: "confirm", signal: ask.signal }, DEFAULT_LANGUAGE);
     const kind = answer.kind === "agree" ? "allow_once" : "reject_once";
     return ask.options.find((o) => o.kind === kind)?.optionId ?? null;
   }
@@ -524,7 +534,7 @@ export class Buddy {
   private nextQuestion() {
     const next = this.waitingQuestions.shift();
     if (!next) return;
-    const { question, resolve } = next;
+    const { question, language, resolve } = next;
     if (question.signal?.aborted) {
       resolve({ kind: "disagree", reason: "cancelled" });
       this.nextQuestion();
@@ -532,17 +542,22 @@ export class Buddy {
     }
     const busy = this.state === "processing" || this.state === "listening" || this.state === "confirming";
     const onAbort = () => this.endQuestion({ kind: "disagree", reason: "cancelled" });
-    this.asking = { question, resolve, timer: null, after: busy ? "processing" : "idle", onAbort };
+    this.asking = { question, language, resolve, timer: null, after: busy ? "processing" : "idle", onAbort };
     question.signal?.addEventListener("abort", onAbort, { once: true });
-    this.poseQuestion(question.question);
+    this.poseQuestion();
   }
 
-  /** Show and speak the question (always, also in 隱私模式), then wait up to 60 s. */
-  private poseQuestion(text: string) {
+  /**
+   * Show and speak the open question (always, also in 隱私模式), then wait up to 60 s.
+   * `again`: the 夥伴 did not understand the answer, so 「我沒聽清楚。」 comes first. It is the 夥伴's own text:
+   * in a question of another language, the voice speaks it as a 繁體中文 sentence of its own (present).
+   */
+  private poseQuestion(again = false) {
     const open = this.asking;
     if (!open) return;
     this.setState("confirming");
-    this.tell("question", text, ANSWER_TIMEOUT_MS);
+    const asked: Sentence = { text: open.question.question, language: open.language };
+    this.tell("question", again ? [ownSentence(NOT_CLEAR), asked] : asked, ANSWER_TIMEOUT_MS);
     open.timer = this.ports.clock.setTimeout(() => {
       open.timer = null;
       this.endQuestion({ kind: "disagree", reason: "timeout" });
@@ -576,7 +591,7 @@ export class Buddy {
     if (verdict === "agree") this.endQuestion({ kind: "agree" });
     else if (verdict === "disagree") this.endQuestion({ kind: "disagree", reason: "said" });
     else if (verdict === "reply") this.endQuestion({ kind: "reply", text });
-    else this.poseQuestion(NOT_CLEAR + open.question.question); // ask again, do not guess
+    else this.poseQuestion(true); // ask again, do not guess
   }
 
   /** The heard text without a 呼叫詞 at its start (插話, 確認點), or the text as heard when it has none. */
@@ -640,7 +655,7 @@ export class Buddy {
     const end = this.endHearing();
     if (this.claudeCode === "starting") {
       this.setState("starting");
-      return this.tell("notice", this.text.stillStarting);
+      return this.tell("notice", ownSentence(TEXT.stillStarting));
     }
     if (end && this.claudeCode === "failed") return end();
     return this.runCommand(text);
@@ -745,9 +760,9 @@ export class Buddy {
   }
 
   /** 出錯. An error from outside uses kind `error`; a fixed sentence of the 夥伴 itself (`notice`) is also spoken. */
-  private showError(message: string, kind: "error" | "notice" = "error", words: BuddyText = this.text) {
+  private showError(message: string, kind: "error" | "notice" = "error") {
     this.setState("error");
-    this.tell(kind, message, ERROR_MS, () => this.setState("idle"), words);
+    this.tell(kind, ownSentence(message), ERROR_MS, () => this.setState("idle"));
   }
 
   /** Show the bubble. It hides itself after `ms`; with null it stays until the next bubble. */

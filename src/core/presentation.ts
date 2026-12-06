@@ -1,4 +1,5 @@
-import { buddyText, type BuddyText } from "./text";
+import type { Sentence } from "./ports";
+import { ownSentence, TEXT } from "./text";
 
 /** What the teacher chose for the 夥伴's bubble and voice. Comes from the settings JSON. */
 export interface OutputOptions {
@@ -22,29 +23,48 @@ export const DEFAULT_OUTPUT: OutputOptions = { privacyMode: false, voiceReplies:
  */
 export type MessageKind = "transcript" | "result" | "error" | "notice" | "question" | "narration";
 
-/** What the bubble shows and what the voice says. `null` means nothing. */
+/** What the bubble shows and what the voice says, sentence by sentence. `null` and `[]` mean nothing. */
 export interface Presentation {
   bubble: string | null;
-  speak: string | null;
+  speak: Sentence[];
 }
 
-/** The one place that decides how 隱私模式 and the voice setting change an output. `words` gives the words of 隱私模式. */
-export function present(kind: MessageKind, text: string, options: OutputOptions, words: BuddyText = buddyText()): Presentation {
-  const voice = (s: string) => (options.voiceReplies ? s : null);
+/**
+ * The one place that decides how 隱私模式 and the voice setting change an output.
+ * `said`: one sentence, or sentences that show as one bubble, each in its own language
+ * (for example 「我沒聽清楚。」 before a question in English). The voice speaks each language as one sentence.
+ * The words of 隱私模式 are the 夥伴's own text, so they are 繁體中文.
+ */
+export function present(kind: MessageKind, said: Sentence | Sentence[], options: OutputOptions): Presentation {
+  const parts = Array.isArray(said) ? said : [said];
+  const text = parts.map((p) => p.text).join("");
+  const spoken = joinSameLanguage(parts);
+  const voice = (s: Sentence[]) => (options.voiceReplies ? s : []);
   switch (kind) {
     case "question":
-      return { bubble: text, speak: text };
+      return { bubble: text, speak: spoken };
     case "notice":
-      return { bubble: text, speak: voice(text) };
+      return { bubble: text, speak: voice(spoken) };
     case "transcript":
-      return { bubble: options.privacyMode ? null : text, speak: null };
+      return { bubble: options.privacyMode ? null : text, speak: [] };
     case "narration":
-      return options.privacyMode ? { bubble: null, speak: null } : { bubble: text, speak: voice(text) };
-    case "result": {
-      const shown = options.privacyMode ? words.privateDone : text;
-      return { bubble: shown, speak: voice(shown) };
-    }
+      return options.privacyMode ? { bubble: null, speak: [] } : { bubble: text, speak: voice(spoken) };
+    case "result":
+      return options.privacyMode
+        ? { bubble: TEXT.privateDone, speak: voice([ownSentence(TEXT.privateDone)]) }
+        : { bubble: text, speak: voice(spoken) };
     case "error":
-      return { bubble: options.privacyMode ? words.privateFailed : text, speak: null };
+      return { bubble: options.privacyMode ? TEXT.privateFailed : text, speak: [] };
   }
+}
+
+/** Neighbour sentences in the same language become one sentence. */
+function joinSameLanguage(parts: Sentence[]): Sentence[] {
+  const joined: Sentence[] = [];
+  for (const part of parts) {
+    const last = joined[joined.length - 1];
+    if (last && last.language === part.language) joined[joined.length - 1] = { text: last.text + part.text, language: last.language };
+    else joined.push(part);
+  }
+  return joined;
 }
