@@ -5,12 +5,15 @@ const bubble = document.getElementById("bubble");
 let state = "idle";
 
 // ---- text in the 夥伴語言 (src/core/text.ts). buddy.html holds the zh-TW text for the first paint. ----
-window.buddy.getText().then((text) => {
+function showText(text) {
   document.documentElement.lang = text.lang;
   document.title = text.buddy.title;
   img.alt = text.buddy.pictureAlt;
   document.getElementById("badge").textContent = text.buddy.starting;
-});
+}
+window.buddy.getText().then(showText);
+// The teacher changed the 夥伴語言 in the settings window.
+window.buddy.onTextChanged(() => window.buddy.getText().then(showText));
 
 // ---- picture state and bubble ----
 window.buddy.onState((s) => {
