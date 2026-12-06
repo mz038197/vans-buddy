@@ -1,6 +1,7 @@
 // Bridge between the pages (renderer/) and the main process. The pages have no Node access.
 import { contextBridge, ipcRenderer } from "electron";
 import type { HeardWords } from "../core/heard";
+import type { PageText } from "../core/text";
 import type { HeardWordsFields, HeardWordsResult } from "./settings";
 
 type Listener<T> = (value: T) => void;
@@ -27,6 +28,8 @@ contextBridge.exposeInMainWorld("buddy", {
   dragEnd: () => ipcRenderer.send("buddy:drag-end"),
   menu: () => ipcRenderer.send("buddy:menu"),
   spoken: (id: number) => ipcRenderer.send("buddy:spoken", id),
+  // both pages: their text in the 夥伴語言
+  getText: (): Promise<PageText> => ipcRenderer.invoke("text:pages"),
   // settings page
   getKeySource: (): Promise<string> => ipcRenderer.invoke("settings:key-source"),
   getHistory: (): Promise<unknown[]> => ipcRenderer.invoke("settings:history"),

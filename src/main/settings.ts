@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Shortcut } from "../core/shortcuts";
+import { buddyText } from "../core/text";
 import { cleanSwitches, DEFAULT_PERMISSION_SWITCHES, type PermissionSwitch, type PermissionSwitches } from "../core/permissions";
 import { DEFAULT_HEARD_WORDS, END_ACTIONS, endPhrasesOf, type EndAction, type EndPhrases, type HeardWords } from "../core/heard";
 
@@ -124,10 +125,10 @@ export class SettingsStore {
    */
   setHeardWords(fields: HeardWordsFields): HeardWordsResult {
     const callWords = splitWords(fields.callWords);
-    if (callWords.length === 0) return { ok: false, error: "呼叫詞不能是空的，請至少填一個。" };
+    if (callWords.length === 0) return { ok: false, error: buddyText().emptyCallWords };
     const endPhrases = endPhrasesOf((action) => splitWords(fields[action]));
     const twice = wordInTwoLists(endPhrases);
-    if (twice) return { ok: false, error: `「${twice}」放在兩個結尾口令裡，請只放在一個。` };
+    if (twice) return { ok: false, error: buddyText().endPhraseTwice(twice) };
     const words = { callWords, endPhrases };
     this.update({ heardWords: words });
     return { ok: true, words };
@@ -197,7 +198,7 @@ export class ApiKeyStore {
   }
 
   save(key: string): void {
-    if (!this.cipher.isEncryptionAvailable()) throw new Error("這台電腦不能加密儲存金鑰，請改用環境變數 VCR_API_KEY。");
+    if (!this.cipher.isEncryptionAvailable()) throw new Error(buddyText().noEncryption);
     mkdirSync(path.dirname(this.file), { recursive: true });
     writeFileSync(this.file, this.cipher.encryptString(key.trim()));
   }

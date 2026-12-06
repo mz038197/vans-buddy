@@ -1,4 +1,5 @@
 import type { TranscribeRequest } from "../core/ports";
+import { buddyText } from "../core/text";
 import { timed, type Log } from "./log";
 
 export const ROUTER_BASE_URL = "https://ai.vanscoding.com";
@@ -28,7 +29,7 @@ export class RouterTranscriber {
 
   async transcribe(req: TranscribeRequest): Promise<string> {
     const key = this.options.apiKey();
-    if (!key) throw new Error("沒有 API Key。請在設定輸入 Classroom API Key，或設定環境變數 VCR_API_KEY。");
+    if (!key) throw new Error(buddyText().noApiKey);
     const form = new FormData();
     form.append("file", new Blob([req.audio], { type: req.mime }), `audio.${extensionFor(req.mime)}`);
     form.append("model", TRANSCRIBE_MODEL);
@@ -47,10 +48,10 @@ export class RouterTranscriber {
       });
       body = await res.text();
     } catch (err) {
-      if (signal.aborted) throw new Error(`router 逾時：${Math.round(limit / 1000)} 秒沒有回應`);
+      if (signal.aborted) throw new Error(buddyText().routerTimeout(Math.round(limit / 1000)));
       throw err;
     }
-    if (!res.ok) throw new Error(`router 回應 ${res.status}：${body.slice(0, 200)}`);
+    if (!res.ok) throw new Error(buddyText().routerStatus(res.status, body.slice(0, 200)));
     return String((JSON.parse(body) as { text?: unknown }).text ?? "").trim();
   }
 }
