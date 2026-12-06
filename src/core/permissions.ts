@@ -1,5 +1,7 @@
 // 權限開關: which kinds of work the 夥伴 may do without asking the teacher.
 
+import { buddyText, type BuddyText } from "./text";
+
 /** One 權限開關 for each kind of work. `true` = on (no limit). */
 export interface PermissionSwitches {
   /** 執行指令: Bash, PowerShell. */
@@ -16,14 +18,16 @@ export interface PermissionSwitches {
 
 export type PermissionSwitch = keyof PermissionSwitches;
 
-/** The switches in the order of the settings window, with the teacher's names. */
-export const PERMISSION_SWITCHES: { name: PermissionSwitch; label: string }[] = [
-  { name: "commands", label: "執行指令（Bash、PowerShell）" },
-  { name: "files", label: "修改檔案" },
-  { name: "desktop", label: "操作畫面（agent-desktop）" },
-  { name: "browser", label: "瀏覽器（Claude in Chrome、顯示夥伴分頁、加入夥伴分頁）" },
-  { name: "web", label: "上網（網路搜尋、讀取網頁）" },
-];
+/** The switches in the order of the settings window. */
+const SWITCH_ORDER: PermissionSwitch[] = ["commands", "files", "desktop", "browser", "web"];
+
+/** The switches in the order of the settings window, with the teacher's names in a 夥伴語言. */
+export function permissionSwitches(text: BuddyText = buddyText()): { name: PermissionSwitch; label: string }[] {
+  return SWITCH_ORDER.map((name) => ({ name, label: text.permissionLabels[name] }));
+}
+
+/** The switches with the teacher's names in the default 夥伴語言. */
+export const PERMISSION_SWITCHES = permissionSwitches();
 
 /** All switches on: no limit. */
 export const DEFAULT_PERMISSION_SWITCHES: PermissionSwitches = {
@@ -80,15 +84,14 @@ export interface PermissionAsk {
 }
 
 /** The 確認點 question for a permission request. It names the switch the teacher knows. */
-export function permissionQuestion(ask: PermissionAsk): string {
+export function permissionQuestion(ask: PermissionAsk, text: BuddyText = buddyText()): string {
   const name = ask.tool ? switchForTool(ask.tool) : null;
-  const label = name ? shortLabel(name) : ask.title || ask.tool || "這個工具";
-  return `「${label}」被關掉了，要臨時允許一次嗎？`;
+  const label = name ? shortLabel(text.permissionLabels[name]) : ask.title || ask.tool || text.unknownTool;
+  return text.permissionQuestion(label);
 }
 
 /** The label without the part in brackets: 「執行指令（Bash、PowerShell）」 → 「執行指令」. */
-function shortLabel(name: PermissionSwitch): string {
-  const label = PERMISSION_SWITCHES.find((s) => s.name === name)!.label;
+function shortLabel(label: string): string {
   return label.replace(/（.*）$/, "");
 }
 

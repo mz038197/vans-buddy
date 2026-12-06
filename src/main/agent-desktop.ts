@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { McpServer } from "./acp";
+import { buddyText } from "../core/text";
 
 export interface RunResult { code: number | null; stdout: string }
 /** Runs the agent-desktop program once with these arguments. Rejects when the program cannot start. */
@@ -47,12 +48,12 @@ export class AgentDesktop {
   /** Check the program and start the agent-desktop session. Rejects with a reason the teacher can read. */
   async prepare(): Promise<void> {
     this.sessionId = null;
-    if (!this.opts.exe) throw new Error("找不到 agent-desktop 程式，請重新安裝夥伴（npm install）。");
+    if (!this.opts.exe) throw new Error(buddyText().noAgentDesktop);
     await this.call(["status"]);
     const args = ["session", "start", "--name", SESSION_NAME, "--no-trace"];
     if (this.opts.overlay()) args.push("--cursor");
     const data = (await this.call(args)) as { session_id?: unknown } | undefined;
-    if (typeof data?.session_id !== "string") throw new Error("agent-desktop 沒有建立 session。");
+    if (typeof data?.session_id !== "string") throw new Error(buddyText().noDesktopSession);
     this.sessionId = data.session_id;
   }
 
@@ -85,7 +86,7 @@ export class AgentDesktop {
    * It is an arrow property, not a method, so that main.ts can pass `desktop.command` as a function and `this` stays bound.
    */
   command = (args: string[]): Promise<unknown> => {
-    if (!this.opts.exe) return Promise.reject(new Error("找不到 agent-desktop 程式，請重新安裝夥伴（npm install）。"));
+    if (!this.opts.exe) return Promise.reject(new Error(buddyText().noAgentDesktop));
     return this.call(args);
   };
 
@@ -95,7 +96,7 @@ export class AgentDesktop {
     try {
       result = await this.run(this.opts.exe!, args);
     } catch (err) {
-      throw new Error(`agent-desktop 無法啟動：${err instanceof Error ? err.message : String(err)}`);
+      throw new Error(buddyText().agentDesktopCannotStart(err instanceof Error ? err.message : String(err)));
     }
     let envelope: { ok?: boolean; data?: unknown; error?: { code?: string; message?: string } } | null = null;
     try {
@@ -104,8 +105,8 @@ export class AgentDesktop {
       envelope = null;
     }
     if (envelope?.ok) return envelope.data;
-    if (envelope?.error) throw new Error(`agent-desktop 出錯：${envelope.error.message ?? envelope.error.code}`);
-    throw new Error(`agent-desktop 沒有回應（代碼 ${result.code}）`);
+    if (envelope?.error) throw new Error(buddyText().agentDesktopError(String(envelope.error.message ?? envelope.error.code)));
+    throw new Error(buddyText().agentDesktopNoAnswer(result.code));
   }
 }
 

@@ -1,6 +1,8 @@
 // The menu of the 夥伴. The tray and the right click on the picture show the same items.
 // Plain data, so it can be tested without Electron; main.ts passes it to Menu.buildFromTemplate.
 
+import { buddyText, type BuddyText } from "../core/text";
+
 export interface MenuActions {
   openSettings(): void;
   setPrivacyMode(on: boolean): void;
@@ -16,12 +18,13 @@ export interface MenuItem {
   click?: (item: { checked: boolean }) => void;
 }
 
-export function buddyMenu(actions: MenuActions, privacyMode: boolean): MenuItem[] {
+export function buddyMenu(actions: MenuActions, privacyMode: boolean, text: BuddyText = buddyText()): MenuItem[] {
+  const t = text.menu;
   return [
-    { label: "設定", click: () => actions.openSettings() },
-    { label: "隱私模式", type: "checkbox", checked: privacyMode, click: (item) => actions.setPrivacyMode(item.checked) },
-    { label: "開新對話", click: () => actions.newConversation() },
+    { label: t.settings, click: () => actions.openSettings() },
+    { label: t.privacyMode, type: "checkbox", checked: privacyMode, click: (item) => actions.setPrivacyMode(item.checked) },
+    { label: t.newConversation, click: () => actions.newConversation() },
     { type: "separator" },
-    { label: "結束", click: () => actions.quit() },
+    { label: t.quit, click: () => actions.quit() },
   ];
 }

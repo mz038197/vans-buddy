@@ -3,6 +3,7 @@
 import { BrowserWindow, dialog, ipcMain, Menu, type Tray } from "electron";
 import path from "node:path";
 import type { Buddy } from "../core/buddy";
+import { buddyText } from "../core/text";
 import { loadLook } from "./look";
 import { buddyMenu, type MenuActions } from "./menu";
 import { PICTURE_STATES, type PictureState, type Settings, type SettingsStore } from "./settings";
@@ -64,7 +65,7 @@ export function wireLook({ root, buddy, settings, buddyWindow, tray, actions }: 
   ipcMain.handle("settings:pick-picture", async (e, slot: unknown) => {
     if (!isSlot(slot)) return lookSettings(settings.load());
     const owner = BrowserWindow.fromWebContents(e.sender);
-    const options = { title: "選擇夥伴的圖案", filters: [{ name: "PNG 圖片", extensions: ["png"] }], properties: ["openFile" as const] };
+    const options = { title: buddyText().pickPicture, filters: [{ name: buddyText().pngPictures, extensions: ["png"] }], properties: ["openFile" as const] };
     const r = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
     if (r.canceled || !r.filePaths[0]) return lookSettings(settings.load());
     return setPicture(slot, r.filePaths[0]);
