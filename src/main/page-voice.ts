@@ -1,5 +1,5 @@
 import type { SpeechPort } from "../core/ports";
-import type { BuddyLanguage } from "../core/text";
+import type { BuddyLanguage } from "../core/language";
 
 /**
  * The voice for each 夥伴語言: the language of the sentence, and the page voices to look for, in order.

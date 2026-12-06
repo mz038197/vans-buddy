@@ -13,7 +13,8 @@ import {
 import { ANSWER_TIMEOUT_MS, classifyAnswer, NOT_CLEAR, type TeacherAnswer, type TeacherQuestion } from "./teacher-question";
 import { classifyInterrupt, isNewConversation } from "./interrupt";
 import { VoiceQueue } from "./voice";
-import { buddyText, DEFAULT_LANGUAGE, type BuddyLanguage, type BuddyText } from "./text";
+import { buddyText, type BuddyText } from "./text";
+import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
 
 /** The 指令 that Claude Code works on now. */
 interface RunningCommand {

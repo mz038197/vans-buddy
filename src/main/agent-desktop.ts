@@ -4,7 +4,8 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { McpServer } from "./acp";
-import { buddyText, type BuddyLanguage, type BuddyText } from "../core/text";
+import { buddyText, type BuddyText } from "../core/text";
+import type { BuddyLanguage } from "../core/language";
 
 export interface RunResult { code: number | null; stdout: string }
 /** Runs the agent-desktop program once with these arguments. Rejects when the program cannot start. */

@@ -1,5 +1,5 @@
 import type { PasteEnd } from "./heard";
-import type { BuddyLanguage } from "./text";
+import type { BuddyLanguage } from "./language";
 
 /**
  * `starting` (準備中): Claude Code is not ready yet. `idle`: the 夥伴 rests.

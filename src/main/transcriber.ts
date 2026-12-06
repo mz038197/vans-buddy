@@ -1,5 +1,6 @@
 import type { TranscribeRequest } from "../core/ports";
-import { buddyText, type BuddyLanguage } from "../core/text";
+import { buddyText } from "../core/text";
+import type { BuddyLanguage } from "../core/language";
 import { timed, type Log } from "./log";
 
 export const ROUTER_BASE_URL = "https://ai.vanscoding.com";

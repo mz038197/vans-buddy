@@ -1,5 +1,5 @@
 import type { OpenWindow } from "./ports";
-import type { BuddyLanguage } from "./text";
+import type { BuddyLanguage } from "./language";
 
 /** "教學儀表板 - 智慧題庫 - Google Chrome" -> "教學儀表板" */
 export function shortTitle(title: string): string {

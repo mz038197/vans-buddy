@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Shortcut } from "../core/shortcuts";
-import { buddyText, cleanLanguage, DEFAULT_LANGUAGE, knownLanguage, type BuddyLanguage, type BuddyText } from "../core/text";
+import { buddyText, type BuddyText } from "../core/text";
+import { cleanLanguage, DEFAULT_LANGUAGE, knownLanguage, type BuddyLanguage } from "../core/language";
 import { cleanSwitches, DEFAULT_PERMISSION_SWITCHES, type PermissionSwitch, type PermissionSwitches } from "../core/permissions";
 import { DEFAULT_HEARD_WORDS, END_ACTIONS, endPhrasesOf, type EndAction, type EndPhrases, type HeardWords } from "../core/heard";
 

@@ -1,6 +1,6 @@
 // 夥伴語言 (VC-69): the settings window option, the settings JSON and the 夥伴核心.
 import { ipcMain } from "electron";
-import type { BuddyLanguage } from "../core/text";
+import type { BuddyLanguage } from "../core/language";
 import type { SettingsStore } from "./settings";
 
 /** The part of the 夥伴核心 that the 夥伴語言 reaches. */

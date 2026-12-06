@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PageVoice } from "../main/page-voice";
-import type { BuddyLanguage } from "../core/text";
+import type { BuddyLanguage } from "../core/language";
 
 function voice(language: BuddyLanguage = "zh-TW") {
   const sent: { channel: string; value?: unknown }[] = [];

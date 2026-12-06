@@ -1,6 +1,6 @@
 import type { AgentProgress, BuddyPorts, BuddyState, Clock, MicrophoneEvents, OpenWindow, TranscribeRequest } from "../core/ports";
 import type { PasteEnd } from "../core/heard";
-import type { BuddyLanguage } from "../core/text";
+import type { BuddyLanguage } from "../core/language";
 
 /** A clock that only moves when the test calls advance(). */
 export class FakeClock implements Clock {

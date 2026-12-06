@@ -4,7 +4,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { PermissionOptionKind } from "../core/permissions";
 import type { AgentPort, AgentProgress } from "../core/ports";
-import { buddyText, DEFAULT_LANGUAGE, type BuddyLanguage, type BuddyText } from "../core/text";
+import { buddyText, type BuddyText } from "../core/text";
+import { DEFAULT_LANGUAGE, type BuddyLanguage } from "../core/language";
 
 /** An MCP server for session/new, in the ACP shape. */
 export type McpServer =

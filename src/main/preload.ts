@@ -1,7 +1,8 @@
 // Bridge between the pages (renderer/) and the main process. The pages have no Node access.
 import { contextBridge, ipcRenderer } from "electron";
 import type { HeardWords } from "../core/heard";
-import type { BuddyLanguage, PageText } from "../core/text";
+import type { PageText } from "../core/text";
+import type { BuddyLanguage } from "../core/language";
 import type { HeardWordsFields, HeardWordsResult } from "./settings";
 
 type Listener<T> = (value: T) => void;
