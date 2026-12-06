@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Shortcut } from "../core/shortcuts";
-import { buddyText } from "../core/text";
+import { BUDDY_LANGUAGES, buddyText, cleanLanguage, DEFAULT_LANGUAGE, type BuddyLanguage } from "../core/text";
 import { cleanSwitches, DEFAULT_PERMISSION_SWITCHES, type PermissionSwitch, type PermissionSwitches } from "../core/permissions";
 import { DEFAULT_HEARD_WORDS, END_ACTIONS, endPhrasesOf, type EndAction, type EndPhrases, type HeardWords } from "../core/heard";
 
@@ -29,6 +29,8 @@ export interface Settings {
   permissions: PermissionSwitches;
   /** The 呼叫詞 (never empty) and the 結尾口令 (an empty list turns that end action off). */
   heardWords: HeardWords;
+  /** The 夥伴語言. An old file without it is 繁體中文. */
+  language: BuddyLanguage;
 }
 
 /** The states that can have their own picture: 待命、聽取中、處理中、確認中、出錯. */
@@ -50,6 +52,7 @@ export const DEFAULT_SETTINGS: Settings = {
   shortcuts: [],
   permissions: { ...DEFAULT_PERMISSION_SWITCHES },
   heardWords: DEFAULT_HEARD_WORDS,
+  language: DEFAULT_LANGUAGE,
 };
 
 /** Trimmed rows with a name and a target. A repeated name keeps only the first row. */
@@ -89,6 +92,7 @@ export class SettingsStore {
         shortcuts: cleanShortcuts(saved.shortcuts),
         permissions: cleanSwitches(saved.permissions),
         heardWords: cleanSavedHeardWords(saved.heardWords),
+        language: cleanLanguage(saved.language),
       };
     } catch {
       return { ...DEFAULT_SETTINGS, permissions: { ...DEFAULT_PERMISSION_SWITCHES } };
@@ -110,6 +114,12 @@ export class SettingsStore {
   /** Set the 喚醒鍵, the one key that the keyboard-hook helper swallows. Returns the key as saved: a bad code is null. */
   setWakeKey(vk: unknown): number | null {
     return this.update({ wakeKey: cleanKey(vk) }).wakeKey;
+  }
+
+  /** Set the 夥伴語言 from the settings window. Returns the 夥伴語言 as saved: an unknown value changes nothing. */
+  setLanguage(language: unknown): BuddyLanguage {
+    const known = BUDDY_LANGUAGES.find((l) => l === language);
+    return known ? this.update({ language: known }).language : this.load().language;
   }
 
   update(patch: Partial<Settings>): Settings {
