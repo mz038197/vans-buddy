@@ -227,15 +227,18 @@ img.addEventListener("contextmenu", (e) => {
   window.buddy.menu();
 });
 
-// ---- computer voice (zh-TW) ----
+// ---- computer voice (in the 夥伴語言, src/main/page-voice.ts) ----
 // One sentence at a time. The voice queue (src/core/voice.ts) in the main process decides what to speak and when.
 // The page tells the main process when a sentence ends by itself. A stopped sentence needs no report.
 let speaking = null;
-function speak({ id, text }) {
+function speak({ id, text, lang, voices }) {
   stopSpeech();
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = "zh-TW";
-  const voice = speechSynthesis.getVoices().find((v) => v.lang === "zh-TW");
+  u.lang = lang;
+  // The first wanted voice that the computer has ("en-*" is any English voice); else the system default voice.
+  const all = speechSynthesis.getVoices();
+  const matches = (v, want) => (want.endsWith("*") ? v.lang.startsWith(want.slice(0, -1)) : v.lang === want);
+  const voice = voices.map((want) => all.find((v) => matches(v, want))).find(Boolean);
   if (voice) u.voice = voice;
   const done = () => {
     if (speaking !== u) return; // stopped or replaced: main already knows
