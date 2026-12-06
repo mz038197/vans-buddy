@@ -4,6 +4,11 @@
 // teacher says (呼叫詞, 結尾口令, 插話, 確認點 answers); the text for Claude Code.
 
 import type { PermissionSwitch } from "./permissions";
+import type { Sentence } from "./ports";
+import { DEFAULT_LANGUAGE } from "./language";
+
+/** A sentence of the 夥伴's own text: it is 繁體中文 in every 夥伴語言. */
+export const ownSentence = (text: string): Sentence => ({ text, language: DEFAULT_LANGUAGE });
 
 /**
  * The text of the settings window (renderer/settings.js). Plain strings only, so that it can go through IPC.

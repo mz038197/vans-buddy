@@ -1,4 +1,4 @@
-import type { BuddyPorts, BuddyState, OpenWindow } from "./ports";
+import type { BuddyPorts, BuddyState, OpenWindow, Sentence } from "./ports";
 import { CommandHistory, type CommandRecord } from "./history";
 import { transcriptionPrompt } from "./vocabulary";
 import { DEFAULT_HEARD_WORDS, sortHeard, withoutCallWord, type HeardWords } from "./heard";
@@ -13,7 +13,7 @@ import {
 import { ANSWER_TIMEOUT_MS, classifyAnswer, NOT_CLEAR, type TeacherAnswer, type TeacherQuestion } from "./teacher-question";
 import { classifyInterrupt, isNewConversation } from "./interrupt";
 import { VoiceQueue } from "./voice";
-import { TEXT } from "./text";
+import { ownSentence, TEXT } from "./text";
 import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
 
 /** The 指令 that Claude Code works on now. */
@@ -288,10 +288,10 @@ export class Buddy {
   /**
    * Show a sentence in the bubble and speak it, as 隱私模式 and the voice setting allow.
    * A 確認點 uses kind `question`: it is always shown and spoken.
-   * `language`: the language of `text`. The 夥伴's own text is 繁體中文; what Claude Code says is in the 夥伴語言 of the 指令.
+   * The 夥伴's own text is 繁體中文 (ownSentence); what Claude Code says is in the 夥伴語言 of the 指令.
    */
-  private tell(kind: MessageKind, text: string, ms = BUBBLE_MS, then?: () => void, language: BuddyLanguage = DEFAULT_LANGUAGE) {
-    const out = present(kind, text, this.output, language);
+  private tell(kind: MessageKind, said: Sentence | Sentence[], ms = BUBBLE_MS, then?: () => void) {
+    const out = present(kind, said, this.output);
     if (out.bubble !== null) this.showBubble(out.bubble, ms, then);
     else {
       this.hideBubble();
@@ -302,9 +302,10 @@ export class Buddy {
         }, ms);
       }
     }
-    if (out.speak === null) return;
-    if (kind === "narration") this.voice.narrate(out.speak);
-    else this.voice.say(out.speak);
+    for (const sentence of out.speak) {
+      if (kind === "narration") this.voice.narrate(sentence);
+      else this.voice.say(sentence);
+    }
   }
 
   /** Send one 指令 to Claude Code, then show and speak the reply. 開新對話 never goes to Claude Code. */
@@ -345,7 +346,7 @@ export class Buddy {
     if (current.cancelled) {
       if (current.next !== null) return this.runCommand(current.next);
       if (current.quiet) return;
-      this.tell("notice", TEXT.stopped, BUBBLE_MS);
+      this.tell("notice", ownSentence(TEXT.stopped));
       this.setState("idle");
       return;
     }
@@ -356,8 +357,7 @@ export class Buddy {
       return this.showError(TEXT.claudeCodeError(failure));
     }
     // Claude Code said nothing after its last tool call: the 夥伴 says its own 「完成了。」.
-    if (reply) this.tell("result", reply, BUBBLE_MS, undefined, current.language);
-    else this.tell("result", TEXT.emptyResult);
+    this.tell("result", reply ? { text: reply, language: current.language } : ownSentence(TEXT.emptyResult));
     this.setState("idle");
   }
 
@@ -381,7 +381,7 @@ export class Buddy {
     current.narration = text;
     if (current.cancelled || this.current !== current) return;
     if (this.teacherFirst() || this.state !== "processing") return;
-    this.tell("narration", text, NARRATION_MS, undefined, current.language);
+    this.tell("narration", { text, language: current.language }, NARRATION_MS);
   }
 
   /**
@@ -391,8 +391,8 @@ export class Buddy {
   private showWork(current: RunningCommand) {
     const before = current.narration === null;
     const shown = before
-      ? present("transcript", current.teacherWords, this.output).bubble
-      : present("narration", current.narration!, this.output).bubble;
+      ? present("transcript", { text: current.teacherWords, language: current.language }, this.output).bubble
+      : present("narration", { text: current.narration!, language: current.language }, this.output).bubble;
     if (shown === null) this.hideBubble();
     else this.showBubble(shown, before ? null : NARRATION_MS);
   }
@@ -479,7 +479,7 @@ export class Buddy {
    * The 夥伴 does it itself: a running 指令 and an open question end, and Claude Code gets a new session.
    */
   async newConversation(): Promise<void> {
-    if (this.state === "starting") return this.tell("notice", TEXT.stillStarting);
+    if (this.state === "starting") return this.tell("notice", ownSentence(TEXT.stillStarting));
     if (this.state === "listening" || this.hearing) return; // the teacher speaks now: that comes first
     this.voice.stop();
     this.cancelQuestions();
@@ -498,7 +498,7 @@ export class Buddy {
       this.showError(TEXT.newConversationFailed(reason(err)));
       return;
     }
-    this.tell("notice", TEXT.newConversationDone);
+    this.tell("notice", ownSentence(TEXT.newConversationDone));
     this.setState("idle");
   }
 
@@ -550,21 +550,14 @@ export class Buddy {
   /**
    * Show and speak the open question (always, also in 隱私模式), then wait up to 60 s.
    * `again`: the 夥伴 did not understand the answer, so 「我沒聽清楚。」 comes first. It is the 夥伴's own text:
-   * in a question of another language, the voice speaks it as a 繁體中文 sentence of its own.
+   * in a question of another language, the voice speaks it as a 繁體中文 sentence of its own (present).
    */
   private poseQuestion(again = false) {
     const open = this.asking;
     if (!open) return;
     this.setState("confirming");
-    const { question, language } = open;
-    if (!again) this.tell("question", question.question, ANSWER_TIMEOUT_MS, undefined, language);
-    else if (language === DEFAULT_LANGUAGE) this.tell("question", NOT_CLEAR + question.question, ANSWER_TIMEOUT_MS);
-    else {
-      // A question is always shown and spoken (present), so only the voice needs two sentences here.
-      this.showBubble(NOT_CLEAR + question.question, ANSWER_TIMEOUT_MS);
-      this.voice.say({ text: NOT_CLEAR, language: DEFAULT_LANGUAGE });
-      this.voice.say({ text: question.question, language });
-    }
+    const asked: Sentence = { text: open.question.question, language: open.language };
+    this.tell("question", again ? [ownSentence(NOT_CLEAR), asked] : asked, ANSWER_TIMEOUT_MS);
     open.timer = this.ports.clock.setTimeout(() => {
       open.timer = null;
       this.endQuestion({ kind: "disagree", reason: "timeout" });
@@ -662,7 +655,7 @@ export class Buddy {
     const end = this.endHearing();
     if (this.claudeCode === "starting") {
       this.setState("starting");
-      return this.tell("notice", TEXT.stillStarting);
+      return this.tell("notice", ownSentence(TEXT.stillStarting));
     }
     if (end && this.claudeCode === "failed") return end();
     return this.runCommand(text);
@@ -769,7 +762,7 @@ export class Buddy {
   /** 出錯. An error from outside uses kind `error`; a fixed sentence of the 夥伴 itself (`notice`) is also spoken. */
   private showError(message: string, kind: "error" | "notice" = "error") {
     this.setState("error");
-    this.tell(kind, message, ERROR_MS, () => this.setState("idle"));
+    this.tell(kind, ownSentence(message), ERROR_MS, () => this.setState("idle"));
   }
 
   /** Show the bubble. It hides itself after `ms`; with null it stays until the next bubble. */
