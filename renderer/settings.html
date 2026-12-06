@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
-<title>夥伴設定</title>
+<title data-text="title"></title>
 <style>
   body { font-family: "Microsoft JhengHei UI", "Noto Sans TC", sans-serif; margin: 20px; background: #f6f6f6; color: #1d1d1f; }
   h1 { font-size: 18px; margin: 0 0 12px; }
@@ -34,51 +34,51 @@
 </head>
 <body>
   <h1>Classroom API Key</h1>
-  <p id="source">讀取中…</p>
-  <label for="key">輸入新的金鑰（加密存在這台電腦）</label>
+  <p id="source" data-text="loading"></p>
+  <label for="key" data-text="keyLabel"></label>
   <input id="key" type="password" autocomplete="off" spellcheck="false">
-  <button id="save">儲存</button>
+  <button id="save" data-text="save"></button>
   <p id="result"></p>
-  <h1>喚醒鍵</h1>
-  <p id="wakeKey">讀取中…</p>
-  <p class="hint">按住說話、放開結束，或短按一下、說完自動結束。以呼叫詞開頭是指令，其他的話照原文打到游標位置。</p>
-  <button id="detect">偵測按鍵</button>
-  <button id="useKey" disabled>設成喚醒鍵</button>
-  <button id="clearKey">取消喚醒鍵</button>
+  <h1 data-text="wakeKeyTitle"></h1>
+  <p id="wakeKey" data-text="loading"></p>
+  <p class="hint" data-text="wakeKeyHint"></p>
+  <button id="detect" data-text="detect"></button>
+  <button id="useKey" disabled data-text="useKey"></button>
+  <button id="clearKey" data-text="clearKey"></button>
   <p id="seen"></p>
-  <label class="check"><input id="earphoneKey" type="checkbox"> 用耳機鍵喚醒夥伴</label>
-  <p class="hint">開啟後，YouTube 等播放器收不到耳機和鍵盤的播放鍵。</p>
-  <h1>操作畫面</h1>
-  <label class="check"><input id="cursorOverlay" type="checkbox"> 夥伴操作畫面時顯示虛擬游標（cursor overlay）</label>
-  <h1>呼叫詞與結尾口令</h1>
-  <p class="hint">以呼叫詞開頭的話是指令，其他的話是聽寫。聽寫以結尾口令結束時，夥伴做那個動作。結尾口令前面要停頓一下（例如「今天交作業，送出」），否則是內文。每一欄可以填好幾個詞，用逗號分開。結尾口令的欄位清空時，那個動作關閉。從下一次聽取開始生效。</p>
-  <label for="callWords">呼叫詞</label>
+  <label class="check"><input id="earphoneKey" type="checkbox"><span data-text="earphoneKey"></span></label>
+  <p class="hint" data-text="earphoneKeyHint"></p>
+  <h1 data-text="desktopTitle"></h1>
+  <label class="check"><input id="cursorOverlay" type="checkbox"><span data-text="cursorOverlay"></span></label>
+  <h1 data-text="heardWordsTitle"></h1>
+  <p class="hint" data-text="heardWordsHint"></p>
+  <label for="callWords" data-text="callWords"></label>
   <input id="callWords" spellcheck="false">
-  <label for="endSend">送出（貼上後按 Enter）</label>
+  <label for="endSend" data-text="endSend"></label>
   <input id="endSend" spellcheck="false">
-  <label for="endNewLine">換行（貼上後按 Shift+Enter）</label>
+  <label for="endNewLine" data-text="endNewLine"></label>
   <input id="endNewLine" spellcheck="false">
-  <label for="endClear">清掉（不貼上）</label>
+  <label for="endClear" data-text="endClear"></label>
   <input id="endClear" spellcheck="false">
-  <button id="saveHeardWords">儲存</button>
+  <button id="saveHeardWords" data-text="save"></button>
   <p id="heardWordsResult"></p>
-  <h1>權限開關</h1>
-  <p class="hint">關掉的能力被需要時，夥伴會用確認點問你，可以臨時允許一次。從下一個指令開始生效。</p>
+  <h1 data-text="permissionsTitle"></h1>
+  <p class="hint" data-text="permissionsHint"></p>
   <div id="permissions"></div>
-  <h1>捷徑清單</h1>
-  <p class="hint">說出名稱，夥伴就直接打開對應的網址或檔案。夥伴不會自己改這份清單。</p>
+  <h1 data-text="shortcutsTitle"></h1>
+  <p class="hint" data-text="shortcutsHint"></p>
   <div id="shortcuts"></div>
-  <button id="addShortcut">新增捷徑</button>
-  <button id="saveShortcuts">儲存捷徑</button>
+  <button id="addShortcut" data-text="addShortcut"></button>
+  <button id="saveShortcuts" data-text="saveShortcuts"></button>
   <p id="shortcutResult"></p>
-  <h1>隱私與語音</h1>
-  <label class="check"><input id="privacyMode" type="checkbox"> 隱私模式（對話框與語音只說「完成」或「失敗」）</label>
-  <label class="check"><input id="voiceReplies" type="checkbox"> 念出一般回覆（確認點的問題一定會念出）</label>
-  <h1>夥伴的圖案</h1>
-  <p class="hint">只能用 PNG。沒有設定圖的狀態使用主圖案。</p>
+  <h1 data-text="outputTitle"></h1>
+  <label class="check"><input id="privacyMode" type="checkbox"><span data-text="privacyMode"></span></label>
+  <label class="check"><input id="voiceReplies" type="checkbox"><span data-text="voiceReplies"></span></label>
+  <h1 data-text="picturesTitle"></h1>
+  <p class="hint" data-text="picturesHint"></p>
   <table id="pictures"></table>
-  <h2>指令紀錄（最近 20 個，結束夥伴後清空）</h2>
-  <ul id="history"><li class="muted">還沒有指令。</li></ul>
+  <h2 data-text="historyTitle"></h2>
+  <ul id="history"></ul>
   <script src="settings.js"></script>
 </body>
 </html>
