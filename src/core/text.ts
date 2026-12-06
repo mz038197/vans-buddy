@@ -178,6 +178,8 @@ const ZH_TW: BuddyText = {
         earphoneKeyHint: "開啟後，YouTube 等播放器收不到耳機和鍵盤的播放鍵。",
         desktopTitle: "操作畫面",
         cursorOverlay: " 夥伴操作畫面時顯示虛擬游標（cursor overlay）",
+        languageTitle: "夥伴語言",
+        languageHint: "呼叫詞和結尾口令請用這個語言設定",
         heardWordsTitle: "呼叫詞與結尾口令",
         heardWordsHint:
           "以呼叫詞開頭的話是指令，其他的話是聽寫。聽寫以結尾口令結束時，夥伴做那個動作。結尾口令前面要停頓一下（例如「今天交作業，送出」），否則是內文。每一欄可以填好幾個詞，用逗號分開。結尾口令的欄位清空時，那個動作關閉。從下一次聽取開始生效。",

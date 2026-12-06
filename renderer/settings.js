@@ -181,13 +181,29 @@ $("voiceReplies").addEventListener("change", async (e) => showLook(await window.
 // The tray menu can change 隱私模式 while this window is open.
 window.buddy.onSettingsChanged((s) => T && showLook(s));
 
-// ---- 開始：先拿到文字，再讀設定 ----
-window.buddy.getText().then((text) => {
+// ---- 夥伴語言 ----
+// The text of this window follows the 夥伴語言 at once. The typed fields keep what the teacher typed.
+$("language").addEventListener("change", async (e) => {
+  $("language").value = await window.buddy.setLanguage(e.target.value);
+  showText(await window.buddy.getText());
+  showSource();
+  showKey();
+  window.buddy.getPermissions().then(showPermissions);
+  window.buddy.getLook().then(showLook);
+});
+
+function showText(text) {
   T = text.settings;
   document.documentElement.lang = text.lang;
   for (const e of document.querySelectorAll("[data-text]")) e.textContent = T.html[e.dataset.text];
+}
+
+// ---- 開始：先拿到文字，再讀設定 ----
+window.buddy.getText().then((text) => {
+  showText(text);
   showSource();
   showKey();
+  window.buddy.getLanguage().then((language) => ($("language").value = language));
   window.buddy.getEarphoneKey().then((on) => ($("earphoneKey").checked = on));
   window.buddy.getCursorOverlay().then((on) => ($("cursorOverlay").checked = on));
   window.buddy.getPermissions().then(showPermissions);

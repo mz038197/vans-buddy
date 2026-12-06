@@ -17,6 +17,7 @@ import { BUDDY_WINDOW_STYLE } from "./look";
 import { wireLook } from "./look-ipc";
 import { askRulesFile, wirePermissions } from "./permission-ipc";
 import { wireHeardWords } from "./heard-words-ipc";
+import { wireLanguage } from "./language-ipc";
 import { CHROME_OPTIONS, permissionAsk } from "./permission-settings";
 import { ApiKeyStore, SettingsStore } from "./settings";
 import { askTeacherTool } from "./teacher-tools";
@@ -136,6 +137,7 @@ function start() {
   wireEarphoneKey(ROOT, buddy, settings);
   wirePermissions(settings, buddy);
   wireHeardWords(settings, buddy);
+  wireLanguage(settings, buddy);
   // Start Claude Code when the page can show the 準備中 state.
   buddyWindow.webContents.once("did-finish-load", () => void mcpReady.then(() => buddy.start()));
 
@@ -163,7 +165,7 @@ function start() {
 
   ipcMain.handle("settings:history", () => buddy.history());
   // The pages (renderer/*.js) ask for their text in the 夥伴語言.
-  ipcMain.handle("text:pages", () => buddyText().pages);
+  ipcMain.handle("text:pages", () => buddyText(settings.load().language).pages);
   ipcMain.handle("settings:key-source", () => apiKeys.source());
   ipcMain.handle("settings:save-key", (_e, key: string) => {
     try {

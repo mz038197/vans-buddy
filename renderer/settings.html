@@ -9,6 +9,7 @@
   h1 { font-size: 18px; margin: 0 0 12px; }
   label { display: block; margin-bottom: 6px; }
   input { width: 100%; box-sizing: border-box; padding: 6px 8px; font-size: 14px; }
+  select { padding: 6px 8px; font-size: 14px; }
   button { margin-top: 10px; padding: 6px 16px; font-size: 14px; }
   h1 + p, #seen { margin: 8px 0; font-size: 13px; color: #555; }
   #source, #result { margin: 8px 0; font-size: 13px; color: #555; }
@@ -50,6 +51,13 @@
   <p class="hint" data-text="earphoneKeyHint"></p>
   <h1 data-text="desktopTitle"></h1>
   <label class="check"><input id="cursorOverlay" type="checkbox"><span data-text="cursorOverlay"></span></label>
+  <h1 data-text="languageTitle"></h1>
+  <!-- Each 夥伴語言 is named in its own language, so the names do not come from the text table. -->
+  <select id="language">
+    <option value="zh-TW">繁體中文</option>
+    <option value="en">English</option>
+  </select>
+  <p class="hint" data-text="languageHint"></p>
   <h1 data-text="heardWordsTitle"></h1>
   <p class="hint" data-text="heardWordsHint"></p>
   <label for="callWords" data-text="callWords"></label>
