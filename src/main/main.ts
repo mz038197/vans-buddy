@@ -10,7 +10,7 @@ import { AcpAgent, type McpServer, type PermissionHandler } from "./acp";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
 import { aiWindowTools } from "./ai-window";
-import { shortcutContext, wireBuddyMcp } from "./buddy-mcp-wiring";
+import { commandContext, wireBuddyMcp } from "./buddy-mcp-wiring";
 import { buddyGroupName, buddyTabTools } from "./buddy-tab";
 import { wireEarphoneKey } from "./earphone-key-ipc";
 import { BUDDY_WINDOW_STYLE } from "./look";
@@ -213,7 +213,7 @@ function createAgent(
     claudeOptions: () => ({ disallowedTools: [...DESKTOP_DISALLOWED_TOOLS], ...CHROME_OPTIONS }),
     onPermission,
     onSession,
-    promptContext: shortcutContext(settings),
+    promptContext: commandContext(settings),
   });
 }
 

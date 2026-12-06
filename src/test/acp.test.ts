@@ -161,13 +161,33 @@ test("promptContext 的附註接在指令後面送出；沒有附註時只送指
   const { agent, sent } = makeAgent("ok", { promptContext: (text) => (text.includes("課程網站") ? "課程網站 → https://example.edu" : null) });
   t.after(() => agent.close());
   await agent.start();
-  await agent.prompt("打開課程網站", ignore);
-  await agent.prompt("把 LINE 關掉", ignore);
+  await agent.prompt("打開課程網站", ignore, "zh-TW");
+  await agent.prompt("把 LINE 關掉", ignore, "zh-TW");
   const prompts = sent().filter((m) => m.method === "session/prompt").map((m) => m.params.prompt);
   assert.deepEqual(prompts, [
     [{ type: "text", text: "打開課程網站" }, { type: "text", text: "課程網站 → https://example.edu" }],
     [{ type: "text", text: "把 LINE 關掉" }],
   ]);
+});
+
+test("promptContext 收到這個指令的夥伴語言", async (t) => {
+  const { agent, sent } = makeAgent("ok", { promptContext: (_text, language) => `夥伴語言=${language}` });
+  t.after(() => agent.close());
+  await agent.start();
+  await agent.prompt("打開 LINE", ignore, "zh-TW");
+  await agent.prompt("close LINE", ignore, "en");
+  const notes = sent().filter((m) => m.method === "session/prompt").map((m) => m.params.prompt[1].text);
+  assert.deepEqual(notes, ["夥伴語言=zh-TW", "夥伴語言=en"]);
+});
+
+test("English 的指令：旁白和結果只留英文的行；中文的工作筆記丟掉", async (t) => {
+  const { agent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  const narrations: string[] = [];
+  const reply = await agent.prompt("draw a picture (English)", { onStep: () => {}, onNarration: (n) => narrations.push(n) }, "en");
+  assert.deepEqual(narrations, ["Opening Paint."]);
+  assert.equal(reply, "Done. The 長方形 is red.");
 });
 
 test("開新對話：建立新的 session，再關掉舊的；之前的指令不會帶進來", async (t) => {

@@ -84,6 +84,16 @@ async function handle(msg: { id?: number; method: string; params: any }) {
         say("我打開了小畫家，選了紅色，也畫了長方形。\n\n畫好了。");
         return send({ id, result: { stopReason: "end_turn" } });
       }
+      if (text.includes("(English)")) {
+        // An English 指令: the model mixes Chinese work notes with English sentences.
+        const say = (t: string) => update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: t } });
+        const tool = (n: number, title: string) =>
+          update(sid, { sessionUpdate: "tool_call", toolCallId: `g${n}`, title, kind: "execute", status: "pending", _meta: { claudeCode: { toolName: "Bash" } } });
+        say("先打開小畫家。\n\nOpening Paint.");
+        tool(2, "open paint");
+        say("Done. The 長方形 is red.\n\n已經畫好了。");
+        return send({ id, result: { stopReason: "end_turn" } });
+      }
       if (text.includes("旁白")) {
         // A long 指令: the model writes before each tool call, and the result after the last one.
         const say = (t: string) => update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: t } });

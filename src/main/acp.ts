@@ -4,7 +4,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { PermissionOptionKind } from "../core/permissions";
 import type { AgentPort, AgentProgress } from "../core/ports";
-import { buddyText } from "../core/text";
+import { buddyText, DEFAULT_LANGUAGE, type BuddyLanguage } from "../core/text";
 
 /** An MCP server for session/new, in the ACP shape. */
 export type McpServer =
@@ -29,8 +29,8 @@ export interface AcpAgentOptions {
   mcpServers?: () => McpServer[];
   /** Extra claude-agent-sdk Options, merged into `_meta.claudeCode.options`. */
   claudeOptions?: () => Record<string, unknown>;
-  /** A note sent after the 指令 text as a second text block, or null (捷徑清單 #6). */
-  promptContext?: (text: string) => string | null;
+  /** A note sent after the 指令 text as a second text block, or null: the 夥伴語言 rule (VC-70) and the 捷徑清單 (#6). */
+  promptContext?: (text: string, language: BuddyLanguage) => string | null;
   /** Answers session/request_permission. Default: allow once (權限開關 default: all on). */
   onPermission?: PermissionHandler;
   /** Called with the id of each new session (a new 對話): at start() and at newConversation(). */
@@ -51,14 +51,24 @@ export const EMPTY_RESULT = buddyText().emptyResult;
  * hold English names, such as 「Example Domain」. "" when no line is Chinese.
  */
 export function lastChineseLine(text: string): string {
-  const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
-  const lines = text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
-  const chinese = lines.filter((l) => count(l, /\p{Script=Han}/gu) > count(l, /[A-Za-z]+/g));
-  return chinese.at(-1) ?? "";
+  return lastLineIn(text, "zh-TW");
 }
 
-/** One running prompt. `text`: what the model wrote since the last tool call. */
-interface Turn { text: string; progress: AgentProgress }
+/**
+ * The last line of the text in the 夥伴語言. 繁體中文: see lastChineseLine. English: the line has more
+ * English words than Chinese characters, so an English line can still hold a Chinese name. "" when there is none.
+ */
+export function lastLineIn(text: string, language: BuddyLanguage): string {
+  const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
+  const han = (l: string) => count(l, /\p{Script=Han}/gu);
+  const words = (l: string) => count(l, /[A-Za-z]+/g);
+  const lines = text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  const inLanguage = lines.filter((l) => (language === "en" ? words(l) > han(l) : han(l) > words(l)));
+  return inLanguage.at(-1) ?? "";
+}
+
+/** One running prompt. `text`: what the model wrote since the last tool call. `language`: the 夥伴語言 of the 指令. */
+interface Turn { text: string; progress: AgentProgress; language: BuddyLanguage }
 
 export class AcpAgent implements AgentPort {
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -107,15 +117,15 @@ export class AcpAgent implements AgentPort {
    * Send one 指令. The last Chinese line before a tool call is a 旁白: it goes to progress.onNarration when the tool call arrives.
    * Resolves with the result: the last Chinese line after the last tool call, or 「完成了。」 when there is none.
    */
-  async prompt(text: string, progress: AgentProgress): Promise<string> {
+  async prompt(text: string, progress: AgentProgress, language: BuddyLanguage = DEFAULT_LANGUAGE): Promise<string> {
     if (!this.sessionId) throw new Error(buddyText().claudeCodeNotReady);
-    const turn: Turn = { text: "", progress };
+    const turn: Turn = { text: "", progress, language };
     this.turn = turn;
     try {
-      const note = this.opts.promptContext?.(text);
+      const note = this.opts.promptContext?.(text, language);
       const prompt = [{ type: "text", text }, ...(note ? [{ type: "text", text: note }] : [])];
       await this.request("session/prompt", { sessionId: this.sessionId, prompt });
-      return lastChineseLine(turn.text) || EMPTY_RESULT;
+      return lastLineIn(turn.text, language) || EMPTY_RESULT;
     } finally {
       if (this.turn === turn) this.turn = null;
     }
@@ -187,7 +197,7 @@ export class AcpAgent implements AgentPort {
     const u = params.update;
     if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") turn.text += u.content.text;
     if (u.sessionUpdate === "tool_call") {
-      const narration = lastChineseLine(turn.text);
+      const narration = lastLineIn(turn.text, turn.language);
       turn.text = "";
       if (narration) turn.progress.onNarration(narration);
       const toolName: string = u._meta?.claudeCode?.toolName ?? u.title ?? "";

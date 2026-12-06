@@ -1,7 +1,8 @@
 // Wires the 夥伴 MCP and the 捷徑清單 to the settings JSON and the settings window.
 // main.ts passes ask_teacher (#7) as `moreTools`.
 import { app, ipcMain } from "electron";
-import { shortcutHint } from "../core/shortcuts";
+import { commandNote } from "../core/command-note";
+import type { BuddyLanguage } from "../core/text";
 import { startBuddyMcp, type BuddyMcp, type BuddyTool } from "./buddy-mcp";
 import { createDeskActions } from "./desk-actions";
 import { windowsDeskSystem } from "./desk-system";
@@ -19,5 +20,9 @@ export async function wireBuddyMcp(settings: SettingsStore, moreTools: BuddyTool
   return mcp;
 }
 
-/** The note for a 指令 that names shortcuts (AcpAgent promptContext). Reads the list at every 指令. */
-export const shortcutContext = (settings: SettingsStore) => (text: string) => shortcutHint(text, settings.load().shortcuts);
+/**
+ * The note for every 指令 (AcpAgent promptContext): the 夥伴語言 rule of the 指令, then the 捷徑清單 note
+ * when the 指令 names a shortcut. Reads the list at every 指令.
+ */
+export const commandContext = (settings: SettingsStore) => (text: string, language: BuddyLanguage) =>
+  commandNote(text, language, settings.load().shortcuts);
