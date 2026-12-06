@@ -91,17 +91,29 @@ function showHeardWords(words) {
   $("endNewLine").value = words.endPhrases.newLine.join(", ");
   $("endClear").value = words.endPhrases.clear.join(", ");
 }
+/** The last save: null before it, "saved", or the fields that were not saved. The 夥伴語言 change shows it again. */
+let heardWordsLast = null;
+function showHeardWordsResult(r) {
+  $("heardWordsResult").textContent = r.ok ? T.heardWordsSaved : r.error;
+  $("heardWordsResult").className = r.ok ? "" : "error";
+}
 $("saveHeardWords").addEventListener("click", async () => {
-  const r = await window.buddy.setHeardWords({
+  const fields = {
     callWords: $("callWords").value,
     send: $("endSend").value,
     newLine: $("endNewLine").value,
     clear: $("endClear").value,
-  });
+  };
+  const r = await window.buddy.setHeardWords(fields);
   if (r.ok) showHeardWords(r.words);
-  $("heardWordsResult").textContent = r.ok ? T.heardWordsSaved : r.error;
-  $("heardWordsResult").className = r.ok ? "" : "error";
+  heardWordsLast = r.ok ? "saved" : fields;
+  showHeardWordsResult(r);
 });
+/** Show the result of the last save in the new 夥伴語言. Fields that were not saved fail again, so nothing is saved. */
+async function refreshHeardWordsResult() {
+  if (heardWordsLast === null) return;
+  showHeardWordsResult(heardWordsLast === "saved" ? { ok: true } : await window.buddy.setHeardWords(heardWordsLast));
+}
 // ---- 捷徑清單 ----
 function shortcutRow(s = { name: "", target: "" }) {
   const row = el("div", "shortcut", "");
@@ -188,6 +200,7 @@ $("language").addEventListener("change", async (e) => {
   showText(await window.buddy.getText());
   showSource();
   showKey();
+  refreshHeardWordsResult();
   window.buddy.getPermissions().then(showPermissions);
   window.buddy.getLook().then(showLook);
 });
