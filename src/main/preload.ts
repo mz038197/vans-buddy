@@ -1,7 +1,7 @@
 // Bridge between the pages (renderer/) and the main process. The pages have no Node access.
 import { contextBridge, ipcRenderer } from "electron";
 import type { HeardWords } from "../core/heard";
-import type { PageText } from "../core/text";
+import type { BuddyLanguage, PageText } from "../core/text";
 import type { HeardWordsFields, HeardWordsResult } from "./settings";
 
 type Listener<T> = (value: T) => void;
@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld("buddy", {
   onBubble: (fn: Listener<string | null>) => on("buddy:bubble", fn),
   onCue: (fn: Listener<string>) => on("buddy:cue", fn),
   onRecord: (fn: Listener<boolean>) => on("buddy:record", fn),
-  onSpeak: (fn: Listener<{ id: number; text: string }>) => on("buddy:speak", fn),
+  onSpeak: (fn: Listener<{ id: number; text: string; lang: string; voices: string[] }>) => on("buddy:speak", fn),
   onSpeechStop: (fn: Listener<void>) => on("buddy:speech-stop", fn),
   onLook: (fn: Listener<unknown>) => on("buddy:look", fn),
   // 夥伴 page -> main
@@ -30,6 +30,8 @@ contextBridge.exposeInMainWorld("buddy", {
   spoken: (id: number) => ipcRenderer.send("buddy:spoken", id),
   // both pages: their text in the 夥伴語言
   getText: (): Promise<PageText> => ipcRenderer.invoke("text:pages"),
+  /** The 夥伴語言 changed: get the text again. */
+  onTextChanged: (fn: Listener<void>) => on("text:changed", fn),
   // settings page
   getKeySource: (): Promise<string> => ipcRenderer.invoke("settings:key-source"),
   getHistory: (): Promise<unknown[]> => ipcRenderer.invoke("settings:history"),
@@ -55,5 +57,7 @@ contextBridge.exposeInMainWorld("buddy", {
   getHeardWords: (): Promise<HeardWords> => ipcRenderer.invoke("settings:heard-words"),
   setHeardWords: (fields: HeardWordsFields): Promise<HeardWordsResult> =>
     ipcRenderer.invoke("settings:set-heard-words", fields),
+  getLanguage: (): Promise<BuddyLanguage> => ipcRenderer.invoke("settings:language"),
+  setLanguage: (language: BuddyLanguage): Promise<BuddyLanguage> => ipcRenderer.invoke("settings:set-language", language),
   onSettingsChanged: (fn: Listener<unknown>) => on("settings:changed", fn),
 });

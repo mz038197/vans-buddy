@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { AcpAgent, lastChineseLine, type AcpAgentOptions } from "../main/acp";
+import { AcpAgent, lastLineIn, type AcpAgentOptions } from "../main/acp";
 import type { AgentProgress } from "../core/ports";
 
 /** Progress that a test does not look at. */
@@ -65,11 +65,11 @@ test("工具呼叫之前的話是旁白：在工具呼叫出現時依順序回�
 });
 
 test("中文的一行可以帶英文名稱；英文的工作筆記帶幾個中文字仍然丟掉", () => {
-  assert.equal(lastChineseLine("我的分頁裡沒有 Example Domain。"), "我的分頁裡沒有 Example Domain。");
-  assert.equal(lastChineseLine("正在用 Microsoft Edge 打開 Google Chrome 說明。"), "正在用 Microsoft Edge 打開 Google Chrome 說明。");
-  assert.equal(lastChineseLine("Now read the 歷史 section heading and following text."), "");
-  assert.equal(lastChineseLine("Resize dialog is Ctrl+W in Paint."), "");
-  assert.equal(lastChineseLine("Now unchecked. Set width and height.\n\n正在輸入寬和高。"), "正在輸入寬和高。");
+  assert.equal(lastLineIn("我的分頁裡沒有 Example Domain。", "zh-TW"), "我的分頁裡沒有 Example Domain。");
+  assert.equal(lastLineIn("正在用 Microsoft Edge 打開 Google Chrome 說明。", "zh-TW"), "正在用 Microsoft Edge 打開 Google Chrome 說明。");
+  assert.equal(lastLineIn("Now read the 歷史 section heading and following text.", "zh-TW"), "");
+  assert.equal(lastLineIn("Resize dialog is Ctrl+W in Paint.", "zh-TW"), "");
+  assert.equal(lastLineIn("Now unchecked. Set width and height.\n\n正在輸入寬和高。", "zh-TW"), "正在輸入寬和高。");
 });
 
 test("旁白和結果只留中文：英文的工作筆記丟掉；結果只有最後一段", async (t) => {
@@ -161,13 +161,33 @@ test("promptContext 的附註接在指令後面送出；沒有附註時只送指
   const { agent, sent } = makeAgent("ok", { promptContext: (text) => (text.includes("課程網站") ? "課程網站 → https://example.edu" : null) });
   t.after(() => agent.close());
   await agent.start();
-  await agent.prompt("打開課程網站", ignore);
-  await agent.prompt("把 LINE 關掉", ignore);
+  await agent.prompt("打開課程網站", ignore, "zh-TW");
+  await agent.prompt("把 LINE 關掉", ignore, "zh-TW");
   const prompts = sent().filter((m) => m.method === "session/prompt").map((m) => m.params.prompt);
   assert.deepEqual(prompts, [
     [{ type: "text", text: "打開課程網站" }, { type: "text", text: "課程網站 → https://example.edu" }],
     [{ type: "text", text: "把 LINE 關掉" }],
   ]);
+});
+
+test("promptContext 收到這個指令的夥伴語言", async (t) => {
+  const { agent, sent } = makeAgent("ok", { promptContext: (_text, language) => `夥伴語言=${language}` });
+  t.after(() => agent.close());
+  await agent.start();
+  await agent.prompt("打開 LINE", ignore, "zh-TW");
+  await agent.prompt("close LINE", ignore, "en");
+  const notes = sent().filter((m) => m.method === "session/prompt").map((m) => m.params.prompt[1].text);
+  assert.deepEqual(notes, ["夥伴語言=zh-TW", "夥伴語言=en"]);
+});
+
+test("English 的指令：旁白和結果只留英文的行；中文的工作筆記丟掉", async (t) => {
+  const { agent } = makeAgent();
+  t.after(() => agent.close());
+  await agent.start();
+  const narrations: string[] = [];
+  const reply = await agent.prompt("draw a picture (English)", { onStep: () => {}, onNarration: (n) => narrations.push(n) }, "en");
+  assert.deepEqual(narrations, ["Opening Paint."]);
+  assert.equal(reply, "Done. The 長方形 is red.");
 });
 
 test("開新對話：建立新的 session，再關掉舊的；之前的指令不會帶進來", async (t) => {
@@ -205,4 +225,16 @@ test("cancel 時，還沒回答的權限請求回答 cancelled（只回答一次
   await reply;
   const answers = sent().filter((m) => m.id === 1000);
   assert.deepEqual(answers.map((m) => m.result), [{ outcome: { outcome: "cancelled" } }]);
+});
+
+test("夥伴語言是 English 時，Claude Code 還沒準備好的錯誤是英文", async () => {
+  const { agent } = makeAgent("ok", { language: () => "en" });
+  await assert.rejects(agent.prompt("hi", ignore), /Claude Code is not ready/);
+});
+
+test("指令進行中 adapter 結束時，錯誤用這個指令的夥伴語言，不用目前的夥伴語言", async (t) => {
+  const { agent } = makeAgent("ok", { language: () => "zh-TW" });
+  t.after(() => agent.close());
+  await agent.start();
+  await assert.rejects(agent.prompt("exit now (結束程序)", ignore, "en"), /Claude Code stopped \(code 4\)/);
 });

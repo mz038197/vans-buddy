@@ -4,10 +4,21 @@
 
 import type { PermissionSwitch } from "./permissions";
 
-/** The 夥伴語言. Only 繁體中文 for now. */
-export type BuddyLanguage = "zh-TW";
+/** The 夥伴語言: 繁體中文 or English. */
+export const BUDDY_LANGUAGES = ["zh-TW", "en"] as const;
+export type BuddyLanguage = (typeof BUDDY_LANGUAGES)[number];
 
 export const DEFAULT_LANGUAGE: BuddyLanguage = "zh-TW";
+
+/** A saved or sent value as a 夥伴語言, or undefined when it is not one. */
+export function knownLanguage(value: unknown): BuddyLanguage | undefined {
+  return BUDDY_LANGUAGES.find((language) => language === value);
+}
+
+/** A saved or sent value as a 夥伴語言. Anything else (an old settings file, a bad value) is 繁體中文. */
+export function cleanLanguage(value: unknown): BuddyLanguage {
+  return knownLanguage(value) ?? DEFAULT_LANGUAGE;
+}
 
 /**
  * The text of the pages (renderer/). Plain strings only, so that it can go through IPC.
@@ -172,6 +183,8 @@ const ZH_TW: BuddyText = {
         earphoneKeyHint: "開啟後，YouTube 等播放器收不到耳機和鍵盤的播放鍵。",
         desktopTitle: "操作畫面",
         cursorOverlay: " 夥伴操作畫面時顯示虛擬游標（cursor overlay）",
+        languageTitle: "夥伴語言",
+        languageHint: "呼叫詞和結尾口令請用這個語言設定",
         heardWordsTitle: "呼叫詞與結尾口令",
         heardWordsHint:
           "以呼叫詞開頭的話是指令，其他的話是聽寫。聽寫以結尾口令結束時，夥伴做那個動作。結尾口令前面要停頓一下（例如「今天交作業，送出」），否則是內文。每一欄可以填好幾個詞，用逗號分開。結尾口令的欄位清空時，那個動作關閉。從下一次聽取開始生效。",
@@ -226,8 +239,131 @@ const ZH_TW: BuddyText = {
   },
 };
 
+// Short, plain English: the 夥伴 speaks some of it aloud.
+const EN: BuddyText = {
+  name: "Buddy",
+  settingsTitle: "Buddy settings",
+  stillStarting: "I am still getting ready. Please wait.",
+  stopped: "Stopped.",
+  cancelled: "Cancelled",
+  newConversationDone: "OK. A new conversation starts.",
+  wakeKeyLost: "The wake key stopped working. Please restart Buddy.",
+  earphoneKeyLost: "The earphone key stopped working. Please restart Buddy.",
+  switchQuestion: "Stop the current work and do the new command?",
+  privateDone: "Done",
+  privateFailed: "Failed",
+  emptyResult: "Done.",
+  permissionLabels: {
+    commands: "Run commands (Bash, PowerShell)",
+    files: "Change files",
+    desktop: "Use the screen (agent-desktop)",
+    browser: "Browser (Claude in Chrome, show Buddy tabs, add Buddy tabs)",
+    web: "Internet (web search, read web pages)",
+  },
+  permissionQuestion: (label) => `"${label}" is off. Allow it one time?`,
+  unknownTool: "This tool",
+  desktopUnavailable: (error) => `agent-desktop does not work, so Buddy cannot use the screen: ${error}`,
+  claudeCodeFailed: (reason) => `Cannot connect to Claude Code: ${reason}`,
+  claudeCodeError: (failure) => `Claude Code error: ${failure}`,
+  newConversationFailed: (reason) => `Cannot start a new conversation: ${reason}`,
+  claudeCodeNotReady: "Claude Code is not ready",
+  claudeCodeCannotStart: (message) => `Claude Code cannot start: ${message}`,
+  claudeCodeExited: (code) => `Claude Code stopped (code ${code})`,
+  notLoggedIn: "Claude is not logged in. Run claude in a terminal and log in one time.",
+  claudeCodeNotRunning: "Claude Code is not running",
+  noAgentDesktop: "Cannot find agent-desktop. Please install Buddy again (npm install).",
+  noDesktopSession: "agent-desktop did not make a session.",
+  agentDesktopCannotStart: (message) => `agent-desktop cannot start: ${message}`,
+  agentDesktopError: (message) => `agent-desktop error: ${message}`,
+  agentDesktopNoAnswer: (code) => `agent-desktop did not answer (code ${code})`,
+  noApiKey: "No API key. Enter the Classroom API Key in the settings, or set the environment variable VCR_API_KEY.",
+  routerTimeout: (seconds) => `The router did not answer in ${seconds} seconds`,
+  routerStatus: (status, body) => `The router answered ${status}: ${body}`,
+  emptyCallWords: "Enter at least one call word.",
+  endPhraseTwice: (word) => `"${word}" is in two end phrases. Put it in one only.`,
+  noEncryption: "This computer cannot encrypt the key. Use the environment variable VCR_API_KEY.",
+  startFailed: "Buddy cannot start",
+  cannotCreateFolder: (folder, message) => `Buddy cannot make the folder ${folder}.\n${message}`,
+  menu: { settings: "Settings", privacyMode: "Privacy mode", newConversation: "New conversation", quit: "Quit" },
+  pickPicture: "Choose a Buddy picture",
+  pngPictures: "PNG pictures",
+  pages: {
+    lang: "en",
+    buddy: { title: "Buddy", pictureAlt: "Buddy", starting: "Starting" },
+    settings: {
+      html: {
+        title: "Buddy settings",
+        loading: "Loading…",
+        keyLabel: "Enter a new key (encrypted on this computer)",
+        save: "Save",
+        wakeKeyTitle: "Wake key",
+        wakeKeyHint:
+          "Hold to talk and release to end, or press once and Buddy stops when you finish. Words that start with a call word are a command. Other words are typed at the cursor as you said them.",
+        detect: "Detect a key",
+        useKey: "Use as the wake key",
+        clearKey: "Remove the wake key",
+        earphoneKey: " Wake Buddy with the earphone key",
+        earphoneKeyHint: "When this is on, players such as YouTube do not get the play key of the earphones and the keyboard.",
+        desktopTitle: "Screen",
+        cursorOverlay: " Show a virtual cursor when Buddy uses the screen (cursor overlay)",
+        languageTitle: "Buddy language",
+        languageHint: "Set the call words and the end phrases in this language",
+        heardWordsTitle: "Call words and end phrases",
+        heardWordsHint:
+          'Words that start with a call word are a command. Buddy types other words at the cursor. When they end with an end phrase, Buddy does that action. Stop a moment before the end phrase (for example "homework is due today, send"), or it is part of the text. Put more than one word in a field with commas between them. Clear an end phrase field to turn that action off. The change starts at the next listening.',
+        callWords: "Call words",
+        endSend: "Send (paste, then press Enter)",
+        endNewLine: "New line (paste, then press Shift+Enter)",
+        endClear: "Clear (do not paste)",
+        permissionsTitle: "Permission switches",
+        permissionsHint: "When Buddy needs a switched-off ability, it asks you. You can allow it one time. The change starts at the next command.",
+        shortcutsTitle: "Shortcuts",
+        shortcutsHint: "Say a name, and Buddy opens its web address or file. Buddy does not change this list.",
+        addShortcut: "Add a shortcut",
+        saveShortcuts: "Save the shortcuts",
+        outputTitle: "Privacy and voice",
+        privacyMode: ' Privacy mode (the bubble and the voice say only "Done" or "Failed")',
+        voiceReplies: " Speak the replies (Buddy always speaks its questions)",
+        picturesTitle: "Buddy pictures",
+        picturesHint: "PNG only. A state with no picture uses the main picture.",
+        historyTitle: "Recent commands (last 20, cleared when Buddy quits)",
+      },
+      keySource: {
+        env: "Buddy uses the environment variable VCR_API_KEY. It comes before the key that you enter here.",
+        stored: "Buddy uses the key that is encrypted on this computer.",
+        none: "There is no key. Enter the Classroom API Key.",
+      },
+      keySaved: "Saved and encrypted.",
+      noWakeKey: "Not set",
+      keyNames: { space: "Space", period: "Period" },
+      wakeKey: "Wake key: {key}",
+      detect: "Detect a key",
+      stopDetect: "Stop",
+      detecting: "Detecting… Press a key on the presenter.",
+      lastSeen: "Last key: {key}",
+      heardWordsSaved: "Saved. It starts at the next listening.",
+      shortcutName: "Name, for example class site",
+      shortcutTarget: "Web address or file path",
+      remove: "Remove",
+      shortcutsSaved: "Saved {count} shortcuts.",
+      timeLocale: "en-US",
+      seconds: "{seconds} s",
+      noCommands: "No commands yet.",
+      narration: 'Said "{text}"',
+      error: "Error: {error} ({time})",
+      result: "Result: {result} ({time})",
+      working: "Working…",
+      slots: { main: "Main picture", idle: "Idle", listening: "Listening", processing: "Working", confirming: "Asking", error: "Error" },
+      defaultPicture: "Default (French bulldog hero)",
+      useMainPicture: "Use the main picture",
+      pickPng: "Choose a PNG",
+      clear: "Clear",
+    },
+  },
+};
+
 /** The text table, keyed by the 夥伴語言. */
-const BUDDY_TEXT: Record<BuddyLanguage, BuddyText> = { "zh-TW": ZH_TW };
+const BUDDY_TEXT: Record<BuddyLanguage, BuddyText> = { "zh-TW": ZH_TW, en: EN };
 
 /** The 夥伴's own text in a 夥伴語言. */
 export function buddyText(language: BuddyLanguage = DEFAULT_LANGUAGE): BuddyText {

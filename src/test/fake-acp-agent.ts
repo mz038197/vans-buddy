@@ -66,6 +66,7 @@ async function handle(msg: { id?: number; method: string; params: any }) {
       const text: string = params.prompt.map((b: { text?: string }) => b.text ?? "").join("");
       update(sid, { sessionUpdate: "tool_call", toolCallId: "t0", title: "ToolSearch", kind: "search", status: "pending", _meta: { claudeCode: { toolName: "ToolSearch" } } });
       update(sid, { sessionUpdate: "tool_call", toolCallId: "t1", title: "date", kind: "execute", status: "pending", _meta: { claudeCode: { toolName: "Bash" } } });
+      if (text.includes("結束程序")) process.exit(4); // The adapter stops during the 指令.
       if (text.includes("慢")) {
         // A long 指令: it runs until session/cancel, then ends with the reply so far.
         update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "做到一半" } });
@@ -82,6 +83,16 @@ async function handle(msg: { id?: number; method: string; params: any }) {
         say("Now read the 歷史 section heading and following text.");
         tool(3, "read");
         say("我打開了小畫家，選了紅色，也畫了長方形。\n\n畫好了。");
+        return send({ id, result: { stopReason: "end_turn" } });
+      }
+      if (text.includes("(English)")) {
+        // An English 指令: the model mixes Chinese work notes with English sentences.
+        const say = (t: string) => update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: t } });
+        const tool = (n: number, title: string) =>
+          update(sid, { sessionUpdate: "tool_call", toolCallId: `g${n}`, title, kind: "execute", status: "pending", _meta: { claudeCode: { toolName: "Bash" } } });
+        say("先打開小畫家。\n\nOpening Paint.");
+        tool(2, "open paint");
+        say("Done. The 長方形 is red.\n\n已經畫好了。");
         return send({ id, result: { stopReason: "end_turn" } });
       }
       if (text.includes("旁白")) {

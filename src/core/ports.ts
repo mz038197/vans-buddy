@@ -1,4 +1,5 @@
 import type { PasteEnd } from "./heard";
+import type { BuddyLanguage } from "./text";
 
 /**
  * `starting` (準備中): Claude Code is not ready yet. `idle`: the 夥伴 rests.
@@ -13,6 +14,8 @@ export interface TranscribeRequest {
   audio: Uint8Array;
   mime: string;
   prompt: string;
+  /** The 夥伴語言 when the listening started. */
+  language: BuddyLanguage;
   /**
    * The audio of a listening from rest (指令 or 聽寫). Its words must not go into buddy.log, so the 轉錄器
    * logs nothing for it. When it fails, the 夥伴核心 writes one line with the reason only.
@@ -38,8 +41,9 @@ export interface AgentPort {
   /**
    * Send one 指令 in the current 對話. Steps and 旁白 go to `progress` in the order they come.
    * Resolves with the result when the turn ends: only what the model said after its last tool call.
+   * `language`: the 夥伴語言 of the 指令, from its start. Claude Code replies, narrates and asks in it.
    */
-  prompt(text: string, progress: AgentProgress): Promise<string>;
+  prompt(text: string, progress: AgentProgress, language: BuddyLanguage): Promise<string>;
   /** Stop the running prompt. The open prompt() then resolves with the reply so far. */
   cancel(): void;
   /** Open a new 對話 (開新對話) and close the old one. */

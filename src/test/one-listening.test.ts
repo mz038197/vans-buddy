@@ -1,7 +1,8 @@
 // 一種聽取 (VC-60): after the teacher speaks, the 呼叫詞 tells a 指令 from 聽寫. Tested at the 夥伴核心 with fakes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Buddy, STILL_STARTING } from "../core/buddy";
+import { Buddy } from "../core/buddy";
+import { buddyText } from "../core/text";
 import { audio, FakeAgent, flush, makeFakes } from "./fakes";
 
 /** Click, speak for `ms`, 說完自動結束, then deliver the audio. */
@@ -228,7 +229,7 @@ test("Claude Code 啟動中，以呼叫詞開頭的話得到「還在啟動」�
   await speak(buddy, f);
   assert.deepEqual(agent.prompts, []);
   assert.deepEqual(f.pasted, []);
-  assert.equal(f.view.bubble, STILL_STARTING);
+  assert.equal(f.view.bubble, buddyText("zh-TW").stillStarting);
   assert.equal(f.view.state, "starting");
   await agent.ready();
   await started;

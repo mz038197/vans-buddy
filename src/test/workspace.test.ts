@@ -177,3 +177,12 @@ test("夥伴規則：移動滑鼠前後不說旁白，成功後也不說結果",
   assert.match(section, /移動滑鼠前後不說旁白/);
   assert.match(section, /成功後也不說結果/);
 });
+
+test("夥伴規則：語言一節依照每個指令附上的夥伴語言，不寫死繁體中文；中文的長度限制只適用於繁體中文", () => {
+  const section = rulesSection("## 語言");
+  assert.match(section, /依照每個指令附上的夥伴語言/);
+  assert.match(section, /回覆.*旁白.*問題/);
+  assert.doesNotMatch(section, /都只用台灣的繁體中文/);
+  assert.match(section, /長度限制只適用於繁體中文/);
+  assert.match(section, /不要用簡體字/);
+});

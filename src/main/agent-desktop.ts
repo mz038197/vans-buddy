@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { McpServer } from "./acp";
-import { buddyText } from "../core/text";
+import { buddyText, type BuddyLanguage, type BuddyText } from "../core/text";
 
 export interface RunResult { code: number | null; stdout: string }
 /** Runs the agent-desktop program once with these arguments. Rejects when the program cannot start. */
@@ -16,6 +16,8 @@ export interface AgentDesktopOptions {
   /** Cursor overlay setting. Read at every prepare(). */
   overlay: () => boolean;
   run?: Runner;
+  /** The 夥伴語言 of the error messages. Default 繁體中文. */
+  language?: () => BuddyLanguage;
 }
 
 /** The name of the MCP server. Its tools are `mcp__agent-desktop__desktop_<command>`. */
@@ -41,6 +43,11 @@ export class AgentDesktop {
   private readonly run: Runner;
   private sessionId: string | null = null;
 
+  /** The 夥伴's own text in the current 夥伴語言. */
+  private get text(): BuddyText {
+    return buddyText(this.opts.language?.());
+  }
+
   constructor(private readonly opts: AgentDesktopOptions) {
     this.run = opts.run ?? runFile;
   }
@@ -48,12 +55,12 @@ export class AgentDesktop {
   /** Check the program and start the agent-desktop session. Rejects with a reason the teacher can read. */
   async prepare(): Promise<void> {
     this.sessionId = null;
-    if (!this.opts.exe) throw new Error(buddyText().noAgentDesktop);
+    if (!this.opts.exe) throw new Error(this.text.noAgentDesktop);
     await this.call(["status"]);
     const args = ["session", "start", "--name", SESSION_NAME, "--no-trace"];
     if (this.opts.overlay()) args.push("--cursor");
     const data = (await this.call(args)) as { session_id?: unknown } | undefined;
-    if (typeof data?.session_id !== "string") throw new Error(buddyText().noDesktopSession);
+    if (typeof data?.session_id !== "string") throw new Error(this.text.noDesktopSession);
     this.sessionId = data.session_id;
   }
 
@@ -86,7 +93,7 @@ export class AgentDesktop {
    * It is an arrow property, not a method, so that main.ts can pass `desktop.command` as a function and `this` stays bound.
    */
   command = (args: string[]): Promise<unknown> => {
-    if (!this.opts.exe) return Promise.reject(new Error(buddyText().noAgentDesktop));
+    if (!this.opts.exe) return Promise.reject(new Error(this.text.noAgentDesktop));
     return this.call(args);
   };
 
@@ -96,7 +103,7 @@ export class AgentDesktop {
     try {
       result = await this.run(this.opts.exe!, args);
     } catch (err) {
-      throw new Error(buddyText().agentDesktopCannotStart(err instanceof Error ? err.message : String(err)));
+      throw new Error(this.text.agentDesktopCannotStart(err instanceof Error ? err.message : String(err)));
     }
     let envelope: { ok?: boolean; data?: unknown; error?: { code?: string; message?: string } } | null = null;
     try {
@@ -105,8 +112,8 @@ export class AgentDesktop {
       envelope = null;
     }
     if (envelope?.ok) return envelope.data;
-    if (envelope?.error) throw new Error(buddyText().agentDesktopError(String(envelope.error.message ?? envelope.error.code)));
-    throw new Error(buddyText().agentDesktopNoAnswer(result.code));
+    if (envelope?.error) throw new Error(this.text.agentDesktopError(String(envelope.error.message ?? envelope.error.code)));
+    throw new Error(this.text.agentDesktopNoAnswer(result.code));
   }
 }
 

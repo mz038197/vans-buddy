@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Shortcut } from "../core/shortcuts";
-import { buddyText } from "../core/text";
+import { buddyText, cleanLanguage, DEFAULT_LANGUAGE, knownLanguage, type BuddyLanguage, type BuddyText } from "../core/text";
 import { cleanSwitches, DEFAULT_PERMISSION_SWITCHES, type PermissionSwitch, type PermissionSwitches } from "../core/permissions";
 import { DEFAULT_HEARD_WORDS, END_ACTIONS, endPhrasesOf, type EndAction, type EndPhrases, type HeardWords } from "../core/heard";
 
@@ -29,6 +29,8 @@ export interface Settings {
   permissions: PermissionSwitches;
   /** The 呼叫詞 (never empty) and the 結尾口令 (an empty list turns that end action off). */
   heardWords: HeardWords;
+  /** The 夥伴語言. An old file without it is 繁體中文. */
+  language: BuddyLanguage;
 }
 
 /** The states that can have their own picture: 待命、聽取中、處理中、確認中、出錯. */
@@ -50,6 +52,7 @@ export const DEFAULT_SETTINGS: Settings = {
   shortcuts: [],
   permissions: { ...DEFAULT_PERMISSION_SWITCHES },
   heardWords: DEFAULT_HEARD_WORDS,
+  language: DEFAULT_LANGUAGE,
 };
 
 /** Trimmed rows with a name and a target. A repeated name keeps only the first row. */
@@ -89,6 +92,7 @@ export class SettingsStore {
         shortcuts: cleanShortcuts(saved.shortcuts),
         permissions: cleanSwitches(saved.permissions),
         heardWords: cleanSavedHeardWords(saved.heardWords),
+        language: cleanLanguage(saved.language),
       };
     } catch {
       return { ...DEFAULT_SETTINGS, permissions: { ...DEFAULT_PERMISSION_SWITCHES } };
@@ -112,6 +116,19 @@ export class SettingsStore {
     return this.update({ wakeKey: cleanKey(vk) }).wakeKey;
   }
 
+  /** Set the 夥伴語言 from the settings window. Returns the 夥伴語言 as saved: an unknown value changes nothing. */
+  setLanguage(language: unknown): BuddyLanguage {
+    const known = knownLanguage(language);
+    return known ? this.update({ language: known }).language : this.language();
+  }
+
+  /**
+   * The saved 夥伴語言, and the 夥伴's own text in it. Arrow properties, not methods,
+   * so that main.ts can pass `settings.language` as a function and `this` stays bound.
+   */
+  language = (): BuddyLanguage => this.load().language;
+  text = (): BuddyText => buddyText(this.language());
+
   update(patch: Partial<Settings>): Settings {
     const next = { ...this.load(), ...patch };
     mkdirSync(path.dirname(this.file), { recursive: true });
@@ -125,10 +142,10 @@ export class SettingsStore {
    */
   setHeardWords(fields: HeardWordsFields): HeardWordsResult {
     const callWords = splitWords(fields.callWords);
-    if (callWords.length === 0) return { ok: false, error: buddyText().emptyCallWords };
+    if (callWords.length === 0) return { ok: false, error: this.text().emptyCallWords };
     const endPhrases = endPhrasesOf((action) => splitWords(fields[action]));
     const twice = wordInTwoLists(endPhrases);
-    if (twice) return { ok: false, error: buddyText().endPhraseTwice(twice) };
+    if (twice) return { ok: false, error: this.text().endPhraseTwice(twice) };
     const words = { callWords, endPhrases };
     this.update({ heardWords: words });
     return { ok: true, words };
@@ -182,7 +199,13 @@ export type ApiKeySource = "env" | "stored" | "none";
 export class ApiKeyStore {
   private readonly file: string;
 
-  constructor(dir: string, private readonly cipher: Cipher, private readonly env: NodeJS.ProcessEnv = process.env) {
+  /** `language` gives the 夥伴語言 of the error messages. */
+  constructor(
+    dir: string,
+    private readonly cipher: Cipher,
+    private readonly env: NodeJS.ProcessEnv = process.env,
+    private readonly language: () => BuddyLanguage = () => DEFAULT_LANGUAGE,
+  ) {
     this.file = path.join(dir, "api-key.bin");
   }
 
@@ -198,7 +221,7 @@ export class ApiKeyStore {
   }
 
   save(key: string): void {
-    if (!this.cipher.isEncryptionAvailable()) throw new Error(buddyText().noEncryption);
+    if (!this.cipher.isEncryptionAvailable()) throw new Error(buddyText(this.language()).noEncryption);
     mkdirSync(path.dirname(this.file), { recursive: true });
     writeFileSync(this.file, this.cipher.encryptString(key.trim()));
   }

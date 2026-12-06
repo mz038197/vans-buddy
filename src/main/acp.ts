@@ -4,7 +4,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { PermissionOptionKind } from "../core/permissions";
 import type { AgentPort, AgentProgress } from "../core/ports";
-import { buddyText } from "../core/text";
+import { buddyText, DEFAULT_LANGUAGE, type BuddyLanguage, type BuddyText } from "../core/text";
 
 /** An MCP server for session/new, in the ACP shape. */
 export type McpServer =
@@ -29,10 +29,12 @@ export interface AcpAgentOptions {
   mcpServers?: () => McpServer[];
   /** Extra claude-agent-sdk Options, merged into `_meta.claudeCode.options`. */
   claudeOptions?: () => Record<string, unknown>;
-  /** A note sent after the 指令 text as a second text block, or null (捷徑清單 #6). */
-  promptContext?: (text: string) => string | null;
+  /** A note sent after the 指令 text as a second text block, or null: the 夥伴語言 rule (VC-70) and the 捷徑清單 (#6). */
+  promptContext?: (text: string, language: BuddyLanguage) => string | null;
   /** Answers session/request_permission. Default: allow once (權限開關 default: all on). */
   onPermission?: PermissionHandler;
+  /** The 夥伴語言 of the error messages and of the empty result. Default 繁體中文. */
+  language?: () => BuddyLanguage;
   /** Called with the id of each new session (a new 對話): at start() and at newConversation(). */
   onSession?: (sessionId: string) => void;
 }
@@ -42,23 +44,23 @@ const AUTH_REQUIRED = -32000;
 /** Tool calls that are not real steps of a 指令. */
 const HIDDEN_TOOLS = new Set(["ToolSearch"]);
 
-/** The result when the model says nothing after its last tool call. */
-export const EMPTY_RESULT = buddyText().emptyResult;
-
 /**
- * The last line of the text that is Chinese: it has more Chinese characters than English words.
- * The model sometimes writes English work notes; the 夥伴 speaks only Chinese. A Chinese line can still
- * hold English names, such as 「Example Domain」. "" when no line is Chinese.
+ * The last line of the text in the 夥伴語言. The model sometimes writes work notes in the other language;
+ * the 夥伴 speaks only its 夥伴語言. "" when no line is in that language.
+ * 繁體中文: the line has more Chinese characters than English words, so it can still hold English names,
+ * such as 「Example Domain」. English: the line has more English words than Chinese characters.
  */
-export function lastChineseLine(text: string): string {
+export function lastLineIn(text: string, language: BuddyLanguage): string {
   const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
+  const han = (l: string) => count(l, /\p{Script=Han}/gu);
+  const words = (l: string) => count(l, /[A-Za-z]+/g);
   const lines = text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
-  const chinese = lines.filter((l) => count(l, /\p{Script=Han}/gu) > count(l, /[A-Za-z]+/g));
-  return chinese.at(-1) ?? "";
+  const inLanguage = lines.filter((l) => (language === "en" ? words(l) > han(l) : han(l) > words(l)));
+  return inLanguage.at(-1) ?? "";
 }
 
-/** One running prompt. `text`: what the model wrote since the last tool call. */
-interface Turn { text: string; progress: AgentProgress }
+/** One running prompt. `text`: what the model wrote since the last tool call. `language`: the 夥伴語言 of the 指令. */
+interface Turn { text: string; progress: AgentProgress; language: BuddyLanguage }
 
 export class AcpAgent implements AgentPort {
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -72,6 +74,11 @@ export class AcpAgent implements AgentPort {
   sessionId: string | null = null;
 
   constructor(private readonly opts: AcpAgentOptions) {}
+
+  /** The 夥伴's own text: in the 夥伴語言 of the running 指令, or else in the current 夥伴語言. */
+  private get text(): BuddyText {
+    return buddyText(this.turn?.language ?? this.opts.language?.());
+  }
 
   /** Start the adapter and open a new session. Each start of the 夥伴 is a new 對話. */
   async start(): Promise<void> {
@@ -104,18 +111,19 @@ export class AcpAgent implements AgentPort {
   }
 
   /**
-   * Send one 指令. The last Chinese line before a tool call is a 旁白: it goes to progress.onNarration when the tool call arrives.
-   * Resolves with the result: the last Chinese line after the last tool call, or 「完成了。」 when there is none.
+   * Send one 指令 in the 夥伴語言 `language` (default: the current one). The last line in that language before a tool call
+   * is a 旁白: it goes to progress.onNarration when the tool call arrives.
+   * Resolves with the result: the last line in that language after the last tool call, or the empty result (「完成了。」) when there is none.
    */
-  async prompt(text: string, progress: AgentProgress): Promise<string> {
-    if (!this.sessionId) throw new Error(buddyText().claudeCodeNotReady);
-    const turn: Turn = { text: "", progress };
+  async prompt(text: string, progress: AgentProgress, language: BuddyLanguage = this.opts.language?.() ?? DEFAULT_LANGUAGE): Promise<string> {
+    if (!this.sessionId) throw new Error(buddyText(language).claudeCodeNotReady);
+    const turn: Turn = { text: "", progress, language };
     this.turn = turn;
     try {
-      const note = this.opts.promptContext?.(text);
+      const note = this.opts.promptContext?.(text, language);
       const prompt = [{ type: "text", text }, ...(note ? [{ type: "text", text: note }] : [])];
       await this.request("session/prompt", { sessionId: this.sessionId, prompt });
-      return lastChineseLine(turn.text) || EMPTY_RESULT;
+      return lastLineIn(turn.text, language) || buddyText(language).emptyResult;
     } finally {
       if (this.turn === turn) this.turn = null;
     }
@@ -155,8 +163,8 @@ export class AcpAgent implements AgentPort {
       for (const p of this.pending.values()) p.reject(err);
       this.pending.clear();
     };
-    child.on("error", (err) => fail(new Error(buddyText().claudeCodeCannotStart(err.message))));
-    child.on("exit", (code) => fail(new Error(buddyText().claudeCodeExited(code))));
+    child.on("error", (err) => fail(new Error(this.text.claudeCodeCannotStart(err.message))));
+    child.on("exit", (code) => fail(new Error(this.text.claudeCodeExited(code))));
   }
 
   private onLine(line: string) {
@@ -177,7 +185,7 @@ export class AcpAgent implements AgentPort {
     if (!p) return;
     this.pending.delete(msg.id);
     if (!msg.error) return p.resolve(msg.result);
-    if (msg.error.code === AUTH_REQUIRED) p.reject(new Error(buddyText().notLoggedIn));
+    if (msg.error.code === AUTH_REQUIRED) p.reject(new Error(this.text.notLoggedIn));
     else p.reject(new Error(msg.error.message));
   }
 
@@ -187,7 +195,7 @@ export class AcpAgent implements AgentPort {
     const u = params.update;
     if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") turn.text += u.content.text;
     if (u.sessionUpdate === "tool_call") {
-      const narration = lastChineseLine(turn.text);
+      const narration = lastLineIn(turn.text, turn.language);
       turn.text = "";
       if (narration) turn.progress.onNarration(narration);
       const toolName: string = u._meta?.claudeCode?.toolName ?? u.title ?? "";
@@ -214,7 +222,7 @@ export class AcpAgent implements AgentPort {
   }
 
   private request(method: string, params: unknown): Promise<any> {
-    if (!this.child) return Promise.reject(this.exitError ?? new Error(buddyText().claudeCodeNotRunning));
+    if (!this.child) return Promise.reject(this.exitError ?? new Error(this.text.claudeCodeNotRunning));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });

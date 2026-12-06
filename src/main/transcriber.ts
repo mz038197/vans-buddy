@@ -1,10 +1,15 @@
 import type { TranscribeRequest } from "../core/ports";
-import { buddyText } from "../core/text";
+import { buddyText, type BuddyLanguage } from "../core/text";
 import { timed, type Log } from "./log";
 
 export const ROUTER_BASE_URL = "https://ai.vanscoding.com";
-/** The router picks the real model from the transcription shelf of the Class Session. */
-export const TRANSCRIBE_MODEL = "vcr-auto";
+/** The one model whose `languages` takes a region code such as zh-tw (the others take only zh, for both scripts). */
+export const TRANSCRIBE_MODEL = "openai@gpt-transcribe";
+/**
+ * The `languages[]` value for each 夥伴語言. Send only one: the router forwards the form fields as they are,
+ * but it keeps only the last value of a repeated field name.
+ */
+const TRANSCRIBE_LANGUAGE: Record<BuddyLanguage, string> = { "zh-TW": "zh-tw", en: "en" };
 /** Without a limit, a router that never answers keeps the 夥伴 in 處理中 forever. */
 export const TRANSCRIBE_TIMEOUT_MS = 20_000;
 
@@ -29,11 +34,11 @@ export class RouterTranscriber {
 
   async transcribe(req: TranscribeRequest): Promise<string> {
     const key = this.options.apiKey();
-    if (!key) throw new Error(buddyText().noApiKey);
+    if (!key) throw new Error(buddyText(req.language).noApiKey);
     const form = new FormData();
     form.append("file", new Blob([req.audio], { type: req.mime }), `audio.${extensionFor(req.mime)}`);
     form.append("model", TRANSCRIBE_MODEL);
-    form.append("language", "zh");
+    form.append("languages[]", TRANSCRIBE_LANGUAGE[req.language]);
     form.append("prompt", req.prompt);
     const limit = this.options.timeoutMs ?? TRANSCRIBE_TIMEOUT_MS;
     const signal = AbortSignal.timeout(limit);
@@ -48,10 +53,10 @@ export class RouterTranscriber {
       });
       body = await res.text();
     } catch (err) {
-      if (signal.aborted) throw new Error(buddyText().routerTimeout(Math.round(limit / 1000)));
+      if (signal.aborted) throw new Error(buddyText(req.language).routerTimeout(Math.round(limit / 1000)));
       throw err;
     }
-    if (!res.ok) throw new Error(buddyText().routerStatus(res.status, body.slice(0, 200)));
+    if (!res.ok) throw new Error(buddyText(req.language).routerStatus(res.status, body.slice(0, 200)));
     return String((JSON.parse(body) as { text?: unknown }).text ?? "").trim();
   }
 }

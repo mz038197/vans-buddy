@@ -1,7 +1,7 @@
 // 夥伴一邊念旁白一邊做事 (VC-10), tested at the 夥伴核心 with fakes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Buddy, STILL_STARTING } from "../core/buddy";
+import { Buddy } from "../core/buddy";
 import { audio, FakeAgent, flush, makeFakes } from "./fakes";
 
 /** A 夥伴 that runs the 指令 「畫一隻貓」 and waits in Claude Code. */

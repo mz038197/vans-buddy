@@ -5,18 +5,18 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { Buddy } from "../core/buddy";
 import type { BuddyPorts, Clock, MicrophoneEvents } from "../core/ports";
-import { buddyText } from "../core/text";
 import { AcpAgent, type McpServer, type PermissionHandler } from "./acp";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
 import { aiWindowTools } from "./ai-window";
-import { shortcutContext, wireBuddyMcp } from "./buddy-mcp-wiring";
+import { commandContext, wireBuddyMcp } from "./buddy-mcp-wiring";
 import { buddyGroupName, buddyTabTools } from "./buddy-tab";
 import { wireEarphoneKey } from "./earphone-key-ipc";
 import { BUDDY_WINDOW_STYLE } from "./look";
 import { wireLook } from "./look-ipc";
 import { askRulesFile, wirePermissions } from "./permission-ipc";
 import { wireHeardWords } from "./heard-words-ipc";
+import { wireLanguage } from "./language-ipc";
 import { CHROME_OPTIONS, permissionAsk } from "./permission-settings";
 import { ApiKeyStore, SettingsStore } from "./settings";
 import { askTeacherTool } from "./teacher-tools";
@@ -53,16 +53,19 @@ function start() {
   try {
     copyError = ensureBuddyFolder(folder, oldUserData);
   } catch (err) {
-    dialog.showErrorBox(buddyText().startFailed, buddyText().cannotCreateFolder(folder.root, (err as Error).message));
+    // The settings may be in a folder that was there before; without it, the text is 繁體中文.
+    const words = new SettingsStore(folder.root).text();
+    dialog.showErrorBox(words.startFailed, words.cannotCreateFolder(folder.root, (err as Error).message));
     app.quit();
     return;
   }
   const settings = new SettingsStore(folder.root);
-  const apiKeys = new ApiKeyStore(folder.root, safeStorage);
+  const apiKeys = new ApiKeyStore(folder.root, safeStorage, process.env, settings.language);
+  const text = settings.text;
 
   buddyWindow = createBuddyWindow(settings);
   const send = (channel: string, value?: unknown) => buddyWindow?.webContents.send(channel, value);
-  const voice = new PageVoice(send);
+  const voice = new PageVoice(send, settings.language);
 
   const clock: Clock = {
     now: () => Date.now(),
@@ -136,6 +139,12 @@ function start() {
   wireEarphoneKey(ROOT, buddy, settings);
   wirePermissions(settings, buddy);
   wireHeardWords(settings, buddy);
+  // A new 夥伴語言: the tray, the menus and the pages show the new text. The settings window gets its text, and its title, again by itself.
+  wireLanguage(settings, buddy, () => {
+    tray?.setToolTip(text().name);
+    look.refreshMenu();
+    buddyWindow?.webContents.send("text:changed");
+  });
   // Start Claude Code when the page can show the 準備中 state.
   buddyWindow.webContents.once("did-finish-load", () => void mcpReady.then(() => buddy.start()));
 
@@ -163,7 +172,7 @@ function start() {
 
   ipcMain.handle("settings:history", () => buddy.history());
   // The pages (renderer/*.js) ask for their text in the 夥伴語言.
-  ipcMain.handle("text:pages", () => buddyText().pages);
+  ipcMain.handle("text:pages", () => text().pages);
   ipcMain.handle("settings:key-source", () => apiKeys.source());
   ipcMain.handle("settings:save-key", (_e, key: string) => {
     try {
@@ -175,16 +184,16 @@ function start() {
   });
 
   tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
-  tray.setToolTip(buddyText().name);
+  tray.setToolTip(text().name);
   // The tray and the right click on the picture share one menu (設定、隱私模式、開新對話、結束).
-  wireLook({
+  const look = wireLook({
     root: ROOT,
     buddy,
     settings,
     buddyWindow,
     tray,
     actions: {
-      openSettings,
+      openSettings: () => openSettings(text().settingsTitle),
       // The 夥伴核心 ends a running 指令 or question, opens a new session and tells the teacher.
       newConversation: () => void buddy.newConversation(),
       quit: () => app.quit(),
@@ -211,7 +220,8 @@ function createAgent(
     claudeOptions: () => ({ disallowedTools: [...DESKTOP_DISALLOWED_TOOLS], ...CHROME_OPTIONS }),
     onPermission,
     onSession,
-    promptContext: shortcutContext(settings),
+    language: settings.language,
+    promptContext: commandContext(settings),
   });
 }
 
@@ -261,12 +271,12 @@ function wireDrag(settings: SettingsStore) {
   });
 }
 
-function openSettings() {
+function openSettings(title: string) {
   if (settingsWindow) return settingsWindow.focus();
   settingsWindow = new BrowserWindow({
     width: 460,
     height: 760,
-    title: buddyText().settingsTitle,
+    title,
     icon: ICON,
     autoHideMenuBar: true,
     webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true },

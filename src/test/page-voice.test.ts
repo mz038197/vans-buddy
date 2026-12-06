@@ -2,11 +2,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PageVoice } from "../main/page-voice";
+import type { BuddyLanguage } from "../core/text";
 
-function voice() {
+function voice(language: BuddyLanguage = "zh-TW") {
   const sent: { channel: string; value?: unknown }[] = [];
-  const v = new PageVoice((channel, value) => sent.push({ channel, value }));
-  return { v, sent };
+  const settings = { language };
+  const v = new PageVoice((channel, value) => sent.push({ channel, value }), () => settings.language);
+  return { v, sent, settings };
 }
 
 /** Whether the promise has settled now. */
@@ -20,7 +22,7 @@ async function settled(p: Promise<void>) {
 test("念一句話：送到畫面；畫面說念完時才結束", async () => {
   const { v, sent } = voice();
   const spoken = v.speak("好，開始新的對話。");
-  assert.deepEqual(sent, [{ channel: "buddy:speak", value: { id: 1, text: "好，開始新的對話。" } }]);
+  assert.deepEqual(sent, [{ channel: "buddy:speak", value: { id: 1, text: "好，開始新的對話。", lang: "zh-TW", voices: ["zh-TW"] } }]);
   assert.equal(await settled(spoken), false);
 
   v.ended(1);
@@ -45,4 +47,24 @@ test("新的一句取代舊的一句：舊的結束；舊句晚到的念完通�
   assert.equal(await settled(second), false);
   v.ended(2);
   assert.equal(await settled(second), true);
+});
+
+// The computer voice follows the 夥伴語言 (VC-71).
+test("English：念英文，語音依序找 en-US、任何 en-*，都沒有時用系統預設", () => {
+  const { v, sent } = voice("en");
+  void v.speak("Next slide.");
+  assert.deepEqual(sent, [
+    { channel: "buddy:speak", value: { id: 1, text: "Next slide.", lang: "en-US", voices: ["en-US", "en-*"] } },
+  ]);
+});
+
+test("改夥伴語言以後不用重新啟動，下一句就換語音", () => {
+  const { v, sent, settings } = voice("zh-TW");
+  void v.speak("下一頁");
+  settings.language = "en";
+  void v.speak("Next slide.");
+  assert.deepEqual(
+    sent.map((s) => (s.value as { lang: string }).lang),
+    ["zh-TW", "en-US"],
+  );
 });
