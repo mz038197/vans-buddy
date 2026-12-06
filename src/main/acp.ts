@@ -45,17 +45,10 @@ const AUTH_REQUIRED = -32000;
 const HIDDEN_TOOLS = new Set(["ToolSearch"]);
 
 /**
- * The last line of the text that is Chinese: it has more Chinese characters than English words.
- * The model sometimes writes English work notes; the 夥伴 speaks only Chinese. A Chinese line can still
- * hold English names, such as 「Example Domain」. "" when no line is Chinese.
- */
-export function lastChineseLine(text: string): string {
-  return lastLineIn(text, "zh-TW");
-}
-
-/**
- * The last line of the text in the 夥伴語言. 繁體中文: see lastChineseLine. English: the line has more
- * English words than Chinese characters, so an English line can still hold a Chinese name. "" when there is none.
+ * The last line of the text in the 夥伴語言. The model sometimes writes work notes in the other language;
+ * the 夥伴 speaks only its 夥伴語言. "" when no line is in that language.
+ * 繁體中文: the line has more Chinese characters than English words, so it can still hold English names,
+ * such as 「Example Domain」. English: the line has more English words than Chinese characters.
  */
 export function lastLineIn(text: string, language: BuddyLanguage): string {
   const count = (s: string, re: RegExp) => (s.match(re) ?? []).length;
