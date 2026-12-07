@@ -32,7 +32,7 @@ export class FakeClock implements Clock {
  * By default the microphone opens at once: recorder.start() calls ready() before it returns.
  * With `slowMicrophone`, the test calls f.microphone.ready() or f.microphone.failed() itself.
  */
-export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; failTranscribe?: string; agent?: FakeAgent; slowMicrophone?: boolean; failPaste?: string } = {}) {
+export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; failTranscribe?: string; agent?: FakeAgent; slowMicrophone?: boolean; failPaste?: string; translation?: string; failTranslate?: string } = {}) {
   const clock = new FakeClock();
   const log: string[] = [];
   const view = { state: "idle" as BuddyState, bubble: null as string | null };
@@ -49,6 +49,8 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
   const pasteEnds: (PasteEnd | null)[] = [];
   /** The lines that the 夥伴 wrote in buddy.log. */
   const logLines: string[] = [];
+  /** Each text that the 夥伴 sent to the 翻譯器, with the 夥伴語言 to translate it into. */
+  const translateCalls: { text: string; language: BuddyLanguage }[] = [];
   const ports: BuddyPorts = {
     paste: {
       paste: async (text, end) => {
@@ -75,6 +77,13 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
         return opts.transcript ?? "";
       },
     },
+    translator: {
+      translate: async (text, language) => {
+        translateCalls.push({ text, language });
+        if (opts.failTranslate) throw new Error(opts.failTranslate);
+        return opts.translation ?? `[${language}] ${text}`;
+      },
+    },
     windows: { list: async () => opts.windows ?? [] },
     agent,
     speech,
@@ -87,7 +96,7 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
   };
   /** What the teacher says in the next listening. */
   const say = (text: string) => void (opts.transcript = text);
-  return { ports, clock, log, view, transcribeCalls, agent, get spoken() { return speech.spoken; }, speech, permissionRules, microphone, pasted, pasteEnds, logLines, say };
+  return { ports, clock, log, view, transcribeCalls, agent, get spoken() { return speech.spoken; }, speech, permissionRules, microphone, pasted, pasteEnds, logLines, translateCalls, say };
 }
 
 /**

@@ -29,6 +29,8 @@ export const TEXT = {
   privateFailed: "失敗",
   /** The result when Claude Code says nothing after its last tool call. The 夥伴核心 says it. */
   emptyResult: "完成了。",
+  /** The 翻譯器 failed or took too long on a 聽寫: the 夥伴 pasted the words as heard. */
+  translationFailed: "翻譯失敗，已貼上原文",
   permissionLabels: {
     commands: "執行指令（Bash、PowerShell）",
     files: "修改檔案",

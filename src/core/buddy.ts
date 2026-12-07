@@ -14,7 +14,7 @@ import { ANSWER_TIMEOUT_MS, classifyAnswer, NOT_CLEAR, type TeacherAnswer, type 
 import { classifyInterrupt, isNewConversation } from "./interrupt";
 import { VoiceQueue } from "./voice";
 import { ownSentence, TEXT } from "./text";
-import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
+import { DEFAULT_LANGUAGE, needsTranslation, type BuddyLanguage } from "./language";
 
 /** The 指令 that Claude Code works on now. */
 interface RunningCommand {
@@ -624,10 +624,12 @@ export class Buddy {
 
   /**
    * The audio of a listening from rest. A 呼叫詞 at the start makes it a 指令; anything else is 聽寫:
-   * the 夥伴 pastes it as the transcriber wrote it. 聽寫 does not go to Claude Code or into the 指令紀錄,
-   * and nothing is spoken.
+   * the 夥伴 pastes it in the 夥伴語言 that the listening started with. The 呼叫詞 and the 結尾口令 count in the
+   * words as heard; only the text between them goes to the 翻譯器, and only when it is not in the 夥伴語言 yet.
+   * 聽寫 does not go to Claude Code or into the 指令紀錄, and nothing is spoken, except when the translation fails.
    */
   private async recordedHeard(recording: Recording) {
+    const { language } = this.listening; // Read it now: a new listening can replace this.listening later.
     if (this.nothingToTranscribe(recording)) {
       const why = this.listening.micFailed ? "microphone failed" : this.listenMs < MIN_RECORDING_MS ? "recording too short" : "no sound";
       return this.listeningFailed(why);
@@ -642,12 +644,28 @@ export class Buddy {
     if (heard.kind === "nothing") return this.listeningFailed(text ? "only the call word" : "empty transcription");
     if (heard.kind === "command") return this.commandHeard(heard.text);
     if (heard.kind === "discard") return this.hearingDone();
+    const { text: pasteText, failed } = await this.inLanguage(heard.text, language);
     try {
-      await this.ports.paste.paste(heard.text, heard.end);
+      await this.ports.paste.paste(pasteText, heard.end);
     } catch (err) {
       return this.listeningFailed(`paste failed: ${reason(err)}`);
     }
     this.hearingDone();
+    if (failed) this.tell("notice", ownSentence(TEXT.translationFailed));
+  }
+
+  /**
+   * The text of a 聽寫 in `language`. When the 翻譯器 fails or takes too long, the text as heard, so the
+   * teacher's words do not get lost. The log gets the reason, never the words.
+   */
+  private async inLanguage(text: string, language: BuddyLanguage): Promise<{ text: string; failed: boolean }> {
+    if (!needsTranslation(text, language)) return { text, failed: false };
+    try {
+      return { text: await this.ports.translator.translate(text, language), failed: false };
+    } catch (err) {
+      this.ports.log?.(`translation failed: ${reason(err)}`);
+      return { text, failed: true };
+    }
   }
 
   /** The teacher said a 指令 after a listening from rest. While Claude Code starts, the 夥伴 only says so. */
