@@ -623,9 +623,9 @@ export class Buddy {
   }
 
   /**
-   * The audio of a listening from rest. A 呼叫詞 at the start makes it a 指令; anything else is 聽寫:
+   * The audio of a listening from rest. A 呼叫詞 at the start makes it a 指令. Anything else is 聽寫:
    * the 夥伴 pastes it in the 夥伴語言 that the listening started with. The 呼叫詞 and the 結尾口令 count in the
-   * words as heard; only the text between them goes to the 翻譯器, and only when it is not in the 夥伴語言 yet.
+   * words as heard. The 夥伴 translates only the text between them, and only when it is not in the 夥伴語言 yet.
    * 聽寫 does not go to Claude Code or into the 指令紀錄, and nothing is spoken, except when the translation fails.
    */
   private async recordedHeard(recording: Recording) {
@@ -655,7 +655,7 @@ export class Buddy {
   }
 
   /**
-   * The text of a 聽寫 in `language`. When the 翻譯器 fails or takes too long, the text as heard, so the
+   * The text of a 聽寫 in `language`. When the translation fails or takes too long, the text as heard, so the
    * teacher's words do not get lost. The log gets the reason, never the words.
    */
   private async inLanguage(text: string, language: BuddyLanguage): Promise<{ text: string; failed: boolean }> {

@@ -1,4 +1,4 @@
-// 翻譯器 (VC-74): translates a 聽寫 through the chat endpoint of vans_coding_router. Tested with a fake fetch.
+// RouterTranslator (VC-74): translates a 聽寫 through the chat endpoint of vans_coding_router. Tested with a fake fetch.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { RouterTranslator } from "../main/translator";

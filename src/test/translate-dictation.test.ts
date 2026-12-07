@@ -1,5 +1,5 @@
 // 聽寫翻成夥伴語言 (VC-74): the 夥伴 finds the 呼叫詞 and the 結尾口令 in the words as heard, then translates
-// only the 聽寫 text, and only when it is not in the 夥伴語言 yet. Tested at the 夥伴核心 with a fake 翻譯器.
+// only the 聽寫 text, and only when it is not in the 夥伴語言 yet. Tested at the 夥伴核心 with a fake translator port.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Buddy } from "../core/buddy";

@@ -3,7 +3,7 @@ import { TEXT } from "../core/text";
 import { ROUTER_BASE_URL } from "./transcriber";
 
 export const TRANSLATE_MODEL = "vcr-auto";
-/** The longest wait for a translation. A 聽寫 waits for it, so keep it short; on a timeout the 夥伴 pastes the words as heard. */
+/** The longest wait for a translation. A 聽寫 waits for it, so keep it short. On a timeout the 夥伴 pastes the words as heard. */
 export const TRANSLATE_TIMEOUT_MS = 15_000;
 
 /** The translation rules for each 夥伴語言. The model answers with the translation only. */
@@ -25,7 +25,7 @@ export interface RouterTranslatorOptions {
   timeoutMs?: number;
 }
 
-/** 翻譯器: translates the text of a 聽寫 into a 夥伴語言 through the chat endpoint of vans_coding_router. */
+/** Translates the text of a 聽寫 into a 夥伴語言 through the chat endpoint of vans_coding_router. */
 export class RouterTranslator {
   private readonly baseUrl: string;
   private readonly fetch: typeof globalThis.fetch;

@@ -77,7 +77,7 @@ export interface BuddyPorts {
   recorder: { start(mic: MicrophoneEvents): void; stop(): void };
   transcriber: { transcribe(req: TranscribeRequest): Promise<string> };
   /**
-   * 翻譯器: translates the text of a 聽寫 into `language` (a 夥伴語言). Resolves with the translation only.
+   * Translates the text of a 聽寫 into `language` (a 夥伴語言). Resolves with the translation only.
    * Rejects when it fails or takes too long. The 夥伴核心 decides when to translate.
    */
   translator: { translate(text: string, language: BuddyLanguage): Promise<string> };

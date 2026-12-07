@@ -49,7 +49,7 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
   const pasteEnds: (PasteEnd | null)[] = [];
   /** The lines that the 夥伴 wrote in buddy.log. */
   const logLines: string[] = [];
-  /** Each text that the 夥伴 sent to the 翻譯器, with the 夥伴語言 to translate it into. */
+  /** Each text that the 夥伴 sent for translation, with the 夥伴語言 to translate it into. */
   const translateCalls: { text: string; language: BuddyLanguage }[] = [];
   const ports: BuddyPorts = {
     paste: {
