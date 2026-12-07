@@ -59,6 +59,8 @@ export const TEXT = {
   noApiKey: "沒有 API Key。請在設定輸入 Classroom API Key，或設定環境變數 VCR_API_KEY。",
   routerTimeout: (seconds: number) => `router 逾時：${seconds} 秒沒有回應`,
   routerStatus: (status: number, body: string) => `router 回應 ${status}：${body}`,
+  translationNotJson: "router 的翻譯回覆不是 JSON",
+  emptyTranslation: "router 的翻譯回覆沒有譯文",
   emptyCallWords: "呼叫詞不能是空的，請至少填一個。",
   endPhraseTwice: (word: string) => `「${word}」放在兩個結尾口令裡，請只放在一個。`,
   noEncryption: "這台電腦不能加密儲存金鑰，請改用環境變數 VCR_API_KEY。",

@@ -39,11 +39,11 @@ export class RouterTranslator {
     try {
       reply = JSON.parse(replyText);
     } catch {
-      throw new Error("translation reply is not JSON"); // The parse error quotes the body.
+      throw new Error(TEXT.translationNotJson); // The parse error quotes the body.
     }
     const content = reply.choices?.[0]?.message?.content;
     const translation = typeof content === "string" ? content.trim() : "";
-    if (!translation) throw new Error("empty translation");
+    if (!translation) throw new Error(TEXT.emptyTranslation);
     return translation;
   }
 }
