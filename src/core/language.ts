@@ -15,3 +15,23 @@ export function knownLanguage(value: unknown): BuddyLanguage | undefined {
 export function cleanLanguage(value: unknown): BuddyLanguage {
   return knownLanguage(value) ?? DEFAULT_LANGUAGE;
 }
+
+const HAN = /\p{Script=Han}/u;
+const LATIN_LETTER = /[A-Za-z]/;
+
+/** The words of `text` with an English letter. A URL is one word. */
+function latinWords(text: string): number {
+  return text.split(/\s+/).filter((word) => LATIN_LETTER.test(word)).length;
+}
+
+/**
+ * True when the text of a 聽寫 is not in `language` yet, so the 夥伴 translates it.
+ * English: the text has a Chinese character.
+ * 繁體中文: the text has no Chinese character and has at least two English words.
+ * A mixed sentence such as 「打開 LINE」 is 繁體中文 already.
+ * One word such as 「LINE」, 「npm」 or a URL is a name, so the 夥伴 pastes it as heard.
+ */
+export function needsTranslation(text: string, language: BuddyLanguage): boolean {
+  if (language === "en") return HAN.test(text);
+  return !HAN.test(text) && latinWords(text) >= 2;
+}

@@ -76,6 +76,11 @@ export interface BuddyPorts {
   clock: Clock;
   recorder: { start(mic: MicrophoneEvents): void; stop(): void };
   transcriber: { transcribe(req: TranscribeRequest): Promise<string> };
+  /**
+   * Translates the text of a 聽寫 into `language` (a 夥伴語言). Resolves with the translation only.
+   * Rejects when it fails or takes too long. The 夥伴核心 decides when to translate.
+   */
+  translator: { translate(text: string, language: BuddyLanguage): Promise<string> };
   windows: { list(): Promise<OpenWindow[]> };
   agent: AgentPort;
   /** agent-desktop (操作畫面, #5). Prepared before Claude Code starts. Optional: without it the 夥伴 skips this step. */

@@ -29,6 +29,8 @@ export const TEXT = {
   privateFailed: "失敗",
   /** The result when Claude Code says nothing after its last tool call. The 夥伴核心 says it. */
   emptyResult: "完成了。",
+  /** The translation of a 聽寫 failed or took too long, so the 夥伴 pasted the words as heard. */
+  translationFailed: "翻譯失敗，已貼上原文",
   permissionLabels: {
     commands: "執行指令（Bash、PowerShell）",
     files: "修改檔案",
@@ -57,6 +59,8 @@ export const TEXT = {
   noApiKey: "沒有 API Key。請在設定輸入 Classroom API Key，或設定環境變數 VCR_API_KEY。",
   routerTimeout: (seconds: number) => `router 逾時：${seconds} 秒沒有回應`,
   routerStatus: (status: number, body: string) => `router 回應 ${status}：${body}`,
+  translationNotJson: "router 的翻譯回覆不是 JSON",
+  emptyTranslation: "router 的翻譯回覆沒有譯文",
   emptyCallWords: "呼叫詞不能是空的，請至少填一個。",
   endPhraseTwice: (word: string) => `「${word}」放在兩個結尾口令裡，請只放在一個。`,
   noEncryption: "這台電腦不能加密儲存金鑰，請改用環境變數 VCR_API_KEY。",
@@ -77,7 +81,7 @@ export const TEXT = {
       keyLabel: "輸入新的金鑰（加密存在這台電腦）",
       save: "儲存",
       wakeKeyTitle: "喚醒鍵",
-      wakeKeyHint: "按住說話、放開結束，或短按一下、說完自動結束。以呼叫詞開頭是指令，其他的話照原文打到游標位置。",
+      wakeKeyHint: "按住說話、放開結束，或短按一下、說完自動結束。以呼叫詞開頭是指令，其他的話打到游標位置。說的是另一種語言時，夥伴先翻成夥伴語言再打。",
       detect: "偵測按鍵",
       useKey: "設成喚醒鍵",
       clearKey: "取消喚醒鍵",
@@ -86,7 +90,7 @@ export const TEXT = {
       desktopTitle: "操作畫面",
       cursorOverlay: " 夥伴操作畫面時顯示虛擬游標（cursor overlay）",
       languageTitle: "夥伴語言",
-      languageHint: "呼叫詞和結尾口令請用這個語言設定",
+      languageHint: "聽寫會翻成這個語言。呼叫詞和結尾口令照你說的原文判斷，兩種語言都可以。",
       heardWordsTitle: "呼叫詞與結尾口令",
       heardWordsHint:
         "以呼叫詞開頭的話是指令，其他的話是聽寫。聽寫以結尾口令結束時，夥伴做那個動作。結尾口令前面要停頓一下（例如「今天交作業，送出」），否則是內文。每一欄可以填好幾個詞，用逗號分開。結尾口令的欄位清空時，那個動作關閉。從下一次聽取開始生效。",

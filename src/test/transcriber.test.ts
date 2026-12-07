@@ -11,7 +11,7 @@ function fakeFetch(reply: { status: number; body: unknown }) {
   return { fetch: fetch as typeof globalThis.fetch, calls };
 }
 
-test("轉錄送到 router 的 /v1/audio/transcriptions，模型 openai@gpt-transcribe，附上 prompt", async () => {
+test("轉錄送到 router 的 /v1/audio/transcriptions，模型 vcr-auto，附上 prompt", async () => {
   const f = fakeFetch({ status: 200, body: { text: " 把 LINE 關掉 " } });
   const t = new RouterTranscriber({ baseUrl: "https://router.test/", apiKey: () => "k-test", fetch: f.fetch });
   const text = await t.transcribe({ audio: new Uint8Array([1, 2, 3]), mime: "audio/webm;codecs=opus", prompt: "目前開著的視窗：LINE", language: "zh-TW" });
@@ -21,7 +21,7 @@ test("轉錄送到 router 的 /v1/audio/transcriptions，模型 openai@gpt-trans
   assert.equal(f.calls[0]!.init.method, "POST");
   assert.equal(new Headers(f.calls[0]!.init.headers).get("authorization"), "Bearer k-test");
   const form = f.calls[0]!.init.body as FormData;
-  assert.equal(form.get("model"), "openai@gpt-transcribe");
+  assert.equal(form.get("model"), "vcr-auto");
   assert.equal(form.get("prompt"), "目前開著的視窗：LINE");
   assert.equal((form.get("file") as File).name, "audio.webm");
 });
