@@ -53,7 +53,7 @@ const OPTIONS = [
 /** A 夥伴 that runs a 指令 and waits in Claude Code, so a permission request can come in. */
 async function busyBuddy() {
   const agent = new FakeAgent();
-  const said: { transcript?: string; agent: FakeAgent } = { transcript: "夥伴，幫我列出桌面的檔案", agent };
+  const said: NonNullable<Parameters<typeof makeFakes>[0]> = { transcript: "夥伴，幫我列出桌面的檔案", agent };
   const f = makeFakes(said);
   const buddy = new Buddy(f.ports);
   const started = buddy.start();
@@ -61,7 +61,7 @@ async function busyBuddy() {
   await started;
   void speak(f, buddy);
   await new Promise((r) => setImmediate(r));
-  return { f, buddy, say: (text: string) => (said.transcript = text) };
+  return { f, buddy, said, say: (text: string) => (said.transcript = text) };
 }
 
 test("權限請求變成確認點：說出被關掉的開關名稱；老師說「好」→ 只允許這一次", async () => {
@@ -119,4 +119,38 @@ test("權限開關：關掉「操作畫面」後，移到或切到 AI 窗（go_t
   buddy.permissionsChanged({ desktop: false });
   await speak(f, buddy);
   assert.ok(f.permissionRules.at(-1)!.includes("mcp__vans__go_to_ai_window"));
+});
+
+// VC-91: no Claude Code reads the answer to a permission request, so a model judges it. A word list misses natural answers.
+test("權限請求：模型把老師的回答判斷成同意 → 只允許這一次；模型拿到問題和老師的原文", async () => {
+  const { f, buddy, said } = await busyBuddy();
+  const choice = buddy.permissionRequest({ tool: "PowerShell", title: "Get-ChildItem", options: OPTIONS });
+  said.transcript = "沒關係，跑吧";
+  said.verdict = "agree";
+  await speak(f, buddy);
+  assert.equal(await choice, "allow-x");
+  assert.deepEqual(f.judgeCalls, [{ question: "「執行指令」被關掉了，要臨時允許一次嗎？", answer: "沒關係，跑吧" }]);
+});
+
+test("權限請求：模型判斷不清楚 → 再問一次，不猜", async () => {
+  const { f, buddy, said } = await busyBuddy();
+  let settled = false;
+  const choice = buddy.permissionRequest({ tool: "PowerShell", options: OPTIONS });
+  void choice.then(() => (settled = true));
+  said.transcript = "嗯";
+  said.verdict = "unclear";
+  await speak(f, buddy);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(settled, false);
+  assert.equal(f.view.bubble, "我沒聽清楚。「執行指令」被關掉了，要臨時允許一次嗎？");
+});
+
+test("權限請求：模型失敗時，用詞表判斷；「不要」→ 拒絕這一次", async () => {
+  const { f, buddy, said } = await busyBuddy();
+  const choice = buddy.permissionRequest({ tool: "PowerShell", options: OPTIONS });
+  said.transcript = "不要";
+  said.verdict = "agree"; // ignored: the model fails
+  said.failJudge = "router down";
+  await speak(f, buddy);
+  assert.equal(await choice, "reject-x");
 });

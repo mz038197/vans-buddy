@@ -165,7 +165,7 @@ test("English：Claude Code 最後沒有說話時，夥伴用中文語音念「�
   assert.equal(buddy.history()[0].result, "完成了。");
 });
 
-test("English：Claude Code 的確認點用英文語音念；聽不清楚時，「我沒聽清楚。」用中文語音念", async () => {
+test("English：Claude Code 的確認點用英文語音念；轉錄是空的時，「我沒聽清楚。」用中文語音念", async () => {
   const agent = new FakeAgent();
   const said = { transcript: "buddy, send the form", agent };
   const { f, buddy } = await englishBuddy(said);
@@ -175,7 +175,7 @@ test("English：Claude Code 的確認點用英文語音念；聽不清楚時，�
   assert.deepEqual(f.speech.said, [{ text: "Send the form?", language: "en" }]);
 
   f.speech.end();
-  said.transcript = "hmm";
+  said.transcript = "";
   await speak(f, buddy);
   assert.equal(f.view.bubble, "我沒聽清楚。Send the form?");
   f.speech.end();
@@ -187,7 +187,7 @@ test("English：Claude Code 的確認點用英文語音念；聽不清楚時，�
 
   said.transcript = "yes";
   await speak(f, buddy);
-  assert.deepEqual(await answer, { kind: "agree" });
+  assert.deepEqual(await answer, { kind: "confirm_reply", text: "yes" });
 });
 
 test("English：權限開關的確認點是夥伴自己的話，用中文語音念", async () => {

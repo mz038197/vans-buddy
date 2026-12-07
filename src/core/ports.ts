@@ -1,5 +1,6 @@
 import type { PasteEnd } from "./heard";
 import type { BuddyLanguage } from "./language";
+import type { Verdict } from "./teacher-question";
 
 /**
  * `starting` (準備中): Claude Code is not ready yet. `idle`: the 夥伴 rests.
@@ -81,6 +82,11 @@ export interface BuddyPorts {
    * Rejects when it fails or takes too long. The 夥伴核心 decides when to translate.
    */
   translator: { translate(text: string, language: BuddyLanguage): Promise<string> };
+  /**
+   * Reads the teacher's answer to a 確認點 of the 夥伴's own (a permission request, 換指令), where no Claude Code reads it.
+   * Resolves with 同意, 不同意 or unclear. Rejects when it fails or takes too long: the 夥伴 then uses its word list.
+   */
+  answerJudge: { judge(question: string, answer: string): Promise<Verdict> };
   windows: { list(): Promise<OpenWindow[]> };
   agent: AgentPort;
   /** agent-desktop (操作畫面, #5). Prepared before Claude Code starts. Optional: without it the 夥伴 skips this step. */

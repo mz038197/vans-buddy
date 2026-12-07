@@ -1,6 +1,7 @@
 import type { AgentProgress, BuddyPorts, BuddyState, Clock, MicrophoneEvents, OpenWindow, Sentence, TranscribeRequest } from "../core/ports";
 import type { PasteEnd } from "../core/heard";
 import type { BuddyLanguage } from "../core/language";
+import { classifyAnswer, type Verdict } from "../core/teacher-question";
 
 /** A clock that only moves when the test calls advance(). */
 export class FakeClock implements Clock {
@@ -32,7 +33,7 @@ export class FakeClock implements Clock {
  * By default the microphone opens at once: recorder.start() calls ready() before it returns.
  * With `slowMicrophone`, the test calls f.microphone.ready() or f.microphone.failed() itself.
  */
-export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; failTranscribe?: string; agent?: FakeAgent; slowMicrophone?: boolean; failPaste?: string; translation?: string; failTranslate?: string } = {}) {
+export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; failTranscribe?: string; agent?: FakeAgent; slowMicrophone?: boolean; failPaste?: string; translation?: string; failTranslate?: string; verdict?: Verdict; failJudge?: string } = {}) {
   const clock = new FakeClock();
   const log: string[] = [];
   const view = { state: "idle" as BuddyState, bubble: null as string | null };
@@ -51,7 +52,17 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
   const logLines: string[] = [];
   /** Each text that the 夥伴 sent for translation, with the 夥伴語言 to translate it into. */
   const translateCalls: { text: string; language: BuddyLanguage }[] = [];
+  /** Each answer that the 夥伴 gave the model to judge, with its question. */
+  const judgeCalls: { question: string; answer: string }[] = [];
   const ports: BuddyPorts = {
+    // Without `verdict`, the fake model reads the answer as the word list does, so older tests keep their meaning.
+    answerJudge: {
+      judge: async (question, answer) => {
+        judgeCalls.push({ question, answer });
+        if (opts.failJudge) throw new Error(opts.failJudge);
+        return opts.verdict ?? classifyAnswer(answer);
+      },
+    },
     paste: {
       paste: async (text, end) => {
         if (opts.failPaste) throw new Error(opts.failPaste);
@@ -96,7 +107,7 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
   };
   /** What the teacher says in the next listening. */
   const say = (text: string) => void (opts.transcript = text);
-  return { ports, clock, log, view, transcribeCalls, agent, get spoken() { return speech.spoken; }, speech, permissionRules, microphone, pasted, pasteEnds, logLines, translateCalls, say };
+  return { ports, clock, log, view, transcribeCalls, agent, get spoken() { return speech.spoken; }, speech, permissionRules, microphone, pasted, pasteEnds, logLines, translateCalls, judgeCalls, say };
 }
 
 /**

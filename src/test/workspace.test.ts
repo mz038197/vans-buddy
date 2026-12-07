@@ -59,6 +59,8 @@ test("夥伴規則：四類確認點一定要呼叫 ask_teacher，永遠不輸�
   assert.match(section, /一定要先呼叫 mcp__vans__ask_teacher/);
   for (const kind of [/付款.*購買.*訂位/, /訊息.*email.*發文.*表單/, /刪除檔案或資料/, /關閉未存檔/]) assert.match(section, kind);
   assert.match(section, /不同意.*不要做/);
+  assert.match(section, /老師說的原文/);
+  assert.match(section, /不明確.*再問一次.*不要猜/);
   assert.match(section, /kind: "ask_back"/);
   assert.match(section, /永遠不要輸入密碼或信用卡號/);
 });

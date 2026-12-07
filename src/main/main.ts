@@ -23,6 +23,7 @@ import { ApiKeyStore, SettingsStore } from "./settings";
 import { askTeacherTool } from "./teacher-tools";
 import { loggedTranscriber, RouterTranscriber } from "./transcriber";
 import { RouterTranslator } from "./translator";
+import { RouterAnswerJudge } from "./answer-judge";
 import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog, timed } from "./log";
 import { PageVoice } from "./page-voice";
@@ -111,6 +112,7 @@ function start() {
     },
     transcriber: loggedTranscriber(log, transcriber),
     translator: new RouterTranslator({ apiKey: () => apiKeys.get() }),
+    answerJudge: new RouterAnswerJudge({ apiKey: () => apiKeys.get() }),
     windows: { list: () => listOpenWindows(() => app.getAppMetrics().map((m) => m.pid)) },
     agent: {
       start: () => timed(log, "agent.start", () => agent.start()),

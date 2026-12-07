@@ -27,7 +27,19 @@ async function answerByVoice(f: ReturnType<typeof makeFakes>, buddy: Buddy) {
   await buddy.recorded(audio());
 }
 
-test("確認點：念出問題、圖案進入確認中；老師說「好」→ 回傳同意", async () => {
+// VC-91: the 夥伴 does not judge an answer to a 確認點. Claude Code gets it as heard, so no natural answer is lost.
+for (const said of ["沒錯，刪吧", "嗯那個我想一下", "确定"])
+  test(`確認點：老師的回答「${said}」照原文交給 Claude Code，夥伴不判斷`, async () => {
+    const { f, buddy, say } = await busyBuddy();
+    const answer = buddy.askTeacher({ question: "要刪除這個檔案嗎？", kind: "confirm" });
+    say(said);
+    await answerByVoice(f, buddy);
+    assert.deepEqual(await answer, { kind: "confirm_reply", text: said });
+    assert.equal(f.view.state, "processing");
+    assert.equal(f.view.bubble, said);
+  });
+
+test("確認點：念出問題、圖案進入確認中；老師說「好」→ 原文交給 Claude Code，回到處理中", async () => {
   const { f, buddy, say } = await busyBuddy();
   const answer = buddy.askTeacher({ question: "表單填好了，要送出嗎？", kind: "confirm" });
   assert.equal(f.view.state, "confirming");
@@ -36,27 +48,17 @@ test("確認點：念出問題、圖案進入確認中；老師說「好」→ �
 
   say("好");
   await answerByVoice(f, buddy);
-  assert.deepEqual(await answer, { kind: "agree" });
+  assert.deepEqual(await answer, { kind: "confirm_reply", text: "好" });
   assert.equal(f.view.state, "processing");
 });
 
-test("確認點：老師說「不要」→ 回傳不同意，問題收起，回到處理中，泡泡顯示老師的回答", async () => {
-  const { f, buddy, say } = await busyBuddy();
-  const answer = buddy.askTeacher({ question: "要送出表單嗎？", kind: "confirm" });
-  say("不要");
-  await answerByVoice(f, buddy);
-  assert.deepEqual(await answer, { kind: "disagree", reason: "said" });
-  assert.equal(f.view.state, "processing");
-  assert.equal(f.view.bubble, "不要");
-});
-
-test("確認點：聽不清楚時再問一次，不猜；第二次說「可以」才回傳同意", async () => {
+test("確認點：轉錄是空的才算聽不清楚，再問一次；第二次的回答才交給 Claude Code", async () => {
   const { f, buddy, say } = await busyBuddy();
   let settled = false;
   const answer = buddy.askTeacher({ question: "要刪除這個檔案嗎？", kind: "confirm" });
   void answer.then(() => (settled = true));
 
-  say("嗯那個我想一下");
+  say("");
   await answerByVoice(f, buddy);
   await flush();
   assert.equal(settled, false);
@@ -66,40 +68,16 @@ test("確認點：聽不清楚時再問一次，不猜；第二次說「可以�
 
   say("可以");
   await answerByVoice(f, buddy);
-  assert.deepEqual(await answer, { kind: "agree" });
+  assert.deepEqual(await answer, { kind: "confirm_reply", text: "可以" });
 });
 
-// VC-68: English and Chinese answers both work, whatever the 夥伴語言.
-for (const said of ["yes", "Yes!", "sure", "OK.", "go ahead", "Sure, go ahead."])
-  test(`確認點：老師說英文的同意「${said}」→ 回傳同意`, async () => {
-    const { f, buddy, say } = await busyBuddy();
-    const answer = buddy.askTeacher({ question: "要送出表單嗎？", kind: "confirm" });
-    say(said);
-    await answerByVoice(f, buddy);
-    assert.deepEqual(await answer, { kind: "agree" });
-  });
-
-for (const said of ["no", "No.", "don't", "Don't do it", "not now", "no, ok", "OK, no", "好，don't"])
-  test(`確認點：老師說英文或混合的不同意「${said}」→ 回傳不同意`, async () => {
-    const { f, buddy, say } = await busyBuddy();
-    const answer = buddy.askTeacher({ question: "要送出表單嗎？", kind: "confirm" });
-    say(said);
-    await answerByVoice(f, buddy);
-    assert.deepEqual(await answer, { kind: "disagree", reason: "said" });
-  });
-
-for (const said of ["maybe", "let me think", "hmm"])
-  test(`確認點：不清楚的英文回答「${said}」→ 再問一次，不猜`, async () => {
-    const { f, buddy, say } = await busyBuddy();
-    let settled = false;
-    const answer = buddy.askTeacher({ question: "要刪除這個檔案嗎？", kind: "confirm" });
-    void answer.then(() => (settled = true));
-    say(said);
-    await answerByVoice(f, buddy);
-    await flush();
-    assert.equal(settled, false);
-    assert.equal(f.view.bubble, "我沒聽清楚。要刪除這個檔案嗎？");
-  });
+test("確認點：回答開頭的呼叫詞拿掉，其餘原文交給 Claude Code", async () => {
+  const { f, buddy, say } = await busyBuddy();
+  const answer = buddy.askTeacher({ question: "要送出嗎？", kind: "confirm" });
+  say("夥伴，送出去吧");
+  await answerByVoice(f, buddy);
+  assert.deepEqual(await answer, { kind: "confirm_reply", text: "送出去吧" });
+});
 
 test("確認點：轉錄失敗或錄音太短也算聽不清楚，再問一次", async () => {
   const { f, buddy } = await busyBuddy();
@@ -139,7 +117,7 @@ test("確認點：老師開始回答後，60 秒的計時停止", async () => {
   buddy.wakeKeyUp();
   say("好的");
   await buddy.recorded(audio());
-  assert.deepEqual(await answer, { kind: "agree" });
+  assert.deepEqual(await answer, { kind: "confirm_reply", text: "好的" });
 });
 
 test("確認點：一般語音回覆關掉、隱私模式開著時，問題仍然顯示並念出", async () => {
@@ -160,7 +138,7 @@ test("確認點：用滑鼠點圖案也能回答", async () => {
   buddy.click();
   say("不行");
   await buddy.recorded(audio());
-  assert.deepEqual(await answer, { kind: "disagree", reason: "said" });
+  assert.deepEqual(await answer, { kind: "confirm_reply", text: "不行" });
 });
 
 test("確認點的回答不會變成新的指令送給 Claude Code", async () => {
@@ -214,12 +192,12 @@ test("一次只問一個問題：第二個問題等第一個回答後才問", as
   assert.equal(f.view.bubble, "第一題？");
   say("好");
   await answerByVoice(f, buddy);
-  assert.deepEqual(await first, { kind: "agree" });
+  assert.deepEqual(await first, { kind: "confirm_reply", text: "好" });
   assert.equal(f.view.bubble, "第二題？");
   assert.equal(f.view.state, "confirming");
   say("不要");
   await answerByVoice(f, buddy);
-  assert.deepEqual(await second, { kind: "disagree", reason: "said" });
+  assert.deepEqual(await second, { kind: "confirm_reply", text: "不要" });
 });
 
 test("指令結束後回到待命", async () => {

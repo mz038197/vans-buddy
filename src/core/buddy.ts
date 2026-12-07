@@ -38,6 +38,11 @@ interface AskedQuestion {
   question: TeacherQuestion;
   language: BuddyLanguage;
   resolve(answer: TeacherAnswer): void;
+  /**
+   * Who reads an answer to a 確認點. `agent`: Claude Code gets the words as heard (ask_teacher).
+   * `buddy`: the 夥伴 sorts it into 同意 or 不同意, because no Claude Code reads it (permission request).
+   */
+  judge: "agent" | "buddy";
 }
 
 /** The question that waits for the teacher (確認中). */
@@ -446,7 +451,7 @@ export class Buddy {
     if (verdict === "stop") return this.cancelCommand(current, null);
     this.resume("processing");
     if (verdict === "continue") return this.resumeQuestions();
-    const answer = await this.ask({ question: TEXT.switchQuestion, kind: "confirm" }, DEFAULT_LANGUAGE);
+    const answer = await this.ask({ question: TEXT.switchQuestion, kind: "confirm" }, DEFAULT_LANGUAGE, "buddy");
     if (answer.kind !== "agree") return;
     if (this.current === current) this.cancelCommand(current, text);
     else if (!this.current && this.state === "idle") await this.runCommand(text);
@@ -508,13 +513,13 @@ export class Buddy {
    * No answer in 60 s is 不同意. One question at a time: a second question waits for the first.
    */
   askTeacher(question: TeacherQuestion): Promise<TeacherAnswer> {
-    return this.ask(question, this.current?.language ?? this.language);
+    return this.ask(question, this.current?.language ?? this.language, "agent");
   }
 
   /** Ask a question in `language`. One question at a time: a second question waits for the first. */
-  private ask(question: TeacherQuestion, language: BuddyLanguage): Promise<TeacherAnswer> {
+  private ask(question: TeacherQuestion, language: BuddyLanguage, judge: AskedQuestion["judge"]): Promise<TeacherAnswer> {
     return new Promise((resolve) => {
-      this.waitingQuestions.push({ question, language, resolve });
+      this.waitingQuestions.push({ question, language, resolve, judge });
       // While the teacher speaks to the 夥伴 (插話), the question waits for that first.
       if (!this.asking && !this.teacherFirst()) this.nextQuestion();
     });
@@ -526,7 +531,7 @@ export class Buddy {
    * Resolves with the chosen option id, or null when the request has no such option.
    */
   async permissionRequest(ask: PermissionAsk): Promise<string | null> {
-    const answer = await this.ask({ question: permissionQuestion(ask), kind: "confirm", signal: ask.signal }, DEFAULT_LANGUAGE);
+    const answer = await this.ask({ question: permissionQuestion(ask), kind: "confirm", signal: ask.signal }, DEFAULT_LANGUAGE, "buddy");
     const kind = answer.kind === "agree" ? "allow_once" : "reject_once";
     return ask.options.find((o) => o.kind === kind)?.optionId ?? null;
   }
@@ -534,7 +539,7 @@ export class Buddy {
   private nextQuestion() {
     const next = this.waitingQuestions.shift();
     if (!next) return;
-    const { question, language, resolve } = next;
+    const { question, language, resolve, judge } = next;
     if (question.signal?.aborted) {
       resolve({ kind: "disagree", reason: "cancelled" });
       this.nextQuestion();
@@ -542,7 +547,7 @@ export class Buddy {
     }
     const busy = this.state === "processing" || this.state === "listening" || this.state === "confirming";
     const onAbort = () => this.endQuestion({ kind: "disagree", reason: "cancelled" });
-    this.asking = { question, language, resolve, timer: null, after: busy ? "processing" : "idle", onAbort };
+    this.asking = { question, language, resolve, judge, timer: null, after: busy ? "processing" : "idle", onAbort };
     question.signal?.addEventListener("abort", onAbort, { once: true });
     this.poseQuestion();
   }
@@ -586,12 +591,33 @@ export class Buddy {
     // when the teacher says one anyway (「夥伴，好」), it does not count.
     const askBack = open.question.kind === "ask_back";
     const text = askBack ? heard : this.withoutCallWord(heard);
-    const verdict = askBack ? (text ? "reply" : "unclear") : classifyAnswer(text);
-    if (verdict !== "unclear" && this.current) this.answered(this.current, text);
-    if (verdict === "agree") this.endQuestion({ kind: "agree" });
-    else if (verdict === "disagree") this.endQuestion({ kind: "disagree", reason: "said" });
-    else if (verdict === "reply") this.endQuestion({ kind: "reply", text });
-    else this.poseQuestion(true); // ask again, do not guess
+    const answer = await this.readAnswer(open, text);
+    if (this.asking !== open) {
+      // The question ended (cancelled) while the model read the answer.
+      this.resume(this.afterAnswer);
+      return;
+    }
+    if (!answer) return this.poseQuestion(true); // ask again, do not guess
+    if (this.current) this.answered(this.current, text);
+    this.endQuestion(answer);
+  }
+
+  /**
+   * The answer to the open question, or null when it is not understood. Claude Code reads the words of its own
+   * questions, so no natural answer is lost to a word list. A 確認點 of the 夥伴's own (a permission request, 換指令)
+   * has no Claude Code to read it: the model judges it, and the word list only when the model fails.
+   */
+  private async readAnswer(open: OpenQuestion, text: string): Promise<TeacherAnswer | null> {
+    if (!text) return null;
+    if (open.question.kind === "ask_back") return { kind: "reply", text };
+    if (open.judge === "agent") return { kind: "confirm_reply", text };
+    const verdict = await this.ports.answerJudge.judge(open.question.question, text).catch((err) => {
+      this.ports.log?.(`answer judge failed: ${reason(err)}`);
+      return classifyAnswer(text);
+    });
+    if (verdict === "agree") return { kind: "agree" };
+    if (verdict === "disagree") return { kind: "disagree", reason: "said" };
+    return null;
   }
 
   /** The heard text without a 呼叫詞 at its start (插話, 確認點), or the text as heard when it has none. */
