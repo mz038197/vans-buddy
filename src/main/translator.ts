@@ -68,7 +68,8 @@ export class RouterTranslator {
     } catch {
       throw new Error("translation reply is not JSON"); // The parse error quotes the body.
     }
-    const translation = String(reply.choices?.[0]?.message?.content ?? "").trim();
+    const content = reply.choices?.[0]?.message?.content;
+    const translation = typeof content === "string" ? content.trim() : "";
     if (!translation) throw new Error("empty translation");
     return translation;
   }

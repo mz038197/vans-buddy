@@ -63,6 +63,14 @@ test("回覆沒有譯文時失敗，讓夥伴貼上原文", async () => {
   await assert.rejects(t.translate("你好", "en"));
 });
 
+for (const content of [42, { text: "Hello" }, ["Hello"], null]) {
+  test(`回覆的譯文不是字串（${JSON.stringify(content)}）時失敗，讓夥伴貼上原文`, async () => {
+    const f = fakeFetch({ status: 200, body: { choices: [{ message: { role: "assistant", content } }] } });
+    const t = new RouterTranslator({ baseUrl: "https://router.test", apiKey: () => "k", fetch: f.fetch });
+    await assert.rejects(t.translate("你好", "en"));
+  });
+}
+
 test("沒有 API Key 時不呼叫 router", async () => {
   const f = fakeFetch(answer("x"));
   const t = new RouterTranslator({ baseUrl: "https://router.test", apiKey: () => null, fetch: f.fetch });
