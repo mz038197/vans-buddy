@@ -38,12 +38,15 @@ interface AskedQuestion {
   question: TeacherQuestion;
   language: BuddyLanguage;
   resolve(answer: TeacherAnswer): void;
-  /**
-   * Who reads an answer to a 確認點. `agent`: Claude Code gets the words as heard (ask_teacher).
-   * `buddy`: the 夥伴 sorts it into 同意 or 不同意, because no Claude Code reads it (permission request).
-   */
-  judge: "agent" | "buddy";
+  readBy: AnswerReader;
 }
+
+/**
+ * Who reads an answer to a 確認點. `claude-code`: Claude Code gets the words as heard (ask_teacher).
+ * `buddy`: the 夥伴 sorts the answer into 同意 or 不同意, because Claude Code does not read it
+ * (a permission request, 換指令).
+ */
+type AnswerReader = "claude-code" | "buddy";
 
 /** The question that waits for the teacher (確認中). */
 interface OpenQuestion extends AskedQuestion {
@@ -513,13 +516,13 @@ export class Buddy {
    * No answer in 60 s is 不同意. One question at a time: a second question waits for the first.
    */
   askTeacher(question: TeacherQuestion): Promise<TeacherAnswer> {
-    return this.ask(question, this.current?.language ?? this.language, "agent");
+    return this.ask(question, this.current?.language ?? this.language, "claude-code");
   }
 
   /** Ask a question in `language`. One question at a time: a second question waits for the first. */
-  private ask(question: TeacherQuestion, language: BuddyLanguage, judge: AskedQuestion["judge"]): Promise<TeacherAnswer> {
+  private ask(question: TeacherQuestion, language: BuddyLanguage, readBy: AnswerReader): Promise<TeacherAnswer> {
     return new Promise((resolve) => {
-      this.waitingQuestions.push({ question, language, resolve, judge });
+      this.waitingQuestions.push({ question, language, resolve, readBy });
       // While the teacher speaks to the 夥伴 (插話), the question waits for that first.
       if (!this.asking && !this.teacherFirst()) this.nextQuestion();
     });
@@ -539,7 +542,7 @@ export class Buddy {
   private nextQuestion() {
     const next = this.waitingQuestions.shift();
     if (!next) return;
-    const { question, language, resolve, judge } = next;
+    const { question, language, resolve, readBy } = next;
     if (question.signal?.aborted) {
       resolve({ kind: "disagree", reason: "cancelled" });
       this.nextQuestion();
@@ -547,7 +550,7 @@ export class Buddy {
     }
     const busy = this.state === "processing" || this.state === "listening" || this.state === "confirming";
     const onAbort = () => this.endQuestion({ kind: "disagree", reason: "cancelled" });
-    this.asking = { question, language, resolve, judge, timer: null, after: busy ? "processing" : "idle", onAbort };
+    this.asking = { question, language, resolve, readBy, timer: null, after: busy ? "processing" : "idle", onAbort };
     question.signal?.addEventListener("abort", onAbort, { once: true });
     this.poseQuestion();
   }
@@ -578,23 +581,20 @@ export class Buddy {
     this.startListening();
   }
 
+  /**
+   * The audio of an answer. `answering` stays true until the answer is read: while the transcription and the
+   * model work, a cancel does not change the state, and a press does not start a 插話.
+   */
   private async recordedAnswer(recording: Recording) {
-    this.answering = false;
-    const heard = await this.heardText(recording);
     const open = this.asking;
-    if (!open) {
-      // The question ended (cancelled) while the teacher spoke.
-      this.resume(this.afterAnswer);
-      return;
-    }
-    // A 反問 answer is free text: Claude Code gets it as heard. A 確認點 answer needs no 呼叫詞;
-    // when the teacher says one anyway (「夥伴，好」), it does not count.
-    const askBack = open.question.kind === "ask_back";
-    const text = askBack ? heard : this.withoutCallWord(heard);
-    const answer = await this.readAnswer(open, text);
-    if (this.asking !== open) {
-      // The question ended (cancelled) while the model read the answer.
-      this.resume(this.afterAnswer);
+    const heard = await this.heardText(recording);
+    const text = open ? this.answerText(open, heard) : "";
+    const answer = open && this.asking === open ? await this.readAnswer(open, text) : null;
+    this.answering = false;
+    if (!open || this.asking !== open) {
+      // The question ended (cancelled) while the teacher spoke or while the model read the answer.
+      // When the next question is open, it set its own state.
+      if (!this.asking) this.resume(this.afterAnswer);
       return;
     }
     if (!answer) return this.poseQuestion(true); // ask again, do not guess
@@ -603,14 +603,23 @@ export class Buddy {
   }
 
   /**
-   * The answer to the open question, or null when it is not understood. Claude Code reads the words of its own
-   * questions, so no natural answer is lost to a word list. A 確認點 of the 夥伴's own (a permission request, 換指令)
-   * has no Claude Code to read it: the model judges it, and the word list only when the model fails.
+   * The words of an answer. A 反問 answer is free text: Claude Code gets it as heard. A 確認點 answer needs no
+   * 呼叫詞; when the teacher says one anyway (「夥伴，好」), it does not count.
+   */
+  private answerText(open: OpenQuestion, heard: string): string {
+    return open.question.kind === "ask_back" ? heard : this.withoutCallWord(heard);
+  }
+
+  /**
+   * The answer to the open question, or null when the 夥伴 does not understand it.
+   * Claude Code reads the words of its own questions, so a word list does not lose a natural answer.
+   * Claude Code does not read a 確認點 of the 夥伴's own (a permission request, 換指令). The model judges it.
+   * When the model fails, the word list judges it.
    */
   private async readAnswer(open: OpenQuestion, text: string): Promise<TeacherAnswer | null> {
     if (!text) return null;
     if (open.question.kind === "ask_back") return { kind: "reply", text };
-    if (open.judge === "agent") return { kind: "confirm_reply", text };
+    if (open.readBy === "claude-code") return { kind: "confirm_reply", text };
     const verdict = await this.ports.answerJudge.judge(open.question.question, text).catch((err) => {
       this.ports.log?.(`answer judge failed: ${reason(err)}`);
       return classifyAnswer(text);

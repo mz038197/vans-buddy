@@ -1,4 +1,5 @@
-// The shared request code for vans_coding_router: the 轉錄器 (transcriber.ts) and the 聽寫 translation (translator.ts) use it.
+// The shared request code for vans_coding_router. The 轉錄器 (transcriber.ts), the 聽寫 translation (translator.ts)
+// and the answer judge (answer-judge.ts) use it.
 import { TEXT } from "../core/text";
 
 export const ROUTER_BASE_URL = "https://ai.vanscoding.com";
@@ -49,5 +50,30 @@ export class RouterClient {
       if (signal.aborted) throw new Error(TEXT.routerTimeout(Math.round(limit / 1000)));
       throw err;
     }
+  }
+
+  /**
+   * Sends one system message and one user message to the chat endpoint with the automatic model.
+   * Returns the trimmed text of the reply, or "" when the reply has no text.
+   * An error text never quotes the reply: the reply can repeat the teacher's words, and buddy.log never gets them.
+   */
+  async chat(system: string, user: string, notJson: string): Promise<string> {
+    const body = JSON.stringify({
+      model: ROUTER_AUTO_MODEL,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+    });
+    const { res, body: replyText } = await this.post("/v1/chat/completions", body, { "Content-Type": "application/json" });
+    if (!res.ok) throw new Error(TEXT.routerStatus(res.status, ""));
+    let reply: { choices?: { message?: { content?: unknown } }[] };
+    try {
+      reply = JSON.parse(replyText);
+    } catch {
+      throw new Error(notJson); // The parse error quotes the body.
+    }
+    const content = reply.choices?.[0]?.message?.content;
+    return typeof content === "string" ? content.trim() : "";
   }
 }

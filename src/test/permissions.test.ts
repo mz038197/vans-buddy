@@ -154,3 +154,27 @@ test("權限請求：模型失敗時，用詞表判斷；「不要」→ 拒絕�
   await speak(f, buddy);
   assert.equal(await choice, "reject-x");
 });
+
+test("權限請求：模型判斷時問題被取消，下一個問題照常顯示，老師可以回答它", async () => {
+  const { f, buddy, said } = await busyBuddy();
+  let release = () => {};
+  said.judgeGate = new Promise<void>((r) => (release = r));
+  const abort = new AbortController();
+  const first = buddy.permissionRequest({ tool: "PowerShell", options: OPTIONS, signal: abort.signal });
+  const second = buddy.askTeacher({ question: "要送出表單嗎？", kind: "confirm" });
+  said.transcript = "好";
+  const answered = speak(f, buddy);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(f.judgeCalls.length, 1, "the model judges now");
+  abort.abort();
+  assert.equal(await first, "reject-x");
+  release();
+  await answered;
+  assert.equal(f.view.state, "confirming");
+  assert.equal(f.view.bubble, "要送出表單嗎？");
+
+  said.judgeGate = undefined;
+  said.transcript = "送吧";
+  await speak(f, buddy);
+  assert.deepEqual(await second, { kind: "confirm_reply", text: "送吧" });
+});

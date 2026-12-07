@@ -1,6 +1,6 @@
 import type { Verdict } from "../core/teacher-question";
 import { TEXT } from "../core/text";
-import { ROUTER_AUTO_MODEL, RouterClient, type RouterOptions } from "./router";
+import { RouterClient, type RouterOptions } from "./router";
 
 /** The longest wait for a judgment. The teacher waits for it; on a timeout the 夥伴 uses its word list. */
 export const JUDGE_TIMEOUT_MS = 8_000;
@@ -25,24 +25,8 @@ export class RouterAnswerJudge {
   }
 
   async judge(question: string, answer: string): Promise<Verdict> {
-    const body = JSON.stringify({
-      model: ROUTER_AUTO_MODEL,
-      messages: [
-        { role: "system", content: RULES },
-        { role: "user", content: `Question: ${question}\nAnswer: ${answer}` },
-      ],
-    });
-    const { res, body: replyText } = await this.router.post("/v1/chat/completions", body, { "Content-Type": "application/json" });
-    // No body: an error reply can repeat the request, and the reason goes into buddy.log, which never gets the teacher's words.
-    if (!res.ok) throw new Error(TEXT.routerStatus(res.status, ""));
-    let reply: { choices?: { message?: { content?: unknown } }[] };
-    try {
-      reply = JSON.parse(replyText);
-    } catch {
-      throw new Error(TEXT.judgmentNotJson); // The parse error quotes the body.
-    }
-    const content = reply.choices?.[0]?.message?.content;
-    const word = typeof content === "string" ? content.trim().toLowerCase().replace(/[.!。]+$/, "") : "";
+    const reply = await this.router.chat(RULES, `Question: ${question}\nAnswer: ${answer}`, TEXT.judgmentNotJson);
+    const word = reply.toLowerCase().replace(/[.!。]+$/, "");
     const verdict = VERDICTS.find((v) => v === word);
     if (!verdict) throw new Error(TEXT.noVerdict);
     return verdict;

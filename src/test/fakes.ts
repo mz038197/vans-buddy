@@ -33,7 +33,7 @@ export class FakeClock implements Clock {
  * By default the microphone opens at once: recorder.start() calls ready() before it returns.
  * With `slowMicrophone`, the test calls f.microphone.ready() or f.microphone.failed() itself.
  */
-export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; failTranscribe?: string; agent?: FakeAgent; slowMicrophone?: boolean; failPaste?: string; translation?: string; failTranslate?: string; verdict?: Verdict; failJudge?: string } = {}) {
+export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; failTranscribe?: string; agent?: FakeAgent; slowMicrophone?: boolean; failPaste?: string; translation?: string; failTranslate?: string; verdict?: Verdict; failJudge?: string; judgeGate?: Promise<void> } = {}) {
   const clock = new FakeClock();
   const log: string[] = [];
   const view = { state: "idle" as BuddyState, bubble: null as string | null };
@@ -59,6 +59,7 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
     answerJudge: {
       judge: async (question, answer) => {
         judgeCalls.push({ question, answer });
+        await opts.judgeGate; // a test holds the model here
         if (opts.failJudge) throw new Error(opts.failJudge);
         return opts.verdict ?? classifyAnswer(answer);
       },
