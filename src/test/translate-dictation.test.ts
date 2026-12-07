@@ -49,6 +49,22 @@ for (const [language, said] of [
   });
 }
 
+for (const said of ["LINE", "GitHub。", "npm", "https://github.com/mz038197/vans-buddy"]) {
+  test(`繁體中文：聽寫只有一個英文詞或網址（「${said}」）時不呼叫翻譯，照原文貼上`, async () => {
+    const { f, buddy } = buddyIn("zh-TW");
+    await speak(f, buddy, said);
+    assert.deepEqual(f.translateCalls, []);
+    assert.deepEqual(f.pasted, [said]);
+  });
+}
+
+test("繁體中文：兩個英文詞就翻譯（「Open LINE」）", async () => {
+  const { f, buddy } = buddyIn("zh-TW", { translation: "打開 LINE" });
+  await speak(f, buddy, "Open LINE");
+  assert.deepEqual(f.translateCalls, [{ text: "Open LINE", language: "zh-TW" }]);
+  assert.deepEqual(f.pasted, ["打開 LINE"]);
+});
+
 test("English：中文的結尾口令用原文判斷，只翻口令前面的內文，貼上後照樣按 Enter", async () => {
   const { f, buddy } = buddyIn("en", { translation: "Chapter three." });
   await speak(f, buddy, "第三章，送出。");
