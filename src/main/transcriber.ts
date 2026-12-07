@@ -4,8 +4,11 @@ import type { BuddyLanguage } from "../core/language";
 import { timed, type Log } from "./log";
 
 export const ROUTER_BASE_URL = "https://ai.vanscoding.com";
-/** The one model whose `languages` takes a region code such as zh-tw (the others take only zh, for both scripts). */
-export const TRANSCRIBE_MODEL = "openai@gpt-transcribe";
+/**
+ * The router's automatic model. The teacher's transcription rack holds only gpt-transcribe, the one model
+ * whose `languages` takes a region code such as zh-tw, so `languages[]` always counts.
+ */
+export const TRANSCRIBE_MODEL = "vcr-auto";
 /**
  * The `languages[]` value for each 夥伴語言. Send only one: the router forwards the form fields as they are,
  * but it keeps only the last value of a repeated field name.
