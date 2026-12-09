@@ -23,3 +23,19 @@ test("回給 Claude Code 的文字寫明同意或不同意", () => {
   assert.match(answerForAgent({ kind: "disagree", reason: "timeout" }), /60 秒.*不同意/);
   assert.match(answerForAgent({ kind: "reply", text: "左邊那個" }), /左邊那個/);
 });
+
+// VC-91: Claude Code judges the answer to its own 確認點. The text tells it to act only on a clear yes.
+test("確認點的回答：照原文給 Claude Code，明確同意才做；不同意就不做；不明確就再問，不猜", () => {
+  const text = answerForAgent({ kind: "confirm_reply", text: "沒錯，刪吧" });
+  assert.match(text, /「沒錯，刪吧」/);
+  assert.match(text, /明確同意.*才做/);
+  assert.match(text, /不同意.*不要做/);
+  assert.match(text, /不明確.*ask_teacher.*不要猜/);
+});
+
+// The word list stays as the fallback when the model cannot judge a 確認點 of the 夥伴's own (VC-68 cases).
+test("詞表：英文的同意、不同意和不清楚", () => {
+  for (const s of ["yes", "Yes!", "sure", "OK.", "go ahead", "Sure, go ahead."]) assert.equal(classifyAnswer(s), "agree", s);
+  for (const s of ["no", "No.", "don't", "Don't do it", "not now", "no, ok", "OK, no", "好，don't"]) assert.equal(classifyAnswer(s), "disagree", s);
+  for (const s of ["maybe", "let me think", "hmm"]) assert.equal(classifyAnswer(s), "unclear", s);
+});

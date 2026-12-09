@@ -14,7 +14,8 @@ export function askTeacherTool(teacher: TeacherAsker): BuddyTool {
     description:
       "Ask the teacher a question by voice and wait for the answer (up to 60 s). " +
       "kind=confirm: a 確認點, call it right before a payment, purchase or booking is submitted; before a message, email, post or form is sent; " +
-      "before a file or data is deleted; before unsaved content is closed. The answer is 同意 or 不同意. " +
+      "before a file or data is deleted; before unsaved content is closed. " +
+      "The answer is the teacher's words as transcribed. Do the step only on a clear yes; ask again when the answer is not clear. " +
       "kind=ask_back: a 反問, when you are not sure what the teacher wants. The answer is the teacher's words. " +
       "Write the question as one short sentence in Traditional Chinese.",
     inputSchema: {

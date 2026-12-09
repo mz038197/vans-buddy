@@ -61,6 +61,8 @@ export const TEXT = {
   routerStatus: (status: number, body: string) => `router 回應 ${status}：${body}`,
   translationNotJson: "router 的翻譯回覆不是 JSON",
   emptyTranslation: "router 的翻譯回覆沒有譯文",
+  judgmentNotJson: "router 的判斷回覆不是 JSON",
+  noVerdict: "router 的判斷回覆不是 agree、disagree 或 unclear",
   emptyCallWords: "呼叫詞不能是空的，請至少填一個。",
   endPhraseTwice: (word: string) => `「${word}」放在兩個結尾口令裡，請只放在一個。`,
   noEncryption: "這台電腦不能加密儲存金鑰，請改用環境變數 VCR_API_KEY。",

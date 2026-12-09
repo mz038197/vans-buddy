@@ -56,7 +56,7 @@ test("確認點結束、指令繼續：泡泡顯示老師的回答，不顯示�
   const answer = buddy.askTeacher({ question: "要送出嗎？", kind: "confirm" });
   say("好");
   await speak(f, buddy);
-  assert.deepEqual(await answer, { kind: "agree" });
+  assert.deepEqual(await answer, { kind: "confirm_reply", text: "好" });
   assert.equal(f.view.state, "processing");
   assert.equal(f.view.bubble, "好");
 });

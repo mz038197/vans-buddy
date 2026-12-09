@@ -182,7 +182,7 @@ test("確認點等待回答時，按下去是回答，不需要呼叫詞", async
   const answer = buddy.askTeacher({ question: "要送出報名表嗎？", kind: "confirm" });
   f.say("好");
   await speak(buddy, f);
-  assert.deepEqual(await answer, { kind: "agree" });
+  assert.deepEqual(await answer, { kind: "confirm_reply", text: "好" });
   assert.deepEqual(f.pasted, []);
 });
 

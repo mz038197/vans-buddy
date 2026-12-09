@@ -38,7 +38,15 @@ interface AskedQuestion {
   question: TeacherQuestion;
   language: BuddyLanguage;
   resolve(answer: TeacherAnswer): void;
+  readBy: AnswerReader;
 }
+
+/**
+ * Who reads an answer to a 確認點. `claude-code`: Claude Code gets the words as heard (ask_teacher).
+ * `buddy`: the 夥伴 sorts the answer into 同意 or 不同意, because Claude Code does not read it
+ * (a permission request, 換指令).
+ */
+type AnswerReader = "claude-code" | "buddy";
 
 /** The question that waits for the teacher (確認中). */
 interface OpenQuestion extends AskedQuestion {
@@ -446,7 +454,7 @@ export class Buddy {
     if (verdict === "stop") return this.cancelCommand(current, null);
     this.resume("processing");
     if (verdict === "continue") return this.resumeQuestions();
-    const answer = await this.ask({ question: TEXT.switchQuestion, kind: "confirm" }, DEFAULT_LANGUAGE);
+    const answer = await this.ask({ question: TEXT.switchQuestion, kind: "confirm" }, DEFAULT_LANGUAGE, "buddy");
     if (answer.kind !== "agree") return;
     if (this.current === current) this.cancelCommand(current, text);
     else if (!this.current && this.state === "idle") await this.runCommand(text);
@@ -508,13 +516,13 @@ export class Buddy {
    * No answer in 60 s is 不同意. One question at a time: a second question waits for the first.
    */
   askTeacher(question: TeacherQuestion): Promise<TeacherAnswer> {
-    return this.ask(question, this.current?.language ?? this.language);
+    return this.ask(question, this.current?.language ?? this.language, "claude-code");
   }
 
   /** Ask a question in `language`. One question at a time: a second question waits for the first. */
-  private ask(question: TeacherQuestion, language: BuddyLanguage): Promise<TeacherAnswer> {
+  private ask(question: TeacherQuestion, language: BuddyLanguage, readBy: AnswerReader): Promise<TeacherAnswer> {
     return new Promise((resolve) => {
-      this.waitingQuestions.push({ question, language, resolve });
+      this.waitingQuestions.push({ question, language, resolve, readBy });
       // While the teacher speaks to the 夥伴 (插話), the question waits for that first.
       if (!this.asking && !this.teacherFirst()) this.nextQuestion();
     });
@@ -526,7 +534,7 @@ export class Buddy {
    * Resolves with the chosen option id, or null when the request has no such option.
    */
   async permissionRequest(ask: PermissionAsk): Promise<string | null> {
-    const answer = await this.ask({ question: permissionQuestion(ask), kind: "confirm", signal: ask.signal }, DEFAULT_LANGUAGE);
+    const answer = await this.ask({ question: permissionQuestion(ask), kind: "confirm", signal: ask.signal }, DEFAULT_LANGUAGE, "buddy");
     const kind = answer.kind === "agree" ? "allow_once" : "reject_once";
     return ask.options.find((o) => o.kind === kind)?.optionId ?? null;
   }
@@ -534,7 +542,7 @@ export class Buddy {
   private nextQuestion() {
     const next = this.waitingQuestions.shift();
     if (!next) return;
-    const { question, language, resolve } = next;
+    const { question, language, resolve, readBy } = next;
     if (question.signal?.aborted) {
       resolve({ kind: "disagree", reason: "cancelled" });
       this.nextQuestion();
@@ -542,7 +550,7 @@ export class Buddy {
     }
     const busy = this.state === "processing" || this.state === "listening" || this.state === "confirming";
     const onAbort = () => this.endQuestion({ kind: "disagree", reason: "cancelled" });
-    this.asking = { question, language, resolve, timer: null, after: busy ? "processing" : "idle", onAbort };
+    this.asking = { question, language, resolve, readBy, timer: null, after: busy ? "processing" : "idle", onAbort };
     question.signal?.addEventListener("abort", onAbort, { once: true });
     this.poseQuestion();
   }
@@ -573,25 +581,52 @@ export class Buddy {
     this.startListening();
   }
 
+  /**
+   * The audio of an answer. `answering` stays true until the answer is read: while the transcription and the
+   * model work, a cancel does not change the state, and a press does not start a 插話.
+   */
   private async recordedAnswer(recording: Recording) {
-    this.answering = false;
-    const heard = await this.heardText(recording);
     const open = this.asking;
-    if (!open) {
-      // The question ended (cancelled) while the teacher spoke.
-      this.resume(this.afterAnswer);
+    const heard = await this.heardText(recording);
+    const text = open ? this.answerText(open, heard) : "";
+    const answer = open && this.asking === open ? await this.readAnswer(open, text) : null;
+    this.answering = false;
+    if (!open || this.asking !== open) {
+      // The question ended (cancelled) while the teacher spoke or while the model read the answer.
+      // When the next question is open, it set its own state.
+      if (!this.asking) this.resume(this.afterAnswer);
       return;
     }
-    // A 反問 answer is free text: Claude Code gets it as heard. A 確認點 answer needs no 呼叫詞;
-    // when the teacher says one anyway (「夥伴，好」), it does not count.
-    const askBack = open.question.kind === "ask_back";
-    const text = askBack ? heard : this.withoutCallWord(heard);
-    const verdict = askBack ? (text ? "reply" : "unclear") : classifyAnswer(text);
-    if (verdict !== "unclear" && this.current) this.answered(this.current, text);
-    if (verdict === "agree") this.endQuestion({ kind: "agree" });
-    else if (verdict === "disagree") this.endQuestion({ kind: "disagree", reason: "said" });
-    else if (verdict === "reply") this.endQuestion({ kind: "reply", text });
-    else this.poseQuestion(true); // ask again, do not guess
+    if (!answer) return this.poseQuestion(true); // ask again, do not guess
+    if (this.current) this.answered(this.current, text);
+    this.endQuestion(answer);
+  }
+
+  /**
+   * The words of an answer. A 反問 answer is free text: Claude Code gets it as heard. A 確認點 answer needs no
+   * 呼叫詞; when the teacher says one anyway (「夥伴，好」), it does not count.
+   */
+  private answerText(open: OpenQuestion, heard: string): string {
+    return open.question.kind === "ask_back" ? heard : this.withoutCallWord(heard);
+  }
+
+  /**
+   * The answer to the open question, or null when the 夥伴 does not understand it.
+   * Claude Code reads the words of its own questions, so a word list does not lose a natural answer.
+   * Claude Code does not read a 確認點 of the 夥伴's own (a permission request, 換指令). The model judges it.
+   * When the model fails, the word list judges it.
+   */
+  private async readAnswer(open: OpenQuestion, text: string): Promise<TeacherAnswer | null> {
+    if (!text) return null;
+    if (open.question.kind === "ask_back") return { kind: "reply", text };
+    if (open.readBy === "claude-code") return { kind: "confirm_reply", text };
+    const verdict = await this.ports.answerJudge.judge(open.question.question, text).catch((err) => {
+      this.ports.log?.(`answer judge failed: ${reason(err)}`);
+      return classifyAnswer(text);
+    });
+    if (verdict === "agree") return { kind: "agree" };
+    if (verdict === "disagree") return { kind: "disagree", reason: "said" };
+    return null;
   }
 
   /** The heard text without a 呼叫詞 at its start (插話, 確認點), or the text as heard when it has none. */

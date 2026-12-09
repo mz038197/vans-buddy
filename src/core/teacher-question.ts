@@ -17,7 +17,9 @@ export interface TeacherQuestion {
 export type TeacherAnswer =
   | { kind: "agree" }
   | { kind: "disagree"; reason: "said" | "timeout" | "cancelled" }
-  | { kind: "reply"; text: string };
+  | { kind: "reply"; text: string }
+  /** The words of an answer to a 確認點, as heard. Claude Code judges them. */
+  | { kind: "confirm_reply"; text: string };
 
 /** No answer in this time means 不同意. */
 export const ANSWER_TIMEOUT_MS = 60_000;
@@ -54,6 +56,12 @@ export function answerForAgent(answer: TeacherAnswer): string {
       return "老師同意。請繼續這一步。";
     case "reply":
       return `老師回答：「${answer.text}」`;
+    case "confirm_reply":
+      return (
+        `老師回答：「${answer.text}」。這是語音轉錄的原文，可能有錯字。` +
+        "老師明確同意，才做這一步。老師不同意，就不要做這一步，停下來，用一句話告訴老師你沒有做。" +
+        "回答不明確時，再用 ask_teacher（kind: \"confirm\"）問一次，不要猜。"
+      );
     case "disagree":
       if (answer.reason === "timeout") return "老師 60 秒沒有回答，當作不同意。不要做這一步，停下來，用一句話告訴老師你沒有做。";
       if (answer.reason === "cancelled") return "這個問題已取消，當作不同意。不要做這一步。";
