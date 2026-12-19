@@ -6,11 +6,11 @@ import { tmpdir } from "node:os";
 import { AcpSessions } from "../trial/acp-pair";
 import { judgeChromeRounds, runChromeRounds, TestSite } from "../trial/chrome-sessions";
 
-async function play(mode: string, opts: { limitMs?: number; stopAfter?: number } = {}) {
+async function play(mode: string, opts: { limitMs?: number; stopAfter?: number; error?: string } = {}) {
   const sessions = new AcpSessions({
     command: process.execPath,
     args: [path.join(__dirname, "trial-fake-acp.js")],
-    env: { ...process.env, TRIAL_FAKE: mode },
+    env: { ...process.env, TRIAL_FAKE: mode, TRIAL_FAKE_ERROR: opts.error ?? "" },
     cwd: tmpdir(),
     claudeOptions: {},
   });
@@ -55,12 +55,20 @@ test("同一個 session 換到別的分頁時不合格", () => {
   assert.ok(r.lines.includes("第 2 輪 甲：沒有用自己原來的分頁"));
 });
 
-test("工具說 Chrome 斷線時不合格，就算後來完成了", async () => {
-  const { result } = await play("disconnect");
-  assert.equal(result.pass, false);
-  assert.ok(result.lines.includes("斷線：5 次"));
-  assert.ok(result.lines.includes("沒有完成：0 次"));
-});
+// The texts come from Claude Code (claude.exe of claude-agent-sdk).
+for (const error of [
+  "Browser extension is not connected. Please ensure ...",
+  'The "navigate" tool call failed because the Chrome extension disconnected mid-operation.',
+  'The "navigate" tool call was displaced by a newer call on the same browser connection.',
+  "Multiple Chrome browsers are connected",
+]) {
+  test(`工具說連線出問題時不合格，就算後來完成了：${error}`, async () => {
+    const { result } = await play("disconnect", { error });
+    assert.equal(result.pass, false);
+    assert.ok(result.lines.includes("斷線：5 次"));
+    assert.ok(result.lines.includes("沒有完成：0 次"));
+  });
+}
 
 test("超過時間的那一輪會停掉，算沒有完成", async () => {
   const { result } = await play("hang", { limitMs: 60 });

@@ -12,6 +12,8 @@ export const TYPING_TEXT = Array.from({ length: 10 }, (_, i) => `第${i}行換�
 
 export type PageTurnEvent =
   | { event: "focus-needed" | "ready" | "done" }
+  /** Only in a dry run: the title of each slide. */
+  | { event: "slides"; titles: string[] }
   | { event: "turn"; n: number; key: string; from: number; to: number }
   | { event: "foreground"; process: string }
   | { event: "typed"; base64: string }

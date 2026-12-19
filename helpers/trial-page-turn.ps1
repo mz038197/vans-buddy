@@ -150,10 +150,11 @@ if ($CompileOnly) { [PageTurnDesk]::Emit('{"event":"compiled"}'); exit 0 }
 function Send-Event($data) { [PageTurnDesk]::Emit(($data | ConvertTo-Json -Compress)) }
 
 # PowerPoint answers "busy" (RPC_E_CALL_REJECTED) for a moment now and then. Try again.
+# $call sees the variables of this function too, so do not name one like a variable of a caller ($i).
 function Invoke-Office([scriptblock]$call) {
-  for ($i = 0; ; $i++) {
+  for ($officeTry = 0; ; $officeTry++) {
     try { return & $call } catch {
-      if ($i -ge 20) { throw }
+      if ($officeTry -ge 20) { throw }
       Start-Sleep -Milliseconds 100
     }
   }
@@ -161,14 +162,40 @@ function Invoke-Office([scriptblock]$call) {
 
 $script:app = $null; $script:deck = $null; $script:show = $null; $script:page = 0; $script:arrived = ""
 
-function Open-Show([int]$slides, [int]$first) {
-  if ($DryRun) { $script:page = $first; return }
-  $script:app = New-Object -ComObject PowerPoint.Application
-  $script:deck = Invoke-Office { $script:app.Presentations.Add(-1) }
+function Add-Slides($deck, [int]$slides) {
   for ($i = 1; $i -le $slides; $i++) {
-    $slide = Invoke-Office { $script:deck.Slides.Add($i, 11) } # ppLayoutTitleOnly
+    $slide = Invoke-Office { $deck.Slides.Add($i, 11) } # ppLayoutTitleOnly
     Invoke-Office { $slide.Shapes.Item(1).TextFrame.TextRange.Text = "VC-329  $i" } | Out-Null
   }
+}
+
+# The part of a deck that Add-Slides uses. Like PowerPoint, Add refuses an index outside 1..count+1.
+function New-FakeDeck {
+  $script:fakeRanges = New-Object System.Collections.ArrayList
+  $all = New-Object PSObject
+  $all | Add-Member ScriptMethod Add {
+    param($index, $layout)
+    if ($index -ne $script:fakeRanges.Count + 1) { throw "bad slide index $index" }
+    $range = New-Object PSObject -Property @{ Text = "" }
+    [void]$script:fakeRanges.Add($range)
+    $shape = New-Object PSObject -Property @{ TextFrame = (New-Object PSObject -Property @{ TextRange = $range }) }
+    $shapes = New-Object PSObject -Property @{ Shape = $shape }
+    $shapes | Add-Member ScriptMethod Item { param($n) $this.Shape }
+    New-Object PSObject -Property @{ Shapes = $shapes }
+  }
+  New-Object PSObject -Property @{ Slides = $all }
+}
+
+function Open-Show([int]$slides, [int]$first) {
+  if ($DryRun) {
+    $script:page = $first
+    Add-Slides (New-FakeDeck) $slides
+    Send-Event @{ event = "slides"; titles = @($script:fakeRanges | ForEach-Object { $_.Text }) }
+    return
+  }
+  $script:app = New-Object -ComObject PowerPoint.Application
+  $script:deck = Invoke-Office { $script:app.Presentations.Add(-1) }
+  Add-Slides $script:deck $slides
   $settings = $script:deck.SlideShowSettings
   $settings.ShowPresenterView = 0
   $script:show = Invoke-Office { $settings.Run() }

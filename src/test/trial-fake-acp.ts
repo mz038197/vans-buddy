@@ -1,6 +1,6 @@
 // A fake ACP adapter for trial B: each session "uses Chrome" with plain HTTP calls to the test page.
 // TRIAL_FAKE: "ok" | "shared-tab" (both sessions use one tab) | "swap" (session 2 types in the page of session 1)
-// | "disconnect" | "hang" (never ends before a cancel).
+// | "disconnect" (a tool gives TRIAL_FAKE_ERROR) | "hang" (never ends before a cancel).
 import { createInterface } from "node:readline";
 
 const mode = process.env.TRIAL_FAKE ?? "ok";
@@ -21,7 +21,7 @@ async function prompt(sid: string, text: string): Promise<string> {
     await new Promise<void>((resolve) => cancels.set(sid, resolve));
     return "";
   }
-  if (mode === "disconnect" && sid === "s2") tool("t1", "mcp__claude-in-chrome__navigate", "completed", "Browser extension is not connected. Please ensure ...");
+  if (mode === "disconnect" && sid === "s2") tool("t1", "mcp__claude-in-chrome__navigate", "completed", process.env.TRIAL_FAKE_ERROR!);
   tool("t2", "mcp__claude-in-chrome__find", "failed", "Element not found");
   tool("t3", "ToolSearch", "failed", "not a Chrome tool");
   let url = /http:\S+/.exec(text)![0];

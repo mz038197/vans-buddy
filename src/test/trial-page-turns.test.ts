@@ -47,6 +47,13 @@ test("試跑（假的放映）走完 20 次並合格", async () => {
   assert.ok(r.lines.includes(`打字：${TYPING_TEXT.length} 個字全部正確`));
 });
 
+test("投影片的標題是自己的頁碼", async () => {
+  const events = await runPageTurns(launchPageTurns(SCRIPT, ["-DryRun"]));
+  const slides = events.find((e) => e.event === "slides");
+  assert.ok(slides, JSON.stringify(events));
+  assert.deepEqual(slides.titles.slice(0, 3), ["VC-329  1", "VC-329  2", "VC-329  3"]);
+});
+
 test("stdin 關掉時，試跑會停止，不會說做完", async () => {
   const proc = launchPageTurns(SCRIPT, ["-DryRun"]);
   proc.stdin.end();
