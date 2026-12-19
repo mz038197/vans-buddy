@@ -7,12 +7,18 @@ import type { McpServer } from "./acp";
 import { TEXT } from "../core/text";
 
 export interface RunResult { code: number | null; stdout: string }
-/** Runs the agent-desktop program once with these arguments. Rejects when the program cannot start. */
-export type Runner = (exe: string, args: string[]) => Promise<RunResult>;
+/** Runs the agent-desktop program once with these arguments and extra environment variables. Rejects when the program cannot start. */
+export type Runner = (exe: string, args: string[], env: Record<string, string>) => Promise<RunResult>;
 
 export interface AgentDesktopOptions {
   /** Absolute path of the agent-desktop program, or null when it is not installed. */
   exe: string | null;
+  /**
+   * The folder where agent-desktop keeps its state (AGENT_DESKTOP_HOME). Not its default, ~/.agent-desktop: Codex's sandbox
+   * gives its own group read access to each folder directly under the user home, and agent-desktop then refuses the folder.
+   * Do not make this folder. agent-desktop makes it, private to the user, SYSTEM and Administrators, with no inherited access.
+   */
+  home: string;
   /** Cursor overlay setting. Read at every prepare(). */
   overlay: () => boolean;
   run?: Runner;
@@ -21,6 +27,8 @@ export interface AgentDesktopOptions {
 /** The name of the MCP server. Its tools are `mcp__agent-desktop__desktop_<command>`. */
 export const DESKTOP_SERVER = "agent-desktop";
 const SESSION_NAME = "vans-buddy";
+/** The environment variable that tells agent-desktop where its state folder is. */
+const HOME_VARIABLE = "AGENT_DESKTOP_HOME";
 
 /**
  * agent-desktop tools that Claude Code does not get. The 夥伴 owns the session and the cursor overlay.
@@ -64,7 +72,7 @@ export class AgentDesktop {
    */
   mcpServers(): McpServer[] {
     if (!this.opts.exe || !this.sessionId) return [];
-    return [{ name: DESKTOP_SERVER, command: this.opts.exe, args: ["mcp", "--headed", "--session", this.sessionId], env: [] }];
+    return [{ name: DESKTOP_SERVER, command: this.opts.exe, args: ["mcp", "--headed", "--session", this.sessionId], env: [{ name: HOME_VARIABLE, value: this.opts.home }] }];
   }
 
   /** Turn the cursor overlay on or off in the running session. */
@@ -94,7 +102,7 @@ export class AgentDesktop {
   private async call(args: string[]): Promise<unknown> {
     let result: RunResult;
     try {
-      result = await this.run(this.opts.exe!, args);
+      result = await this.run(this.opts.exe!, args, { [HOME_VARIABLE]: this.opts.home });
     } catch (err) {
       throw new Error(TEXT.agentDesktopCannotStart(err instanceof Error ? err.message : String(err)));
     }
@@ -111,9 +119,9 @@ export class AgentDesktop {
 }
 
 /** The default runner: one process, no shell, no window. */
-const runFile: Runner = (exe, args) =>
+const runFile: Runner = (exe, args, env) =>
   new Promise((resolve, reject) => {
-    execFile(exe, args, { windowsHide: true, timeout: 15_000 }, (err, stdout) => {
+    execFile(exe, args, { windowsHide: true, timeout: 15_000, env: { ...process.env, ...env } }, (err, stdout) => {
       if (err && typeof err.code !== "number") return reject(err); // could not start, or timed out
       resolve({ code: err ? (err.code as number) : 0, stdout: String(stdout) });
     });
