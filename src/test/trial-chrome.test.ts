@@ -49,7 +49,7 @@ test("暗號打到另一個 session 的頁面時不合格", async () => {
 });
 
 test("同一個 session 換到別的分頁時不合格", () => {
-  const run = (round: number) => ({ session: "甲" as const, round, word: "w", code: "c", reply: "c", disconnects: [], toolErrors: [] });
+  const run = (round: number) => ({ session: "甲" as const, round, word: "w", code: "c", reply: "c", disconnects: [], toolErrors: [], chromeAnswers: 1 });
   const at = (round: number, tab: string) => ({ session: "甲" as const, round, tab, kind: "submit" as const, word: "w" });
   const r = judgeChromeRounds([run(1), run(2)], [at(1, "x"), at(2, "y")]);
   assert.ok(r.lines.includes("第 2 輪 甲：沒有用自己原來的分頁"));

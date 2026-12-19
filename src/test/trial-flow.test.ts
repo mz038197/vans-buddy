@@ -1,0 +1,149 @@
+// The trial window of VC-329, with a fake desktop (src/trial/rehearsal.ts). No window opens.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { appName, parseDesk, readBuddyEarphoneKey } from "../trial/desk";
+import { placeWindow } from "../trial/place";
+import { EVERY_SCREEN, goodPages, only, rehearse } from "../trial/rehearsal";
+import type { Screen } from "../trial/screens";
+
+const ids = (screens: Screen[]) => screens.map((s) => s.id).filter((id, i, all) => id !== all[i - 1]);
+
+test("三項都成功：從選單開始，一項做完就問下一項，最後說三項都成功", async () => {
+  const { screens, results } = await rehearse(EVERY_SCREEN[0]);
+  assert.deepEqual(results.map((r) => [r.item, r.pass]), [["A", true], ["B", true], ["C", true]]);
+  const path = ids(screens);
+  assert.deepEqual(path.slice(0, 9), ["menu", "A-intro", "A-checking", "A-countdown", "A-opening", "A-running", "A-closing", "A-good", "B-intro"]);
+  assert.match(screens.find((s) => s.id === "A-good")!.buttons[0].label, /做下一項：B/);
+  assert.match(screens.at(-1)!.big, /三項都成功/);
+});
+
+test("每一個畫面都說要不要動手；不能按的畫面會說還要多久；要動手的畫面有按鈕；字裡沒有終端機、英文檔名和程式用語", async () => {
+  const screens = (await Promise.all(EVERY_SCREEN.map(rehearse))).flatMap((r) => r.screens);
+  for (const s of screens) {
+    assert.ok(s.strip && s.big, s.id);
+    if (s.hand === "auto") assert.ok(s.time, `${s.id} 沒有時間`);
+    if (s.hand === "you") assert.ok(s.buttons.length, `${s.id} 沒有按鈕`);
+    const words = [s.strip, s.time, s.big, s.huge, ...(s.lines ?? []), ...s.buttons.map((b) => b.label)].join(" ");
+    assert.doesNotMatch(words, /終端機|session|trial|\.md|SMTC|undefined|NaN/, s.id);
+  }
+});
+
+test("開始前從 5 倒數到 1；換成按兩下以前再倒數一次", async () => {
+  const { screens } = await rehearse(only("C"));
+  const count = (id: string) => screens.filter((s) => s.id === id).map((s) => s.huge);
+  assert.deepEqual(count("C-countdown"), ["5", "4", "3", "2", "1"]);
+  assert.deepEqual(count("C-double-countdown"), ["5", "4", "3", "2", "1"]);
+  const order = ids(screens);
+  assert.ok(order.indexOf("C-double-countdown") < order.indexOf("C-press-double"));
+});
+
+test("A 先自己拿前景；拿不到時，投影片上的視窗才說點這裡，點了就繼續", async () => {
+  const good = await rehearse(only("A"));
+  assert.deepEqual(good.calls, ["foreground"]);
+  assert.ok(!ids(good.screens).includes("A-click-here"));
+  const { screens, results } = await rehearse(
+    only("A", {
+      pages: (seen) =>
+        goodPages((e) => {
+          if (e.event === "ready") seen({ event: "focus-needed" });
+          seen(e);
+        }),
+    }),
+  );
+  const ask = screens.find((s) => s.id === "A-click-here")!;
+  assert.equal(ask.layout, "slides");
+  assert.match(ask.big, /點這裡一下/);
+  assert.equal(results[0].pass, true);
+});
+
+test("A 在 PowerPoint 開著時先請 Vans 關掉，關了才開始；打字漏字時說沒成功", async () => {
+  const { screens, results } = await rehearse(only("A", { desks: [{ powerPointOpen: true }, { powerPointOpen: true }, {}], typed: "第0行" }));
+  assert.equal(screens.filter((s) => s.id === "A-powerpoint-open").length, 2);
+  assert.equal(results[0].pass, false);
+  const end = screens.find((s) => s.id === "A-bad")!;
+  assert.equal(end.huge, "沒成功，要重做");
+  assert.match(end.lines![0], /漏字/);
+  assert.equal(end.buttons[0].id, "redo");
+});
+
+test("按停止：說是自己按的，存成沒有結論；在倒數時停止就回到選單，不存結果", async () => {
+  const running = await rehearse(EVERY_SCREEN[2]);
+  assert.equal(running.results[0].pass, null);
+  assert.match(running.screens.find((s) => s.id === "A-bad")!.lines![0], /你按了停止/);
+  const early = await rehearse(only("A", { click: (s) => (s.id === "A-countdown" ? "stop" : undefined) }));
+  assert.deepEqual(early.results, []);
+  assert.deepEqual(ids(early.screens).slice(-2), ["A-countdown", "menu"]);
+});
+
+test("B 先檢查 Chrome：每一種問題有自己的說明，修好才開始；檢查用的 Claude 都會關掉", async () => {
+  const { screens, calls, results } = await rehearse({ ...EVERY_SCREEN[3], chromeWorks: true });
+  assert.deepEqual(
+    ids(screens).filter((id) => id !== "B-checking").slice(1, 8),
+    ["B-intro", "B-chrome-closed", "B-extension", "B-several-browsers", "B-login", "B-unknown", "B-countdown"],
+  );
+  assert.equal(results[0].pass, true);
+  const count = (c: string) => calls.filter((x) => x === c).length;
+  assert.equal(count("sessions open"), 5);
+  assert.ok(count("sessions closed") >= 5);
+});
+
+test("C 先檢查：只問沒準備好的事；都好了只問有沒有戴好", async () => {
+  const ready = await rehearse(only("C"));
+  assert.deepEqual(ids(ready.screens).slice(1, 5), ["C-intro", "C-checking", "C-wear", "C-countdown"]);
+  const { screens } = await rehearse(EVERY_SCREEN.at(-1)!);
+  assert.deepEqual(
+    ids(screens).filter((id) => id !== "C-checking").slice(1, 8),
+    ["C-intro", "C-buddy-key", "C-playing", "C-microphone", "C-output", "C-wear", "C-countdown"],
+  );
+});
+
+test("C 按錯時重做那一次；電腦收錯太多次時說沒成功和次數；最後關掉耳機鍵", async () => {
+  const slip = await rehearse(only("C", { press: (want, n) => (n === 1 ? [] : [want]), click: (s) => (s.id === "C-wrong" ? "slipped" : undefined) }));
+  assert.equal(slip.results[0].pass, true);
+  assert.deepEqual(slip.calls, ["earphone on", "earphone off"]);
+  const bad = await rehearse(only("C", { press: (want, n) => (n > 20 && n < 24 ? ["single", "single"] : [want]) }));
+  assert.equal(bad.results[0].pass, false);
+  assert.match(bad.screens.find((s) => s.id === "C-bad")!.lines![0], /「按兩下」只對了 17 次/);
+});
+
+test("C 結束時，只有 Vans 真的關過夥伴的耳機鍵，才請他開回來", async () => {
+  const end = async (buddyKey: boolean[]) => (await rehearse(only("C", { buddyKey }))).screens.find((s) => s.id === "C-good")!.lines!.join("");
+  assert.doesNotMatch(await end([false]), /耳機鍵/);
+  assert.match(await end([true, false]), /耳機鍵，現在可以開回來/);
+});
+
+test("程式出錯時也有一個看得懂的結尾", async () => {
+  const { screens, results } = await rehearse(only("A", { desks: [new Error("boom")] }));
+  assert.match(screens.find((s) => s.id === "A-bad")!.lines![0], /程式出錯了，不是你的錯/);
+  assert.deepEqual(results[0].lines, ["boom"]);
+});
+
+test("檢查只讀夥伴的設定檔：開著是 true，關掉、沒有檔案或壞掉是 false", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "vans-buddy-trial-"));
+  assert.equal(readBuddyEarphoneKey(root), false);
+  const file = path.join(root, "settings.json");
+  for (const [text, want] of [['{"earphoneKey":true}', true], ['{"earphoneKey":false}', false], ["{", false]] as const) {
+    writeFileSync(file, text);
+    assert.equal(readBuddyEarphoneKey(root), want);
+  }
+});
+
+test("程式名稱用 Vans 認得的說法，同一個只說一次", () => {
+  assert.equal(appName("C:#Program Files#Google#Chrome#Application#chrome.exe"), "Chrome（例如 YouTube）");
+  assert.equal(appName("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"), "Spotify");
+  assert.equal(appName("C:#Tools#recorder.exe"), "recorder");
+  const desk = parseDesk('{"powerPointOpen":false,"chromeOpen":true,"playing":["Chrome","chrome.exe"],"microphone":[],"output":""}');
+  assert.deepEqual(desk.playing, ["Chrome（例如 YouTube）"]);
+});
+
+test("視窗不會超出螢幕，也不蓋住投影片上面的頁碼", () => {
+  const area = { x: 1920, y: 0, width: 1920, height: 1040 };
+  const at = placeWindow("slides", area);
+  assert.ok(at.y > area.height / 3);
+  assert.equal(at.y + at.height, 1040);
+  const small = placeWindow("full", { x: 0, y: 0, width: 800, height: 560 });
+  assert.deepEqual(small, { x: 0, y: 0, width: 800, height: 560 });
+});

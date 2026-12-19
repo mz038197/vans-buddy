@@ -20,9 +20,12 @@ const correct = (t: PressTry) => t.got.length === 1 && t.got[0] === t.want;
 
 export interface PressPorts {
   clock: Clock;
-  show(text: string): void;
+  /** Ask for press `n` now. `first`: the first one of its kind. The try starts when this resolves. */
+  ask(want: Press, n: number, first: boolean): Promise<void>;
+  /** The press was right. The next request comes when this resolves. */
+  received(want: Press, n: number): Promise<void>;
   /** After a wrong try: true when the teacher pressed wrong, so the try does not count. */
-  teacherSlipped(): Promise<boolean>;
+  teacherSlipped(want: Press, got: Press[]): Promise<boolean>;
 }
 
 export class PressTrial {
@@ -49,17 +52,17 @@ export class PressTrial {
 
   async run(): Promise<PressTry[]> {
     for (const want of ["single", "double"] as const) {
+      let first = true;
       for (let n = 1; n <= PRESSES_EACH; ) {
         if (this.stopped) return this.tries;
-        this.ports.show(`第 ${n}/${PRESSES_EACH} 次：請${NAMES[want]}`);
+        await this.ports.ask(want, n, first);
+        first = false;
+        if (this.stopped) return this.tries;
         const t: PressTry = { want, got: await this.collect(), voided: false };
         if (this.stopped) return this.tries;
         this.tries.push(t);
-        if (correct(t)) this.ports.show("  收到，正確");
-        else {
-          this.ports.show(`  不對：收到 ${describe(t.got)}`);
-          t.voided = await this.ports.teacherSlipped();
-        }
+        if (correct(t)) await this.ports.received(want, n);
+        else t.voided = await this.ports.teacherSlipped(want, t.got);
         if (!t.voided) n++;
       }
     }
@@ -94,10 +97,12 @@ export function judgePresses(tries: PressTry[]): TrialResult {
   const right = (want: Press) => of(want).filter(correct).length;
   const finished = of("single").length === PRESSES_EACH && of("double").length === PRESSES_EACH;
   const voided = tries.length - counted.length;
+  const weak = (["single", "double"] as const).filter((want) => right(want) < PASS_AT_LEAST);
   return {
     item: "C",
     title: "AirPods 按一下和按兩下各 20 次",
     pass: finished ? right("single") >= PASS_AT_LEAST && right("double") >= PASS_AT_LEAST : null,
+    why: finished ? weak.map((want) => `「${NAMES[want]}」只對了 ${right(want)} 次，要 ${PASS_AT_LEAST} 次才夠`).join("；") : undefined,
     ...(finished ? {} : { open: "沒有做完" }),
     lines: [
       ...(["single", "double"] as const).flatMap((want) => [

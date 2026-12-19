@@ -1,0 +1,265 @@
+// What happens after each click in the trial window. It knows no window, no PowerPoint, no Chrome and no earphone:
+// src/trial/app.ts gives the real ones, and the tests and the screenshots give fakes.
+import type { Clock } from "../core/ports";
+import { findChromeProblem, judgeChromeRounds, ROUNDS, runChromeRounds, TestSite, type ChromeProblem, type SessionsPort } from "./chrome-sessions";
+import { judgePresses, PressTrial, type Press } from "./earphone-presses";
+import { judgePageTurns, PAGE_PLAN, TURN_SECONDS, type PageTurnEvent } from "./page-turns";
+import type { TrialResult } from "./result";
+import * as screens from "./screens";
+import { ITEMS, type Item, type Screen, type Status } from "./screens";
+
+/** What the computer looks like now. Read only. */
+export interface Desk {
+  powerPointOpen: boolean;
+  chromeOpen: boolean;
+  /** Programs that play sound and take the earphone key. */
+  playing: string[];
+  /** The name of the default sound output. */
+  output: string;
+  /** Programs that use the microphone now. */
+  microphone: string[];
+}
+
+export interface FlowPorts {
+  show(screen: Screen): void;
+  clock: Clock;
+  desk(): Promise<Desk>;
+  /** The 耳機鍵 setting of the 夥伴. Read only. */
+  buddyEarphoneKey(): boolean;
+  /** Start the slide show. `done` resolves when PowerPoint is closed again. */
+  startPages(seen: (e: PageTurnEvent) => void): { done: Promise<PageTurnEvent[]>; stop(): void };
+  /** Bring the trial window to the front. */
+  takeForeground(): void;
+  /** What arrived in the typing box. */
+  typed(): Promise<string>;
+  newSessions(): SessionsPort & { start(): Promise<void>; close(): void };
+  startEarphone(handlers: { pressed(p: Press): void; lost(): void }): { stop(): void };
+  save(result: TrialResult): void;
+}
+
+const COUNTDOWN_SECONDS = 5;
+/** How long 「收到了」 stays before the next press. */
+const RECEIVED_MS = 900;
+
+/** Vans went back to the menu or stopped before the item began. There is no result to save. */
+class LeftEarly extends Error {}
+
+export class TrialFlow {
+  private readonly status: Record<Item, Status> = { A: "todo", B: "todo", C: "todo" };
+  private screen: Screen | null = null;
+  private answer: ((button: string) => void) | null = null;
+  private onStop: (() => void) | null = null;
+  private stopped = false;
+  private buddyKeyWasOn = false;
+
+  constructor(private readonly ports: FlowPorts) {}
+
+  /** Runs until Vans closes the window from the menu. */
+  async run(): Promise<void> {
+    let item: Item | null = null;
+    for (;;) {
+      if (!item) {
+        const chosen = await this.choose(screens.menuScreen(this.status));
+        if (chosen === "quit") return;
+        item = chosen as Item;
+      }
+      item = await this.play(item);
+    }
+  }
+
+  /** A click or a key in the window. A click on a screen that is gone does nothing. */
+  press(screenId: string, button: string): void {
+    if (screenId !== this.screen?.id || !this.screen.buttons.some((b) => b.id === button)) return;
+    if (button === "stop") this.stop();
+    const answer = this.answer;
+    this.answer = null;
+    answer?.(button);
+  }
+
+  /** Stop the running item, for example when the window closes. */
+  stop(): void {
+    if (this.stopped) return;
+    this.stopped = true;
+    this.onStop?.();
+  }
+
+  /** Play one item. Returns the item that Vans wants next, or null for the menu. */
+  private async play(item: Item): Promise<Item | null> {
+    this.stopped = false;
+    this.onStop = null;
+    if ((await this.choose(screens.introScreen(item))) === "back") return null;
+    let result: TrialResult;
+    try {
+      result = await { A: () => this.pages(), B: () => this.chrome(), C: () => this.earphone() }[item]();
+    } catch (err) {
+      if (err instanceof LeftEarly) return null;
+      result = { item, title: "程式出錯", pass: null, open: "程式出錯了，不是你的錯", lines: [(err as Error).message] };
+    } finally {
+      this.onStop = null;
+    }
+    if (this.stopped) result = { ...result, pass: null, open: "你按了停止", why: undefined };
+    this.ports.save(result);
+    this.status[item] = result.pass ? "good" : "bad";
+    const next = ITEMS.find((i) => i !== item && this.status[i] !== "good") ?? null;
+    switch (await this.choose(screens.endScreen(item, result, next, item === "C" && this.buddyKeyWasOn))) {
+      case "redo":
+        return item;
+      case "next":
+        return next;
+      default:
+        return null;
+    }
+  }
+
+  private show(screen: Screen): void {
+    this.screen = screen;
+    this.ports.show(screen);
+  }
+
+  private choose(screen: Screen): Promise<string> {
+    return new Promise((resolve) => {
+      this.answer = resolve;
+      this.show(screen);
+    });
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => this.ports.clock.setTimeout(resolve, ms));
+  }
+
+  /** Show what Vans must do, and come back when it is done. 「回到選單」 leaves the item. */
+  private async ask(screen: Screen): Promise<string> {
+    const button = await this.choose(screen);
+    if (button === "back") throw new LeftEarly();
+    return button;
+  }
+
+  private leaveIfStopped(): void {
+    if (this.stopped) throw new LeftEarly();
+  }
+
+  private async countdown(what: Item | "C-double"): Promise<void> {
+    for (let s = COUNTDOWN_SECONDS; s > 0 && !this.stopped; s--) {
+      this.show(screens.countdownScreen(what, s));
+      await this.sleep(1000);
+    }
+  }
+
+  private async pages(): Promise<TrialResult> {
+    for (;;) {
+      this.show(screens.checkingScreen("A"));
+      const { powerPointOpen } = await this.ports.desk();
+      this.leaveIfStopped();
+      if (!powerPointOpen) break;
+      await this.ask(screens.powerPointOpenScreen());
+    }
+    await this.countdown("A");
+    this.leaveIfStopped();
+    this.show(screens.openingSlidesScreen());
+    const total = PAGE_PLAN.length;
+    const turning = (n: number) => this.show(screens.turningScreen(n, total, Math.ceil((total - n) * TURN_SECONDS) + 2));
+    const run = this.ports.startPages((e) => {
+      if (this.stopped) return;
+      if (e.event === "show-open") this.ports.takeForeground();
+      if (e.event === "focus-needed") this.show(screens.clickHereScreen());
+      if (e.event === "ready") turning(0);
+      if (e.event === "turn") turning(e.n);
+      if (e.event === "typing-done") typed = this.ports.typed().then((text) => (this.show(screens.closingSlidesScreen()), text));
+    });
+    let typed: Promise<string> | null = null;
+    this.onStop = () => {
+      this.show(screens.stoppingScreen("A"));
+      run.stop();
+    };
+    const events = await run.done;
+    const text = typed ? await typed : null;
+    return judgePageTurns(events, text);
+  }
+
+  private async chrome(): Promise<TrialResult> {
+    const sessions = await this.readyChrome();
+    const site = new TestSite();
+    try {
+      await this.countdown("B");
+      this.leaveIfStopped();
+      await site.start();
+      this.onStop = () => {
+        this.show(screens.stoppingScreen("B"));
+        sessions.close();
+      };
+      const runs = await runChromeRounds(sessions, site, (round) => this.show(screens.roundScreen(round, ROUNDS)), () => this.stopped);
+      return judgeChromeRounds(runs, site.events);
+    } finally {
+      sessions.close();
+      site.close();
+    }
+  }
+
+  /** Check Chrome and the extension until they work. Each check uses a new Claude Code, so a repair counts. */
+  private async readyChrome() {
+    for (;;) {
+      this.show(screens.checkingScreen("B"));
+      let problem: ChromeProblem | null = "chrome-closed";
+      if ((await this.ports.desk()).chromeOpen) {
+        this.leaveIfStopped();
+        const sessions = this.ports.newSessions();
+        this.onStop = () => sessions.close();
+        problem = await findChromeProblem(sessions);
+        this.onStop = null;
+        if (!problem && !this.stopped) return sessions;
+        sessions.close();
+      }
+      this.leaveIfStopped();
+      await this.ask(screens.chromeProblemScreen(problem!));
+    }
+  }
+
+  private async earphone(): Promise<TrialResult> {
+    await this.readyEarphone();
+    let lost = false;
+    const trial = new PressTrial({
+      clock: this.ports.clock,
+      ask: async (want, n, first) => {
+        if (first) await this.countdown(want === "single" ? "C" : "C-double");
+        if (!this.stopped) this.show(screens.pressScreen(want, n));
+      },
+      received: async (want, n) => {
+        this.show(screens.pressGoodScreen(want, n));
+        await this.sleep(RECEIVED_MS);
+      },
+      teacherSlipped: async (want, got) => (await this.choose(screens.pressWrongScreen(want, got))) === "slipped",
+    });
+    const source = this.ports.startEarphone({
+      pressed: (p) => trial.pressed(p),
+      lost: () => {
+        lost = true;
+        trial.stop();
+      },
+    });
+    this.onStop = () => trial.stop();
+    try {
+      const result = judgePresses(await trial.run());
+      return lost && result.pass === null ? { ...result, open: "接收耳機按鍵的程式停了，不是你的錯" } : result;
+    } finally {
+      source.stop();
+    }
+  }
+
+  private async readyEarphone(): Promise<void> {
+    let mine = "";
+    for (;;) {
+      this.show(screens.checkingScreen("C"));
+      const desk = await this.ports.desk();
+      this.leaveIfStopped();
+      if (this.ports.buddyEarphoneKey()) {
+        this.buddyKeyWasOn = true;
+        await this.ask(screens.buddyKeyScreen());
+      } else if (desk.playing.length) await this.ask(screens.playingScreen(desk.playing));
+      else if (desk.microphone.length) await this.ask(screens.microphoneScreen(desk.microphone));
+      else if (!/airpods/i.test(desk.output) && desk.output !== mine) {
+        if ((await this.ask(screens.outputScreen(desk.output))) === "mine") mine = desk.output;
+      } else break;
+    }
+    await this.ask(screens.wearScreen());
+  }
+}

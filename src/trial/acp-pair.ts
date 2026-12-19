@@ -4,7 +4,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 
 /** What one prompt gave: the whole reply, and the text of each Chrome tool result that went wrong. */
-export interface PromptResult { reply: string; disconnects: string[]; toolErrors: string[] }
+export interface PromptResult { reply: string; disconnects: string[]; toolErrors: string[]; /** How many Chrome tool calls gave an answer. */ chromeAnswers: number }
 
 const CHROME_TOOL = /^mcp__claude-in-chrome__/;
 /**
@@ -56,11 +56,11 @@ export class AcpSessions {
   }
 
   async prompt(sessionId: string, text: string): Promise<PromptResult> {
-    const turn: Turn = { reply: "", disconnects: [], toolErrors: [], tools: new Map() };
+    const turn: Turn = { reply: "", disconnects: [], toolErrors: [], chromeAnswers: 0, tools: new Map() };
     this.turns.set(sessionId, turn);
     try {
       await this.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
-      return { reply: turn.reply, disconnects: turn.disconnects, toolErrors: turn.toolErrors };
+      return { reply: turn.reply, disconnects: turn.disconnects, toolErrors: turn.toolErrors, chromeAnswers: turn.chromeAnswers };
     } finally {
       this.turns.delete(sessionId);
     }
@@ -104,6 +104,7 @@ export class AcpSessions {
     const name = u._meta?.claudeCode?.toolName ?? turn.tools.get(u.toolCallId);
     if (name) turn.tools.set(u.toolCallId, name);
     if (!name || !CHROME_TOOL.test(name) || (u.status !== "completed" && u.status !== "failed")) return;
+    turn.chromeAnswers++;
     const text = textOf(u.content) || textOf(u.rawOutput);
     const short = `${name.replace(CHROME_TOOL, "")}：${text.replace(/\s+/g, " ").slice(0, 160)}`;
     if (DISCONNECTED.test(text)) turn.disconnects.push(short);

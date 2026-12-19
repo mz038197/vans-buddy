@@ -23,6 +23,31 @@ export interface SessionsPort {
   cancel(sessionId: string): void;
 }
 
+/** Why trial B cannot start. Each one has its own screen. */
+export type ChromeProblem = "chrome-closed" | "login" | "extension" | "several-browsers" | "unknown";
+const CHECK_LIMIT_MS = 60_000;
+
+/** Ask Claude Code for one harmless Chrome call. It opens no tab. null: Chrome works. */
+export async function findChromeProblem(sessions: SessionsPort & { start(): Promise<void> }, limitMs = CHECK_LIMIT_MS): Promise<ChromeProblem | null> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("too slow")), limitMs)));
+    const check = async () => {
+      await sessions.start();
+      const id = await sessions.newSession();
+      return sessions.prompt(id, "呼叫 Claude in Chrome 的 tabs_context_mcp 一次，不要給 createIfEmpty。不要做別的事，也不要開分頁。然後只回覆 OK。");
+    };
+    const result = await Promise.race([check(), late]);
+    const trouble = result.disconnects.join(" ");
+    if (/none has been selected/i.test(trouble)) return "several-browsers";
+    return trouble || !result.chromeAnswers ? "extension" : null;
+  } catch (err) {
+    return /auth|log ?in/i.test((err as Error).message) ? "login" : "unknown";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const random = () => randomBytes(3).toString("hex");
 
 export class TestSite {
@@ -91,12 +116,12 @@ export function roundPrompt(round: number, url: string, word: string): string {
 }
 
 /** Run all rounds. In each round, both sessions work at the same time. */
-export async function runChromeRounds(sessions: SessionsPort, site: TestSite, show: (text: string) => void, stopped: () => boolean = () => false, limitMs = ROUND_LIMIT_MS): Promise<RoundRun[]> {
+export async function runChromeRounds(sessions: SessionsPort, site: TestSite, show: (round: number) => void, stopped: () => boolean = () => false, limitMs = ROUND_LIMIT_MS): Promise<RoundRun[]> {
   const ids = new Map<SessionName, string>();
   for (const name of SESSIONS) ids.set(name, await sessions.newSession());
   const runs: RoundRun[] = [];
   for (let round = 1; round <= ROUNDS && !stopped(); round++) {
-    show(`第 ${round}/${ROUNDS} 輪：兩個 session 同時開始`);
+    show(round);
     const pair = await Promise.all(
       SESSIONS.map(async (session): Promise<RoundRun> => {
         const { url, code } = site.page(session, round);
@@ -111,7 +136,7 @@ export async function runChromeRounds(sessions: SessionsPort, site: TestSite, sh
           const result = await sessions.prompt(id, roundPrompt(round, url, word));
           return { session, round, word, code, ...result, ...(late ? { failed: "超過時間" } : {}) };
         } catch (err) {
-          return { session, round, word, code, reply: "", disconnects: [], toolErrors: [], failed: (err as Error).message };
+          return { session, round, word, code, reply: "", disconnects: [], toolErrors: [], chromeAnswers: 0, failed: (err as Error).message };
         } finally {
           clearTimeout(timer);
         }
@@ -150,6 +175,7 @@ export function judgeChromeRounds(runs: RoundRun[], events: PageEvent[]): TrialR
     item: "B",
     title: "兩個 Claude Code session 同時用 Chrome，5 輪",
     pass: finished ? !wrongTab.length && !lost.length && !undone.length : null,
+    why: finished ? (wrongTab.length ? "兩個 Claude 用錯分頁" : lost.length ? "Chrome 中途斷線" : "有一個 Claude 沒有做完") : undefined,
     ...(finished ? {} : { open: "沒有做完" }),
     lines: [
       `做完的輪數：${runs.length / SESSIONS.length}/${ROUNDS}`,

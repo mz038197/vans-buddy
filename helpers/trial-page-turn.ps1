@@ -2,30 +2,33 @@
 # Started by src/trial/page-turns.ts. THROWAWAY code. It does not go to main.
 # Keep this file ASCII only: Windows PowerShell 5.1 reads a UTF-8 file without a BOM as ANSI.
 #
-# Arguments: -Plan "NNP..." (N = next page, P = previous page), -TextBase64 <UTF-8 text to type>.
-# -CompileOnly: compile the C# and exit. -DryRun: the same steps with a fake slide show and a fake
-# typing window, so a test touches no window, no key and no PowerPoint.
+# Arguments: -Plan "NNP..." (N = next page, P = previous page), -TextBase64 <UTF-8 text to type>,
+# -Window <handle of the trial window>: the text goes into its box.
+# -CompileOnly: compile the C# and exit. -DryRun: the same steps with a fake slide show and no typing,
+# so a test touches no window, no key and no PowerPoint.
 #
 # Output, one JSON object per line:
-#   {"event":"focus-needed"}                    the teacher must click the typing window once
-#   {"event":"ready"}                           the typing window has the foreground
+#   {"event":"show-open"}                       the slide show runs; the trial window takes the foreground now
+#   {"event":"focus-needed"}                    that failed, so the teacher must click the trial window once
+#   {"event":"ready"}                           the trial window has the foreground
 #   {"event":"turn","n":1,"key":"N","from":3,"to":4}
 #   {"event":"foreground","process":"..."}      another window took the foreground
-#   {"event":"typed","base64":"..."}            what arrived in the typing window
+#   {"event":"typing-done"}                     all keys are sent
 #   {"event":"stopped","reason":"..."}          the teacher stopped it, or it could not start
 #   {"event":"done"}
-# It stops when stdin closes, when the teacher presses Esc, or when the typing window closes.
+# It stops when stdin closes.
 param(
   [string]$Plan = "",
   [string]$TextBase64 = "",
+  [long]$Window = 0,
   [switch]$CompileOnly,
   [switch]$DryRun
 )
 $ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $src = @'
 using System;
 using System.Diagnostics;
-using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -36,6 +39,9 @@ public static class PageTurnDesk {
   [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc fn, uint pid, uint tid, uint flags);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll", SetLastError=true)] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
   [DllImport("user32.dll", SetLastError=true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
@@ -46,9 +52,7 @@ public static class PageTurnDesk {
   [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public UNION u; }
 
   static readonly object outLock = new object();
-  static Form form;
-  static TextBox box;
-  static IntPtr formHandle;
+  static IntPtr trialWindow;
   static WinEventProc proc; // keep a reference, so the hook stays alive
   static volatile bool watching = false;
   static volatile bool typingDone = false;
@@ -62,47 +66,33 @@ public static class PageTurnDesk {
     t.Start();
   }
 
-  public static void OpenWindow() {
-    var shown = new ManualResetEvent(false);
+  // The hook needs a thread with a message loop.
+  public static void UseWindow(long handle) {
+    trialWindow = (IntPtr)handle;
+    var hooked = new ManualResetEvent(false);
     var t = new Thread(() => {
-      form = new Form();
-      form.Text = "VC-329 trial A";
-      form.TopMost = true;
-      form.Size = new Size(760, 260);
-      form.StartPosition = FormStartPosition.CenterScreen;
-      form.KeyPreview = true;
-      var label = new Label();
-      label.Dock = DockStyle.Top;
-      label.Height = 60;
-      label.Font = new Font("Segoe UI", 14);
-      // "Click here once if nothing moves. Do not use the keyboard or mouse. Esc = stop."
-      label.Text = "\u6c92\u6709\u958b\u59cb\u6642\uff0c\u8acb\u9ede\u4e00\u4e0b\u9019\u500b\u8996\u7a97\u3002\u958b\u59cb\u5f8c\u4e0d\u8981\u78b0\u9375\u76e4\u548c\u6ed1\u9f20\u3002\u6309 Esc \u505c\u6b62\u3002";
-      box = new TextBox();
-      box.Multiline = true;
-      box.Dock = DockStyle.Fill;
-      box.Font = new Font("Segoe UI", 14);
-      form.Controls.Add(box);
-      form.Controls.Add(label);
-      form.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) Stop = true; };
-      form.FormClosed += (s, e) => { Stop = true; };
-      form.Shown += (s, e) => {
-        formHandle = form.Handle;
-        box.Focus();
-        SetForegroundWindow(formHandle);
-        proc = OnForeground;
-        SetWinEventHook(3, 3, IntPtr.Zero, proc, 0, 0, 0); // EVENT_SYSTEM_FOREGROUND
-        shown.Set();
-      };
-      Application.Run(form);
+      proc = OnForeground;
+      SetWinEventHook(3, 3, IntPtr.Zero, proc, 0, 0, 0); // EVENT_SYSTEM_FOREGROUND
+      hooked.Set();
+      Application.Run();
     });
     t.IsBackground = true;
     t.SetApartmentState(ApartmentState.STA);
     t.Start();
-    shown.WaitOne();
+    hooked.WaitOne();
+  }
+
+  // Windows lets a thread change the foreground when it shares the input of the foreground thread.
+  public static void TakeForeground() {
+    uint pid, me = GetCurrentThreadId(), other = GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+    bool attached = other != 0 && other != me && AttachThreadInput(me, other, true);
+    BringWindowToTop(trialWindow);
+    SetForegroundWindow(trialWindow);
+    if (attached) AttachThreadInput(me, other, false);
   }
 
   static void OnForeground(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time) {
-    if (!watching || hwnd == formHandle) return;
+    if (!watching || hwnd == trialWindow) return;
     uint pid;
     GetWindowThreadProcessId(hwnd, out pid);
     string name = "unknown";
@@ -110,7 +100,7 @@ public static class PageTurnDesk {
     Emit("{\"event\":\"foreground\",\"process\":\"" + name.Replace("\\", "").Replace("\"", "") + "\"}");
   }
 
-  public static bool HasForeground() { return GetForegroundWindow() == formHandle; }
+  public static bool HasForeground() { return GetForegroundWindow() == trialWindow; }
   public static void StartWatching() { watching = true; }
   public static void StopWatching() { watching = false; }
 
@@ -140,11 +130,9 @@ public static class PageTurnDesk {
   }
 
   public static bool TypingDone() { return typingDone; }
-  public static string Typed() { return form.IsDisposed ? "" : (string)form.Invoke(new Func<string>(() => box.Text)); }
-  public static void CloseWindow() { if (!form.IsDisposed) form.Invoke(new Action(() => form.Close())); }
 }
 '@
-Add-Type -TypeDefinition $src -ReferencedAssemblies System.Windows.Forms, System.Drawing
+Add-Type -TypeDefinition $src -ReferencedAssemblies System.Windows.Forms
 if ($CompileOnly) { [PageTurnDesk]::Emit('{"event":"compiled"}'); exit 0 }
 
 function Send-Event($data) { [PageTurnDesk]::Emit(($data | ConvertTo-Json -Compress)) }
@@ -160,12 +148,12 @@ function Invoke-Office([scriptblock]$call) {
   }
 }
 
-$script:app = $null; $script:deck = $null; $script:show = $null; $script:page = 0; $script:arrived = ""
+$script:app = $null; $script:deck = $null; $script:show = $null; $script:page = 0
 
 function Add-Slides($deck, [int]$slides) {
   for ($i = 1; $i -le $slides; $i++) {
     $slide = Invoke-Office { $deck.Slides.Add($i, 11) } # ppLayoutTitleOnly
-    Invoke-Office { $slide.Shapes.Item(1).TextFrame.TextRange.Text = "VC-329  $i" } | Out-Null
+    Invoke-Office { $slide.Shapes.Item(1).TextFrame.TextRange.Text = "$([char]0x7B2C) $i $([char]0x9801)" } | Out-Null
   }
 }
 
@@ -220,7 +208,6 @@ if (-not $DryRun -and (Get-Process POWERPNT -ErrorAction SilentlyContinue)) {
   Send-Event @{ event = "stopped"; reason = "powerpoint-open" }
   exit 0
 }
-$opened = $false
 try {
   $depth = 0; $low = 0; $high = 0
   foreach ($key in $Plan.ToCharArray()) {
@@ -230,19 +217,28 @@ try {
   # One spare page on each side, so a wrong extra turn shows up as a wrong page.
   $first = 2 - $low
   Open-Show ($first + $high + 1) $first
+  $noFocus = $false
+  if (-not $DryRun) { [PageTurnDesk]::UseWindow($Window) }
+  Send-Event @{ event = "show-open" }
   if (-not $DryRun) {
-    [PageTurnDesk]::OpenWindow(); $opened = $true
-    $limit = (Get-Date).AddSeconds(60); $asked = $false
+    # First the trial window takes the foreground by itself. Then this helper tries. Then the teacher clicks.
     Start-Sleep -Milliseconds 1500
+    for ($try = 0; $try -lt 5 -and -not [PageTurnDesk]::HasForeground(); $try++) {
+      [PageTurnDesk]::TakeForeground()
+      Start-Sleep -Milliseconds 400
+    }
+    $limit = (Get-Date).AddSeconds(180); $asked = $false
     while (-not [PageTurnDesk]::HasForeground() -and -not [PageTurnDesk]::Stop -and (Get-Date) -lt $limit) {
       if (-not $asked) { Send-Event @{ event = "focus-needed" }; $asked = $true }
       Start-Sleep -Milliseconds 200
     }
-    if (-not [PageTurnDesk]::HasForeground()) { [PageTurnDesk]::Stop = $true }
+    $noFocus = -not [PageTurnDesk]::HasForeground()
+    # After a click, let the hand leave the mouse.
+    if ($asked -and -not $noFocus) { Start-Sleep -Milliseconds 1000 }
   }
-  if (-not [PageTurnDesk]::Stop) {
+  if (-not [PageTurnDesk]::Stop -and -not $noFocus) {
     Send-Event @{ event = "ready" }
-    if ($DryRun) { $script:arrived = $text; $turnEveryMs = 0 } else {
+    if ($DryRun) { $turnEveryMs = 0 } else {
       [PageTurnDesk]::StartWatching()
       # The text takes as long as all page turns, so every turn happens while keys arrive.
       [PageTurnDesk]::StartTyping($text, [int]($Plan.Length * $turnEveryMs / [Math]::Max(1, $text.Length)))
@@ -261,16 +257,17 @@ try {
       while (-not [PageTurnDesk]::TypingDone() -and (Get-Date) -lt $limit) { Start-Sleep -Milliseconds 100 }
       Start-Sleep -Milliseconds 500
       [PageTurnDesk]::StopWatching()
-      $script:arrived = [PageTurnDesk]::Typed()
     }
-    Send-Event @{ event = "typed"; base64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($script:arrived)) }
+    Send-Event @{ event = "typing-done" }
   }
-  if ([PageTurnDesk]::Stop) { Send-Event @{ event = "stopped"; reason = "teacher" } } else { Send-Event @{ event = "done" } }
+  if ([PageTurnDesk]::Stop) { Send-Event @{ event = "stopped"; reason = "teacher" } }
+  elseif ($noFocus) { Send-Event @{ event = "stopped"; reason = "no-focus" } }
+  else { Send-Event @{ event = "done" } }
 } catch {
   [Console]::Error.WriteLine($_.Exception.Message)
   Send-Event @{ event = "stopped"; reason = "error" }
 } finally {
-  if ($opened) { [PageTurnDesk]::StopWatching(); [PageTurnDesk]::CloseWindow() }
+  [PageTurnDesk]::StopWatching()
   Close-Show
 }
 exit 0

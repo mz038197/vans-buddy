@@ -11,6 +11,8 @@ export interface TrialResult {
   pass: boolean | null;
   /** Why `pass` is null. */
   open?: string;
+  /** Why it did not pass, in words for the teacher. */
+  why?: string;
   lines: string[];
 }
 

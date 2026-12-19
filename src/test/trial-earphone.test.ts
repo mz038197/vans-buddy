@@ -10,18 +10,17 @@ async function play(answer: (n: number, want: Press) => Press[], slips: boolean[
   const waits: number[] = [];
   const trial = new PressTrial({
     clock: { now: () => 0, setTimeout: (fn, ms) => (timer = { fn, ms }), clearTimeout: (h) => void (timer === h && (timer = null)) },
-    show: (text) => {
-      const asked = /請(按一下|按兩下)/.exec(text);
-      if (!asked) return;
+    ask: async (want) => {
       const n = ++requests;
       setImmediate(() => {
         if (n === stopAt) return trial.stop();
-        for (const p of answer(n, asked[1] === "按一下" ? "single" : "double")) trial.pressed(p);
+        for (const p of answer(n, want)) trial.pressed(p);
         const due = timer!;
         waits.push(due.ms);
         due.fn();
       });
     },
+    received: async () => {},
     teacherSlipped: async () => slips.shift() ?? false,
   });
   return { tries: await trial.run(), waits };
