@@ -1,0 +1,170 @@
+// What the paid trials used, and if the next one may start. The file stays on this computer, so a restart goes on from it.
+// The router is the authority: its number of this month counts when it is higher than the number in this file.
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { DOLLAR_LIMIT, dollars, ITEM_IDS, itemMinutes, itemOf, MINUTE_LIMIT, RESERVE_MINUTES, SMALL_CALL_LIMIT, type ItemId } from "./plan";
+
+/** One call that started and has no end in this file. After a crash, the next start ends it. */
+export interface OpenCall { callId: string; item: ItemId; rate: number; startedAt: number }
+export interface PartDone { good: boolean; data: unknown }
+export interface ItemState { minutes: number; pass: boolean | null; tried: boolean; parts: Record<string, PartDone> }
+export interface LiveState {
+  version: 1;
+  /** The month of the router, for example 2026-12. All paid trials must be in one month, because the limits start again. */
+  month: string | null;
+  routerMinutes: number;
+  /** What ended after that number, when the router did not say the new one. */
+  sinceRouter: number;
+  smallCalls: number;
+  locked: string | null;
+  openCalls: OpenCall[];
+  items: Partial<Record<ItemId, ItemState>>;
+}
+export const newState = (): LiveState => ({ version: 1, month: null, routerMinutes: 0, sinceRouter: 0, smallCalls: 0, locked: null, openCalls: [], items: {} });
+
+export interface StateStore { load(): LiveState; save(state: LiveState): void }
+
+/** A file that cannot be read is an error, not a new start: a new start would forget the money that is gone. */
+export class StateFile implements StateStore {
+  constructor(private readonly file: string) {}
+  load(): LiveState {
+    if (!existsSync(this.file)) return newState();
+    const state = JSON.parse(readFileSync(this.file, "utf8")) as LiveState;
+    if (state.version !== 1 || !Array.isArray(state.openCalls) || typeof state.items !== "object") throw new Error("the state file is not valid");
+    return state;
+  }
+  save(state: LiveState): void {
+    mkdirSync(path.dirname(this.file), { recursive: true });
+    writeFileSync(`${this.file}.new`, JSON.stringify(state, null, 1));
+    renameSync(`${this.file}.new`, this.file);
+  }
+}
+
+/** The answer of GET /v1/live/usage of the router. */
+export interface Usage { month: string; actual_seconds: number; converted_minutes: number; monthly_limit_minutes: number | null }
+
+/** The end of a call needs a few seconds, so stop a little before the limit. */
+const MARGIN_MINUTES = 0.1;
+/** For a call whose real seconds are not known: the router needs up to 50 seconds to end it. */
+export const UNKNOWN_END_SECONDS = 50;
+const MINIMUM_SECONDS = 15;
+
+export class Money {
+  readonly state: LiveState;
+  constructor(private readonly store: StateStore) {
+    this.state = store.load();
+  }
+
+  save(): void {
+    this.store.save(this.state);
+  }
+
+  item(id: ItemId): ItemState {
+    return (this.state.items[id] ??= { minutes: 0, pass: null, tried: false, parts: {} });
+  }
+
+  private ended(): number {
+    const own = ITEM_IDS.reduce((sum, id) => sum + (this.state.items[id]?.minutes ?? 0), 0);
+    return Math.max(own, this.state.routerMinutes + this.state.sinceRouter);
+  }
+
+  /** The calls that run now count too. */
+  minutes(now: number): number {
+    return this.ended() + this.state.openCalls.reduce((sum, c) => sum + running(c, now), 0);
+  }
+  dollars(now: number): number {
+    return dollars(this.minutes(now), this.state.smallCalls);
+  }
+
+  /** The total is used. It locks, and stays locked after a restart. */
+  atLimit(now: number): boolean {
+    if (this.minutes(now) < MINUTE_LIMIT - MARGIN_MINUTES && this.dollars(now) < DOLLAR_LIMIT - dollars(MARGIN_MINUTES)) return false;
+    if (!this.state.locked) {
+      this.state.locked = "總額用完了";
+      this.save();
+    }
+    return true;
+  }
+
+  /** How much of the reserve is gone: everything that an item used above its own plan. */
+  reserveLeft(): number {
+    return RESERVE_MINUTES - ITEM_IDS.reduce((sum, id) => sum + Math.max(0, (this.state.items[id]?.minutes ?? 0) - itemMinutes(itemOf(id))), 0);
+  }
+
+  /** null: it may start. Otherwise the reason, in words for Vans. */
+  refusal(id: ItemId, minutes: number, now: number): string | null {
+    if (this.state.locked) return this.state.locked;
+    if (minutes === 0) return null;
+    const planLeft = Math.max(0, itemMinutes(itemOf(id)) - this.item(id).minutes);
+    const fromReserve = minutes - planLeft;
+    // 0.01: the router rounds to two digits.
+    if (fromReserve > this.reserveLeft() + 0.01) return `重做用的預備不夠了：要 ${fromReserve.toFixed(1)} 分鐘，只剩 ${Math.max(0, this.reserveLeft()).toFixed(1)} 分鐘`;
+    if (this.minutes(now) + minutes > MINUTE_LIMIT || this.dollars(now) + dollars(minutes) > DOLLAR_LIMIT) return "剩下的錢不夠做完這一項";
+    return null;
+  }
+
+  opened(call: OpenCall): void {
+    this.state.openCalls.push(call);
+    this.save();
+  }
+
+  /**
+   * The call ended. `usage`: what the router says now. null: it did not answer, so use an estimate that is too high,
+   * not too low. Returns the minutes of this call.
+   */
+  closed(callId: string, usage: Usage | null, now: number): number {
+    const call = this.state.openCalls.find((c) => c.callId === callId);
+    if (!call) return 0;
+    this.state.openCalls = this.state.openCalls.filter((c) => c !== call);
+    let used: number;
+    // While another call runs, the number of the router has both. The last call to end gets the rest.
+    if (this.state.openCalls.length) this.state.sinceRouter += used = running(call, now);
+    else if (usage && this.sameMonth(usage)) {
+      used = Math.max(0, usage.converted_minutes - this.state.routerMinutes - this.state.sinceRouter);
+      this.take(usage);
+    } else this.state.sinceRouter += used = running(call, now) + (UNKNOWN_END_SECONDS / 60) * call.rate;
+    this.item(call.item).minutes += used;
+    this.save();
+    return used;
+  }
+
+  /** An estimate was too high, and now the router says the real number. `estimate`: what closed() returned. */
+  correct(id: ItemId, estimate: number, usage: Usage): number {
+    if (this.state.openCalls.length || !this.sameMonth(usage)) return estimate;
+    const real = Math.max(0, usage.converted_minutes - this.state.routerMinutes - (this.state.sinceRouter - estimate));
+    this.item(id).minutes += real - estimate;
+    this.take(usage);
+    this.save();
+    return real;
+  }
+
+  /** Take the number of the router when no call runs. false: the month changed, and the trials must stop. */
+  seen(usage: Usage): boolean {
+    if (!this.sameMonth(usage)) return false;
+    if (!this.state.openCalls.length) this.take(usage);
+    this.save();
+    return true;
+  }
+
+  private take(usage: Usage): void {
+    this.state.month = usage.month;
+    this.state.routerMinutes = usage.converted_minutes;
+    this.state.sinceRouter = 0;
+  }
+
+  private sameMonth(usage: Usage): boolean {
+    if (!this.state.month || this.state.month === usage.month || !this.ended()) return true;
+    this.state.locked = "換月份了，費用的上限重新計算，所以要先問凡思";
+    return false;
+  }
+
+  /** Ask before each request to the small model. false: no more. */
+  smallCall(): boolean {
+    if (this.state.smallCalls >= SMALL_CALL_LIMIT) return false;
+    this.state.smallCalls++;
+    this.save();
+    return true;
+  }
+}
+
+const running = (c: OpenCall, now: number): number => (Math.max(MINIMUM_SECONDS, (now - c.startedAt) / 1000) / 60) * c.rate;
