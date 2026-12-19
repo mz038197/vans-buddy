@@ -5,6 +5,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import { AcpSessions } from "../trial/acp-pair";
 import { findChromeProblem, judgeChromeRounds, runChromeRounds, TestSite } from "../trial/chrome-sessions";
+import { quote } from "../trial/result";
 
 async function play(mode: string, opts: { limitMs?: number; stopAfter?: number; error?: string } = {}) {
   const sessions = new AcpSessions({
@@ -97,9 +98,13 @@ test("測試頁沒有給分頁編號時，說不能判斷，不說用錯分頁�
   assert.ok(r.lines.includes("用錯分頁：0 次"));
   assert.ok(r.lines.some((l) => l.includes("沒有回報它在哪個分頁")));
   const said = judgeChromeRounds([run("甲", "打不開 https://school.example/class?id=3")], []);
-  const long = judgeChromeRounds([run("甲", `我先打開測試頁。${"步驟，".repeat(80)}最後按鈕沒有反應`)], []);
-  assert.ok(long.lines.some((l) => l.includes("最後按鈕沒有反應")));
   assert.ok(said.lines.includes("第 1 輪 甲：測試頁沒有收到暗號。Claude 說：「打不開 （網址）」"), said.lines.join("\n"));
+});
+
+test("給 Jira 的話：拿掉別的網址和路徑，留下測試頁的網址和最後的原因", () => {
+  assert.equal(quote("開 http://127.0.0.1:5123/0/1 失敗"), "開 http://127.0.0.1:5123/0/1 失敗");
+  assert.equal(quote(String.raw`At C:\Users\John Smith\my app\a.ps1:12 failed, see https://x.example/a`), "At （路徑）:12 failed, see （網址）");
+  assert.match(quote(`我先打開測試頁。${"步驟，".repeat(80)}最後按鈕沒有反應`), /^我先.*….*最後按鈕沒有反應$/);
 });
 
 test("超過時間的那一輪會停掉，算沒有完成", async () => {

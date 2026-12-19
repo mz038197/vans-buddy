@@ -31,7 +31,7 @@ export const trialFolder = (home = homedir()) => path.join(home, ".vansbuddy-tri
  * Claude says the cause at the end, so the end stays.
  */
 export function quote(text: string): string {
-  const clean = text.replace(/https?:\/\/(?!127\.0\.0\.1)\S+/g, "（網址）").replace(/[A-Za-z]:[\\/][^\s"'，。]+/g, "（路徑）").replace(/\s+/g, " ").trim();
+  const clean = text.replace(/https?:\/\/(?!127\.0\.0\.1)\S+/g, "（網址）").replace(/(?<![A-Za-z])[A-Za-z]:[\\/](?:[^\\/:"'，。]*[\\/])*[^\s\\/:"'，。]*/g, "（路徑）").replace(/\s+/g, " ").trim();
   return clean.length > 160 ? `${clean.slice(0, 50)}…${clean.slice(-110)}` : clean;
 }
 

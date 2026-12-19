@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { EarphoneKeySource } from "../main/earphone-key";
 import type { Press } from "./earphone-presses";
 import type { EarphoneSource } from "./flow";
+import { quote } from "./result";
 
 export const launchEarphone = (script: string) => (): ChildProcessWithoutNullStreams =>
   spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script], { stdio: "pipe", windowsHide: true });
@@ -37,7 +38,7 @@ export function startEarphone(launch: () => ChildProcessWithoutNullStreams, on: 
     // AirPods send a press only while sound goes to them. The helper plays silence for that.
     notes: () => [
       ...(/silence failed/.test(errors) ? ["電腦沒有辦法播放無聲的聲音，所以 AirPods 可能不會送出按鍵"] : []),
-      ...(errors.trim() ? [`接收程式的錯誤訊息：${errors.replace(/\s+/g, " ").trim().slice(0, 200)}`] : []),
+      ...(errors.trim() ? [`接收程式的錯誤訊息：${quote(errors)}`] : []),
     ],
   };
 }

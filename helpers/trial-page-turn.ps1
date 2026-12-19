@@ -13,7 +13,7 @@
 # -FakeDisplay. Like the real one, it gives no window handle. It asks for the click: the line "click" on stdin.
 # -FakeCase no-window: no window exists. one-display: only one display. show-ends: the show closes in the stage full.
 # not-main: the show does not go to the main display. covered: another window is in front when the typing starts.
-# stuck: the pages do not move. late: no time is left for the other display.
+# ends-early: the show closes before it goes to its display. stuck: the pages do not move. late: no time is left for the other display.
 #
 # Output, one JSON object per line:
 #   {"event":"show-open","x":960,"y":540,"size":"1920x1080","main":true}   a slide show runs, with its middle there (real
@@ -38,7 +38,7 @@ param(
   [string]$OtherBase64 = "",
   [int]$LimitSeconds = 80,
   [int]$FakeDisplay = 1,
-  [ValidateSet("", "no-window", "one-display", "show-ends", "stuck", "late", "not-main", "covered")][string]$FakeCase = "",
+  [ValidateSet("", "no-window", "one-display", "show-ends", "stuck", "late", "not-main", "covered", "ends-early")][string]$FakeCase = "",
   [switch]$FrontOnly,
   [switch]$CompileOnly,
   [switch]$DryRun
@@ -345,7 +345,7 @@ function Start-Show([int]$first) {
   } else {
     if ($script:show) {
       # An error is no problem: the teacher can have closed the show. Wait-Show checks that its window is gone.
-      try { $script:show.View.Exit() | Out-Null } catch { [Console]::Error.WriteLine($_.Exception.Message) }
+      try { Invoke-Office { $script:show.View.Exit() } | Out-Null } catch { [Console]::Error.WriteLine($_.Exception.Message) }
       # Else the window of the old show could be taken for the new one.
       [void](Wait-Show $false)
     }
@@ -467,6 +467,8 @@ function Invoke-Stage([string]$stage, [string]$plan, [string]$base64, [int]$wait
 # The reason of an error, and its own words when the reason does not say it all.
 function Get-Reason($problem) {
   $words = [string]$problem.Exception.GetBaseException().Message
+  # The show was found, and now its window is gone. So the teacher closed it, whatever step noticed it.
+  if ($words -in "no-show-window", "not-moved" -and $script:doing -eq "turning" -and -not [PageTurnDesk]::Exists($script:showWindow)) { return @{ reason = "show-ended"; detail = "" } }
   if ($words -in "teacher", "too-long", "no-focus", "no-show-window", "old-show-open", "not-moved") { return @{ reason = $words; detail = "" } }
   # Only a window that is really gone is a show that ended.
   $reason = $(if ($script:doing -eq "turning" -and -not [PageTurnDesk]::Exists($script:showWindow)) { "show-ended" } elseif ($script:doing -eq "turning") { "error" } else { $script:doing })
@@ -491,6 +493,7 @@ try {
   Open-Deck ($first + $high + 1)
   Start-Show $first
   # When the show does not go to the main display, the run goes on where it is. The result says where that was.
+  if ($FakeCase -eq "ends-early") { [PageTurnDesk]::CloseFakeShow() }
   if ($FakeCase -ne "not-main") { [void][PageTurnDesk]::MoveShow($script:showWindow, $true, 0, 0) }
   if (-not $DryRun) { [PageTurnDesk]::UseWindow($Window) }
   Wait-Front

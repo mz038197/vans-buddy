@@ -116,7 +116,7 @@ test("試跑：PowerPoint 沒有給視窗的編號，還是找得到投影片，
 });
 
 test("試跑：真的環境少了東西時，說出準確的原因，而且不做下一步", async () => {
-  const [noWindow, ended, stuck, one, late, notMain, covered, slow] = await Promise.all([
+  const [noWindow, ended, stuck, one, late, notMain, covered, early, slow] = await Promise.all([
     dryRun("-FakeCase", "no-window"),
     dryRun("-FakeCase", "show-ends"),
     dryRun("-FakeCase", "stuck"),
@@ -124,6 +124,7 @@ test("試跑：真的環境少了東西時，說出準確的原因，而且不�
     dryRun("-FakeCase", "late"),
     dryRun("-FakeCase", "not-main", "-FakeDisplay", "1"),
     dryRun("-FakeCase", "covered"),
+    dryRun("-FakeCase", "ends-early"),
     dryRun("-LimitSeconds", "3"),
   ]);
   const last = (events: PageTurnEvent[]) => events.filter((e) => e.event === "stopped").map((e) => e.reason);
@@ -137,6 +138,7 @@ test("試跑：真的環境少了東西時，說出準確的原因，而且不�
   // With one display, display 1 is the main display.
   const opens = notMain.filter((e) => e.event === "show-open");
   if (!opens[0].main) assert.match(judgePageTurns(notMain, STAGE_TEXT).open!, /沒有移到主螢幕/);
+  assert.deepEqual(last(early), ["show-ended"]);
   assert.deepEqual(last(slow), ["too-long"]);
 });
 

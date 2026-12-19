@@ -101,8 +101,8 @@ export function judgePageTurns(events: PageTurnEvent[], typed: Partial<Record<St
   const stopped = events.find((e) => e.event === "stopped") ?? (done ? undefined : { reason: "exited" as Reason, detail: "" });
   const badText = (stage: Stage) => typed[stage] !== undefined && typed[stage] !== STAGE_TEXT[stage];
   // The stage "full" belongs on the main display. When the show stayed elsewhere, the names change places.
-  const moved = shows[0]?.main === false;
-  const [first, second] = moved ? ["另一個螢幕", "主螢幕"] : ["主螢幕", "另一個螢幕"];
+  const stayedOnOther = shows[0]?.main === false;
+  const [first, second] = stayedOnOther ? ["另一個螢幕", "主螢幕"] : ["主螢幕", "另一個螢幕"];
   const leftOpen = events.some((e) => e.event === "still-open" || (e.event === "stopped" && e.reason === "stuck"));
   const unread = typed.full === undefined || (!skipped && typed.other === undefined);
   const why = wrong.length
@@ -118,7 +118,7 @@ export function judgePageTurns(events: PageTurnEvent[], typed: Partial<Record<St
       ? `${first}做完了。${second}沒有做完：${REASONS[skipped.reason]}`
       : unread
         ? "沒有讀到打進去的字"
-        : moved
+        : stayedOnOther
           ? "20 次都在另一個螢幕做，因為投影片沒有移到主螢幕"
           : undefined;
   const failed = !stopped && !!why;
