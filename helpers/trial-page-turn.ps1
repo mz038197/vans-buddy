@@ -158,7 +158,7 @@ function Invoke-Office([scriptblock]$call) {
   }
 }
 
-$script:app = $null; $script:deck = $null; $script:show = $null; $script:page = 0
+$script:app = $null; $script:deck = $null; $script:show = $null; $script:page = 0; $script:showWindow = [long]0
 
 function Add-Slides($deck, [int]$slides) {
   for ($i = 1; $i -le $slides; $i++) {
@@ -198,11 +198,12 @@ function Open-Show([int]$slides, [int]$first) {
   $settings.ShowPresenterView = 0
   $script:show = Invoke-Office { $settings.Run() }
   Invoke-Office { $script:show.View.GotoSlide($first) } | Out-Null
+  $script:showWindow = [long](Invoke-Office { $script:show.HWND })
 }
 function Get-Page { if ($DryRun) { return $script:page }; return [int](Invoke-Office { $script:show.View.CurrentShowPosition }) }
 function Send-Page([bool]$next) {
   if ($DryRun) { if ($next) { $script:page++ } else { $script:page-- }; return }
-  [PageTurnDesk]::PostKey([long]$script:show.HWND, $next)
+  [PageTurnDesk]::PostKey($script:showWindow, $next)
 }
 function Close-Show {
   if ($DryRun -or -not $script:app) { return }
@@ -231,7 +232,7 @@ try {
   if (-not $DryRun) { [PageTurnDesk]::UseWindow($Window) }
   $opened = @{ event = "show-open" }
   if (-not $DryRun) {
-    $middle = [PageTurnDesk]::Middle([long]$script:show.HWND)
+    $middle = [PageTurnDesk]::Middle($script:showWindow)
     if ($middle) { $opened.x = $middle[0]; $opened.y = $middle[1] }
   }
   Send-Event $opened

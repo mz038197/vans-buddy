@@ -291,7 +291,7 @@ export function endScreen(item: Item, result: TrialResult, next: Item | null, no
     tone: good ? "good" : "bad",
     huge: good ? "成功" : "沒成功，要重做",
     big: good ? (next ? "要接著做下一項嗎？" : "三項都成功了，謝謝你！") : "要現在重做嗎？",
-    lines: [...(good ? [] : [`原因：${result.why ?? result.open ?? "沒有做完"}。`]), ...(notes.saved ? ["結果已經自動存好，你不用抄。"] : ["結果沒有存好。請把這些字拍下來，傳給凡思：", ...result.lines.slice(0, 3)]), ...after],
+    lines: [...(good ? [] : [`原因：${result.why ?? result.open ?? "沒有做完"}。`]), ...(notes.saved ? ["結果已經自動存好，你不用抄。"] : ["結果沒有存好。請把這些字拍下來，傳給凡思：", ...result.lines.filter((l) => !/第 \d+ [次輪]/.test(l))]), ...after],
     buttons: good ? [...forward, { id: "back", label: next ? "先休息，回到選單" : "回到選單", enter: !next }] : [{ id: "redo", label: `重做 ${item}`, enter: true }, ...forward, { id: "back", label: "先休息，回到選單" }],
   };
 }

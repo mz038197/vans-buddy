@@ -150,6 +150,7 @@ export const EVERY_SCREEN: Rehearsal[] = [
   }),
   only("A", { typed: "第0行" }),
   only("A", { saved: false }),
+  only("B", { saved: false, chromeWorks: false }),
   only("A", { desks: [new Error("made-up failure")] }),
   only("B", { click: (s) => (s.id === "B-running" ? "stop" : undefined) }),
   only("C", {

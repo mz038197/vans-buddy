@@ -135,6 +135,9 @@ test("結果沒有存好時照實說，不說已經存好", async () => {
   const words = screens.find((s) => s.id === "A-good")!.lines!.join("");
   assert.match(words, /沒有存好/);
   assert.doesNotMatch(words, /已經自動存好/);
+  const c = await rehearse(only("C", { saved: false, press: (want, n) => ([2, 4, 6].includes(n) ? [] : [want]) }));
+  const lines = c.screens.find((s) => s.id === "C-bad")!.lines!;
+  assert.ok(lines.includes("按一下：17/20 次正確") && lines.includes("按兩下：20/20 次正確"), lines.join("\n"));
 });
 
 test("檢查 Chrome 時，只有看不懂的錯誤就不算能用；還沒有分頁的錯誤算能用", async () => {

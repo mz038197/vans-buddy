@@ -118,7 +118,11 @@ async function start() {
         saveResult(DATA, result, at);
         return true;
       } catch (err) {
-        appendFileSync(path.join(DATA, "trial.log"), `${at.toISOString()} result not saved: ${(err as Error).message}\n`);
+        try {
+          appendFileSync(path.join(DATA, "trial.log"), `${at.toISOString()} result not saved: ${(err as Error).message}\n`);
+        } catch {
+          // The same folder can refuse the log too. The end screen tells Vans what to do.
+        }
         return false;
       }
     },
