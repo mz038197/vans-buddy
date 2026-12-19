@@ -174,10 +174,13 @@ export function judgeChromeRounds(runs: RoundRun[], events: PageEvent[]): TrialR
     for (const e of known) if (!home.has(run.session)) home.set(run.session, e.tab);
     if (known.some((e) => owners.get(e.tab)!.size > 1)) wrongTab.push(`${at}：和另一個 session 用了同一個分頁`);
     else if (known.some((e) => e.tab !== home.get(run.session))) wrongTab.push(`${at}：沒有用自己原來的分頁`);
-    if (submits.some((e) => e.word !== run.word)) wrongTab.push(`${at}：頁面收到不是它的暗號`);
+    // An empty box is not a wrong tab: Claude did not fill it in.
+    const blank = submits.some((e) => !e.word?.trim());
+    if (submits.some((e) => e.word?.trim() && e.word !== run.word)) wrongTab.push(`${at}：頁面收到不是它的暗號`);
     if (run.disconnects.length) lost.push(`${at}：${run.disconnects.map(quote).join("；")}`);
     if (run.failed) undone.push(`${at}：${quote(run.failed)}`);
     else if (known.length < mine.length) undone.push(`${at}：測試頁沒有回報它在哪個分頁，所以不能判斷`);
+    else if (blank && !submits.some((e) => e.word === run.word)) undone.push(`${at}：沒有填進去，頁面收到空白。Claude 說：「${quote(run.reply) || "（沒有說話）"}」`);
     else if (!submits.some((e) => e.word === run.word)) undone.push(`${at}：測試頁沒有收到暗號。Claude 說：「${quote(run.reply) || "（沒有說話）"}」`);
     else if (!run.reply.includes(run.code)) undone.push(`${at}：登記了，但是 Claude 沒有說出確認碼。Claude 說：「${quote(run.reply) || "（沒有說話）"}」`);
     toolErrors.push(...run.toolErrors.map((t) => `${at}：${quote(t)}`));

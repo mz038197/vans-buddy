@@ -101,6 +101,17 @@ test("測試頁沒有給分頁編號時，說不能判斷，不說用錯分頁�
   assert.ok(said.lines.includes("第 1 輪 甲：測試頁沒有收到暗號。Claude 說：「打不開 （網址）」"), said.lines.join("\n"));
 });
 
+test("頁面收到空白時，說沒有填進去，不說用錯分頁", () => {
+  const run = (session: "甲" | "乙") => ({ session, round: 1, word: "w", code: "c", reply: "c", disconnects: [], toolErrors: [], chromeAnswers: 1 });
+  const at = (session: "甲" | "乙", word: string) => ({ session, round: 1, tab: session, kind: "submit" as const, word });
+  const r = judgeChromeRounds([run("甲"), run("乙")], [at("甲", ""), at("乙", "w")]);
+  assert.ok(r.lines.includes("用錯分頁：0 次"), r.lines.join("\n"));
+  assert.ok(r.lines.includes("沒有完成：1 次"));
+  assert.ok(r.lines.some((l) => l.startsWith("第 1 輪 甲：沒有填進去，頁面收到空白。")));
+  // An empty first try and then the right word is a good round.
+  assert.ok(judgeChromeRounds([run("甲")], [at("甲", ""), at("甲", "w")]).lines.includes("沒有完成：0 次"));
+});
+
 test("給 Jira 的話：拿掉別的網址和路徑，留下測試頁的網址和最後的原因", () => {
   assert.equal(quote("開 http://127.0.0.1:5123/0/1 失敗"), "開 http://127.0.0.1:5123/0/1 失敗");
   assert.equal(quote(String.raw`At C:\Users\John Smith\my app\a.ps1:12 failed, see https://x.example/a`), "At （路徑）:12 failed, see （網址）");
