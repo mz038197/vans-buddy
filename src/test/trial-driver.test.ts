@@ -1,7 +1,9 @@
 // The places of trial A on displays with different scales, and the gate in front of a real run. Nothing is visible.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { displayOf, mostlyOn, toDesktop, toPage, type Area } from "../trial/geometry";
 import { mayRunReal } from "../trial/driver";
@@ -63,4 +65,19 @@ test("排練沒通過、程式改過或螢幕改過，都不可以正式測試",
   assert.equal(mayRunReal({}, now), false);
   assert.equal(mayRunReal({ ...now, fingerprint: "b" }, now), false);
   assert.equal(mayRunReal({ ...now, displays: [DISPLAYS[1]] }, now), false);
+});
+
+test("測試腳本被強制結束時，輔助程式還是會做完清理", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "vc329-relay-"));
+  const [helper, parent, done] = ["helper.ps1", "parent.js", "done.txt"].map((f) => path.join(dir, f));
+  writeFileSync(helper, "param($Out)\n'ready'\nwhile ($null -ne [Console]::In.ReadLine()) { }\nStart-Sleep -Milliseconds 700\nSet-Content -LiteralPath $Out 'x'\n");
+  const relay = path.join(__dirname, "..", "trial", "desk-relay.js");
+  writeFileSync(parent, `const c = require("node:child_process").spawn(process.execPath, ${JSON.stringify([relay, helper, "-Out", done])}, { stdio: ["pipe", "pipe", "ignore"], windowsHide: true, detached: true });
+c.stdout.on("data", () => process.kill(process.pid));`);
+  await new Promise((r) => spawn(process.execPath, [parent], { stdio: "ignore", windowsHide: true }).on("close", r));
+  assert.equal(existsSync(done), false);
+  for (let i = 0; i < 50 && !existsSync(done); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(existsSync(done), true);
+  await new Promise((r) => setTimeout(r, 300));
+  rmSync(dir, { recursive: true, force: true });
 });

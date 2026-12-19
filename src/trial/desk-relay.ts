@@ -1,0 +1,11 @@
+// Starts a PowerShell helper and passes its input and output on. THROWAWAY code for VC-329.
+// Windows ends the children of a Node program together with it. This relay is started detached, so it stays, and its
+// helper can clean up after the driver is gone. PowerShell 5.1 itself cannot be detached: it ends without a console.
+import { spawn } from "node:child_process";
+
+const helper = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ...process.argv.slice(2)], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+process.stdin.pipe(helper.stdin);
+// When the driver is gone, nobody reads the answers.
+process.stdout.on("error", () => {});
+helper.stdout.on("data", (d) => process.stdout.write(d));
+helper.on("close", (code) => process.exit(code ?? 1));

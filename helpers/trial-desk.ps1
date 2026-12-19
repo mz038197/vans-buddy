@@ -5,7 +5,8 @@
 #   {"do":"shot","path":"C:\\a\\01"}   pictures of only the trial window and the slide show (needs -Real)
 #   {"do":"clean"}                     close what the trial left open (needs -Real)
 #   {"do":"left"}                      how many processes of PowerPoint and of the trial run
-# With -Real it also closes the trial when stdin ends without "clean", or after 160 seconds, whatever the driver does.
+#   {"do":"arm"}                       the run starts now. From here on, with -Real, it closes the trial when stdin
+#                                      ends without "clean", and after 160 seconds, also when the driver is gone.
 # Without -Real it only reads, and it also finds invisible windows.
 param([Parameter(Mandatory)][string]$Exe, [switch]$Real)
 $ErrorActionPreference = "Stop"
@@ -41,8 +42,8 @@ public static class TrialDesk {
   static string exe; static bool real; static POINT mouse;
   static readonly string TITLE = "\u5925\u4f34\u8a66\u7528";
 
-  public static void Start(string path, bool r) { SetThreadDpiAwarenessContext((IntPtr)(-4)); exe = path; real = r; GetCursorPos(out mouse); if (r) CloseAfter(160); }
-  static void CloseAfter(int seconds) { var t = new Thread(() => { Thread.Sleep(seconds * 1000); CloseTrial(); }); t.IsBackground = true; t.Start(); }
+  public static void Start(string path, bool r) { SetThreadDpiAwarenessContext((IntPtr)(-4)); exe = path; real = r; GetCursorPos(out mouse); }
+  public static void CloseAfter(int seconds) { var t = new Thread(() => { Thread.Sleep(seconds * 1000); CloseTrial(); }); t.IsBackground = true; t.Start(); }
   static string Class(IntPtr h) { var s = new StringBuilder(200); GetClassName(h, s, 200); return s.ToString(); }
   static string Title(IntPtr h) { var s = new StringBuilder(200); GetWindowText(h, s, 200); return s.ToString(); }
   static Process Owner(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); try { return Process.GetProcessById((int)p); } catch { return null; } }
@@ -162,7 +163,7 @@ function Close-Rest {
   [TrialDesk]::MouseBack()
 }
 
-$cleaned = $false
+$armed = $false
 '{"ready":true}'
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   $c = $line | ConvertFrom-Json
@@ -171,9 +172,10 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       "look" { [TrialDesk]::Look() }
       "click" { @{ ok = [TrialDesk]::Click($c.x, $c.y) } | ConvertTo-Json -Compress }
       "shot" { @{ ok = [TrialDesk]::Shot($c.path) } | ConvertTo-Json -Compress }
-      "clean" { if ($Real) { Close-Rest }; $cleaned = $true; @{ ok = $true } | ConvertTo-Json -Compress }
+      "clean" { if ($armed) { Close-Rest }; $armed = $false; @{ ok = $true } | ConvertTo-Json -Compress }
+      "arm" { if ($Real) { $armed = $true; [TrialDesk]::CloseAfter(160) }; @{ ok = $true } | ConvertTo-Json -Compress }
       "left" { @{ powerPoint = @(Get-Process POWERPNT -ErrorAction SilentlyContinue).Count; trial = (Get-Trial).Count } | ConvertTo-Json -Compress }
     }
   } catch { @{ error = $_.Exception.Message } | ConvertTo-Json -Compress }
 }
-if ($Real -and -not $cleaned) { Close-Rest }
+if ($armed) { Close-Rest }

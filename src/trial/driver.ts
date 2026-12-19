@@ -38,14 +38,14 @@ export const mayRunReal = (passed: Partial<Rehearsed>, now: Rehearsed): boolean 
 
 interface Look { displays: Area[]; trial: Area | null; client: Area | null; show: Area | null; trialAboveShow: boolean | null; foreground: string }
 
-/** helpers/trial-desk.ps1 */
+/** helpers/trial-desk.ps1, behind a relay (desk-relay.ts) that lives on when this program is killed. So the cleanup always runs. */
 class Desk {
   private readonly proc;
   private readonly waiting: ((line: string) => void)[] = [];
   private readonly ready: Promise<string>;
 
   constructor(real: boolean) {
-    this.proc = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", path.join(ROOT, "helpers", "trial-desk.ps1"), "-Exe", EXE, ...(real ? ["-Real"] : [])], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+    this.proc = spawn(process.execPath, [path.join(__dirname, "desk-relay.js"), path.join(ROOT, "helpers", "trial-desk.ps1"), "-Exe", EXE, ...(real ? ["-Real"] : [])], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true, detached: true });
     this.ready = new Promise((r) => this.waiting.push(r));
     createInterface({ input: this.proc.stdout }).on("line", (line) => this.waiting.shift()?.(line));
     this.proc.on("close", () => this.waiting.splice(0).forEach((w) => w('{"error":"the desk helper ended"}')));
@@ -336,6 +336,7 @@ async function once(rehearse: number): Promise<boolean> {
     const left = await desk.ask<{ powerPoint: number; trial: number }>({ do: "left" });
     if (left.trial) throw new Error("試用程式還開著，所以沒有開始");
     if (!rehearse && left.powerPoint) throw new Error("PowerPoint 開著，所以沒有開始");
+    await desk.ask({ do: "arm" });
     try {
       await run.play();
     } catch (err) {
