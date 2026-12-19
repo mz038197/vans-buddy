@@ -17,10 +17,10 @@ import { saveResult } from "./result";
 import type { Screen } from "./screens";
 
 /**
- * src/trial/driver.ts gives the whole run 100 seconds. The run on the other display needs about 15, so it must begin
+ * src/trial/driver.ts gives the whole run 110 seconds. The run on the other display needs about 20, so it must begin
  * before this many seconds of the life of this program. Vans alone has no such limit.
  */
-const OTHER_BEFORE_SECONDS = 83;
+const OTHER_BEFORE_SECONDS = 88;
 /** The page needs a moment to draw the next screen and to put the cursor in the right box. */
 const DRAW_MS = 300;
 

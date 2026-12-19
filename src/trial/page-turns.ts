@@ -48,7 +48,7 @@ export type SkipReason = "one-display" | "time" | "not-moved";
 
 export type PageTurnEvent =
   /** The Presenter View setting of PowerPoint before and after. -1: on, 0: off. */
-  | { event: "presenter"; was: number; now: number | "unknown"; registryWas: string; registryNow: string }
+  | { event: "presenter"; was: number | null; now: number | "unknown"; registryWas: string; registryNow: string }
   /** `layout`: the Windows language number, 0404 is Chinese (Taiwan). `mode`: 1 in the last bit is Chinese. -1: no answer. */
   | { event: "input-method"; layout: string; open: number; mode: number }
   /** `x`, `y`: the middle of the slide show in screen pixels. */

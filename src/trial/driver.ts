@@ -20,7 +20,7 @@ const EXE = path.join(ROOT, "node_modules", "electron", "dist", "electron.exe");
 const LAUNCHER = path.join(ROOT, "開始試用.vbs");
 const PASSED = path.join(trialFolder(), "rehearsal", "passed.json");
 /** From the open window to the end. The rest of the 3 minutes is for closing. */
-const LIMIT_MS = 100_000;
+const LIMIT_MS = 110_000;
 /** For the window to open. With LIMIT_MS it stays below CLEAN_AFTER_SECONDS, so a slow good run is never cut. */
 const OPEN_MS = 15_000;
 /** When this program hangs, the cleanup starts by itself. It needs up to 40 seconds. */

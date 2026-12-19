@@ -39,7 +39,7 @@ param(
   [string]$OtherPlan = "",
   [string]$ProbeBase64 = "",
   [string]$OtherBase64 = "",
-  [int]$OtherBeforeSeconds = 65,
+  [int]$OtherBeforeSeconds = 600,
   [string]$FakeWorks = "com",
   [int]$FakeDisplay = 0,
   [switch]$FrontOnly,
@@ -335,7 +335,8 @@ function New-FakeDeck {
   New-Object PSObject -Property @{ Slides = $all }
 }
 
-$script:settings = $null; $script:presenterWas = 0
+$script:settings = $null
+$script:presenterWas = $null # not known yet
 
 # The Presenter View setting can belong to the teacher and not only to this deck. So it is off only while a show opens.
 function Set-Presenter([int]$to) { Invoke-Office { if ([int]$script:settings.ShowPresenterView -ne $to) { $script:settings.ShowPresenterView = $to } } }
@@ -378,7 +379,10 @@ function Start-Show([int]$first, [bool]$other) {
   } else {
     if ($script:show) { Invoke-Office { $script:show.View.Exit() } | Out-Null; Start-Sleep -Milliseconds 500 }
     Set-Presenter 0
-    try { $script:show = Invoke-Office { $script:settings.Run() } } finally { Set-Presenter $script:presenterWas }
+    try { $script:show = Invoke-Office { $script:settings.Run() } } finally {
+      # The show is open, so an error here must not end it. Close-Show tries again.
+      try { Set-Presenter $script:presenterWas } catch { [Console]::Error.WriteLine($_.Exception.Message) }
+    }
     Invoke-Office { $script:show.View.GotoSlide($first) } | Out-Null
     $script:showWindow = [long](Invoke-Office { $script:show.HWND })
     Start-Sleep -Milliseconds 300
@@ -403,10 +407,15 @@ function Send-Page([string]$method, [bool]$next) {
 function Close-Show {
   if ($DryRun -or -not $script:app) { return }
   $now = "unknown"
-  try { if ($script:settings) { Set-Presenter $script:presenterWas; $now = [int](Invoke-Office { $script:settings.ShowPresenterView }) } } catch { [Console]::Error.WriteLine($_.Exception.Message) }
+  try { if ($null -ne $script:presenterWas) { Set-Presenter $script:presenterWas; $now = [int](Invoke-Office { $script:settings.ShowPresenterView }) } } catch { [Console]::Error.WriteLine($_.Exception.Message) }
   # Only the trial deck. The script refuses to start when PowerPoint already runs, so Quit closes nothing else.
   try { if ($script:deck) { $script:deck.Saved = -1; $script:deck.Close() } } catch { }
   try { if ($script:app.Presentations.Count -eq 0) { $script:app.Quit() } } catch { }
+  # PowerPoint can write its settings when it ends. It ends when nothing here holds it.
+  $script:show = $null; $script:settings = $null; $script:deck = $null; $script:app = $null
+  [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+  $limit = (Get-Date).AddSeconds(4)
+  while ((Get-Process POWERPNT -ErrorAction SilentlyContinue) -and (Get-Date) -lt $limit) { Start-Sleep -Milliseconds 100 }
   Send-Event @{ event = "presenter"; was = $script:presenterWas; now = $now; registryWas = $script:registryWas; registryNow = (Read-PresenterRegistry) }
 }
 
