@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { firstDifference, judgePageTurns, launchPageTurns, OTHER_PLAN, PAGE_PLAN, runPageTurns, STAGE_TEXT, type PageTurnEvent, type Stage, type Typed } from "../trial/page-turns";
+import { firstDifference, judgePageTurns, launchPageTurns, OTHER_PLAN, PAGE_PLAN, RIGHT, runPageTurns, STAGE_TEXT, type PageTurnEvent, type Stage, type Typed } from "../trial/page-turns";
 import { goodPages, pagesWith } from "../trial/rehearsal";
 
 const SCRIPT = path.join(__dirname, "..", "..", "helpers", "trial-page-turn.ps1");
@@ -21,7 +21,8 @@ const GOOD = events(goodPages);
 test("兩個螢幕都換對、沒有搶前景、沒有漏字時合格", () => {
   const r = judgePageTurns(GOOD, typed());
   assert.equal(r.pass, true);
-  for (const line of ["換頁：20/20 次正確", "另一個螢幕換頁：6/6 次正確", "前景視窗被搶走 0 次"]) assert.ok(r.lines.includes(line), line);
+  for (const line of Object.values(RIGHT)) assert.ok(r.lines.some((l) => l.startsWith(line)), line);
+  assert.ok(r.lines.includes("前景視窗被搶走 0 次"));
 });
 
 test("換錯一頁、搶一次前景或漏一個字，都不合格，並寫出是哪裡", () => {
@@ -57,7 +58,14 @@ test("每一種方法都寫出送到哪裡、有沒有錯誤、頁碼和前景�
     judgePageTurns(GOOD.map((e) => (e.event === "try" && e.method === "com" ? { ...e, ...change } : e)), typed()).lines.find((l) => l.startsWith("方法「PowerPoint 自己的命令」"))!;
   assert.match(line({}), /可以用。送到 made-up。下一頁：第 2 頁到第 3 頁，沒有回報錯誤，前景沒有變；上一頁：第 3 頁到第 2 頁/);
   assert.match(line({ stolen: "POWERPNT" }), /不能用.*前景變成 POWERPNT/);
-  assert.match(line({ error: "busy" }), /不能用.*錯誤：busy/);
+  // PowerPoint was busy, and the next try worked.
+  assert.match(line({ error: "busy" }), /可以用.*回報錯誤：busy/);
+});
+
+test("簡報者檢視畫面的設定和測試前不一樣時，結果檔會說", () => {
+  const line = (now: number) => judgePageTurns([...GOOD, { event: "presenter", was: -1, now, registryWas: "1", registryNow: "1" }], typed()).lines.at(-1)!;
+  assert.match(line(-1), /和測試前一樣/);
+  assert.match(line(0), /不一樣，請檢查/);
 });
 
 test("沒有一種方法可以用時是不合格；時間不夠、沒做另一個螢幕時沒有結論；只有一個螢幕時照樣可以合格", () => {

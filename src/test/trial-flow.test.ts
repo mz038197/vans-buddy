@@ -71,6 +71,12 @@ test("A 在 PowerPoint 開著時先請 Vans 關掉，關了才開始；打字漏
   assert.equal(end.buttons[0].id, "redo");
 });
 
+test("A 中途停掉時，結果檔還是有收到的字", async () => {
+  const { results } = await rehearse(only("A", { pages: (seen) => (seen({ event: "show-open" }), seen({ event: "stage", name: "full" }), seen({ event: "stopped", reason: "show-ended" })), typed: { full: "第0行" } }));
+  assert.equal(results[0].pass, null);
+  assert.ok(results[0].lines.some((l) => l.endsWith("收到 3 個字：第0行")), results[0].lines.join("\n"));
+});
+
 test("按停止：說是自己按的，存成沒有結論；在倒數時停止就回到選單，不存結果", async () => {
   const running = await rehearse(EVERY_SCREEN[2]);
   assert.equal(running.results[0].pass, null);

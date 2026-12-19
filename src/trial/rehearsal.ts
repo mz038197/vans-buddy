@@ -3,7 +3,7 @@
 import type { PromptResult } from "./acp-pair";
 import { TrialFlow, type Desk, type FlowPorts } from "./flow";
 import { WAIT_MS } from "./earphone-presses";
-import { OTHER_PLAN, PAGE_PLAN, STAGE_TEXT, type Method, type PageTurnEvent, type Stage } from "./page-turns";
+import { METHODS, OTHER_PLAN, PAGE_PLAN, STAGE_TEXT, type Method, type PageTurnEvent, type SkipReason, type Stage } from "./page-turns";
 import type { TrialResult } from "./result";
 import type { Screen } from "./screens";
 
@@ -42,10 +42,10 @@ const clock: FlowPorts["clock"] = {
 };
 
 /** A slide show on two displays. Only the ways in `works` turn a page. */
-export function pagesWith(works: Method[], seen: (e: PageTurnEvent) => void, skip?: string): void {
+export function pagesWith(works: Method[], seen: (e: PageTurnEvent) => void, skip?: SkipReason): void {
   seen({ event: "show-open" });
   seen({ event: "stage", name: "compare" });
-  for (const method of ["com", "key-post", "key-send", "wheel"] as const) {
+  for (const method of Object.keys(METHODS) as Method[]) {
     const to = works.includes(method) ? 3 : 2;
     seen({ event: "try", method, key: "N", from: 2, to, target: "made-up", error: "", stolen: "" });
     seen({ event: "try", method, key: "P", from: to, to: 2, target: "made-up", error: "", stolen: "" });

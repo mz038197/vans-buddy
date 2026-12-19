@@ -15,7 +15,7 @@
 # -FrontOnly: bring -Window to the foreground, say if it worked, and exit.
 #
 # Output, one JSON object per line:
-#   {"event":"presenter","was":0}               the Presenter View setting of PowerPoint before the show
+#   {"event":"input-method","layout":"0404","open":1,"mode":1}   the input method of the trial window before the typing
 #   {"event":"show-open","x":960,"y":540}       a slide show runs, with its middle there (real pixels); the trial window
 #                                               takes the foreground now
 #   {"event":"target","focus":"...","children":"..."}   the windows inside the slide show
@@ -23,12 +23,13 @@
 #   {"event":"stage","name":"full"}             the trial window has the foreground; waits for the line "go"
 #   {"event":"try","method":"com","key":"N","from":3,"to":4,"target":"...","error":"","stolen":""}
 #   {"event":"chosen","method":"com"}
-#   {"event":"turn","stage":"full","n":1,"key":"N","from":3,"to":4}
+#   {"event":"turn","stage":"full","n":1,"key":"N","from":3,"to":4,"error":""}
 #   {"event":"foreground","process":"..."}      another window took the foreground
 #   {"event":"stage-end","name":"full"}         all keys are sent; waits for the line "go"
 #   {"event":"other-skipped","reason":"..."}    one-display, time, or not-moved
 #   {"event":"stopped","reason":"..."}          the teacher stopped it, or it could not go on
 #   {"event":"done"}
+#   {"event":"presenter","was":0,"now":0,"registryWas":"0","registryNow":"0"}   the Presenter View setting before and after
 # It stops when stdin closes.
 param(
   [string]$Plan = "",
@@ -198,6 +199,14 @@ public static class PageTurnDesk {
     var s = new StringBuilder(200); GetClassName(h, s, 200);
     return s.ToString() + " 0x" + h.ToString("X");
   }
+  // The input method of the trial window. "mode" bit 1: Chinese. -1: no answer.
+  [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
+  [DllImport("imm32.dll")] static extern IntPtr ImmGetDefaultIMEWnd(IntPtr h);
+  static long AskInputMethod(long what) { IntPtr result; return SendMessageTimeout(ImmGetDefaultIMEWnd(GetForegroundWindow()), 0x283, (IntPtr)what, IntPtr.Zero, 2, 300, out result) == IntPtr.Zero ? -1 : (long)result; }
+  public static string InputMethod() {
+    uint pid; long layout = (long)GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), out pid));
+    return "{\"event\":\"input-method\",\"layout\":\"" + (layout & 0xFFFF).ToString("X4") + "\",\"open\":" + AskInputMethod(5) + ",\"mode\":" + AskInputMethod(1) + "}";
+  }
   // Call it while the slide show still has the foreground: the focus of its thread is gone later.
   public static string[] FindTarget(long show) {
     uint pid; var info = new GUITHREADINFO(); info.size = Marshal.SizeOf(typeof(GUITHREADINFO));
@@ -282,7 +291,7 @@ if ($FrontOnly) {
     [PageTurnDesk]::TakeForeground()
     Start-Sleep -Milliseconds 300
   }
-  [PageTurnDesk]::Emit((@{ event = "front"; tries = $try; inFrontNow = [PageTurnDesk]::Thief() } | ConvertTo-Json -Compress))
+  [PageTurnDesk]::Emit((@{ event = "front"; tries = $try; otherInFront = [PageTurnDesk]::Thief() } | ConvertTo-Json -Compress))
   exit 0
 }
 
@@ -328,22 +337,35 @@ function New-FakeDeck {
 
 $script:settings = $null; $script:presenterWas = 0
 
+# The Presenter View setting can belong to the teacher and not only to this deck. So it is off only while a show opens.
+function Set-Presenter([int]$to) { Invoke-Office { if ([int]$script:settings.ShowPresenterView -ne $to) { $script:settings.ShowPresenterView = $to } } }
+function Read-PresenterRegistry { [string](Get-ItemProperty "HKCU:\Software\Microsoft\Office\16.0\PowerPoint\Options" -ErrorAction SilentlyContinue).UseMonMgr }
+
 function Open-Deck([int]$slides) {
   if ($DryRun) {
     Add-Slides (New-FakeDeck) $slides
     Send-Event @{ event = "slides"; titles = @($script:fakeRanges | ForEach-Object { $_.Text }) }
     return
   }
+  $script:registryWas = Read-PresenterRegistry
   $script:app = New-Object -ComObject PowerPoint.Application
   $script:deck = Invoke-Office { $script:app.Presentations.Add(-1) }
   Add-Slides $script:deck $slides
-  $script:settings = $script:deck.SlideShowSettings
-  # This setting can belong to the teacher and not only to this deck. Close-Show puts it back.
-  $script:presenterWas = [int]$script:settings.ShowPresenterView
-  if ($script:presenterWas) { $script:settings.ShowPresenterView = 0 }
-  Send-Event @{ event = "presenter"; was = $script:presenterWas }
+  $script:settings = Invoke-Office { $script:deck.SlideShowSettings }
+  $script:presenterWas = [int](Invoke-Office { $script:settings.ShowPresenterView })
 }
 
+# One page. Returns each error, also when a later try worked. COM can be busy: try again, but only while the page is the same.
+function Invoke-Turn([string]$method, [bool]$next, [int]$from) {
+  $problems = @()
+  for ($try = 0; $try -lt 3; $try++) {
+    try { Send-Page $method $next | Out-Null; break } catch { $problems += $_.Exception.Message }
+    if ($method -ne "com") { break }
+    Start-Sleep -Milliseconds 100
+    if ((Get-Page) -ne $from) { break }
+  }
+  return ($problems -join " / ")
+}
 function Set-FakePage([int]$to) { $script:page = $to; [PageTurnDesk]::FakePage = $to }
 
 # Run the slide show. $other: on the display where it does not open by itself. Returns "ok" or why it did not work.
@@ -355,7 +377,8 @@ function Start-Show([int]$first, [bool]$other) {
     $script:showWindow = [PageTurnDesk]::FakeShow($FakeDisplay)
   } else {
     if ($script:show) { Invoke-Office { $script:show.View.Exit() } | Out-Null; Start-Sleep -Milliseconds 500 }
-    $script:show = Invoke-Office { $script:settings.Run() }
+    Set-Presenter 0
+    try { $script:show = Invoke-Office { $script:settings.Run() } } finally { Set-Presenter $script:presenterWas }
     Invoke-Office { $script:show.View.GotoSlide($first) } | Out-Null
     $script:showWindow = [long](Invoke-Office { $script:show.HWND })
     Start-Sleep -Milliseconds 300
@@ -367,22 +390,24 @@ function Start-Show([int]$first, [bool]$other) {
 }
 function Get-Page { if ($FakeDisplay) { return [PageTurnDesk]::FakePage }; if ($DryRun) { return $script:page }; return [int](Invoke-Office { $script:show.View.CurrentShowPosition }) }
 
-# One page with one of the ways. An error of PowerPoint or Windows goes to the caller.
+# One page with one of the ways. An error goes to Invoke-Turn.
 function Send-Page([string]$method, [bool]$next) {
   if ($DryRun -and ($method -eq "com" -or -not $FakeDisplay)) {
     if ($method -in $FakeWorks.Split(",")) { Set-FakePage ((Get-Page) + $(if ($next) { 1 } else { -1 })) }
     return
   }
-  if ($method -eq "com") { Invoke-Office { if ($next) { $script:show.View.Next() } else { $script:show.View.Previous() } } }
+  if ($method -eq "com") { if ($next) { $script:show.View.Next() } else { $script:show.View.Previous() } }
   else { [PageTurnDesk]::TurnByMessage($method, $next, $script:showWindow) }
 }
 
 function Close-Show {
   if ($DryRun -or -not $script:app) { return }
-  try { if ($script:presenterWas) { $script:settings.ShowPresenterView = $script:presenterWas } } catch { }
+  $now = "unknown"
+  try { if ($script:settings) { Set-Presenter $script:presenterWas; $now = [int](Invoke-Office { $script:settings.ShowPresenterView }) } } catch { [Console]::Error.WriteLine($_.Exception.Message) }
   # Only the trial deck. The script refuses to start when PowerPoint already runs, so Quit closes nothing else.
   try { if ($script:deck) { $script:deck.Saved = -1; $script:deck.Close() } } catch { }
   try { if ($script:app.Presentations.Count -eq 0) { $script:app.Quit() } } catch { }
+  Send-Event @{ event = "presenter"; was = $script:presenterWas; now = $now; registryWas = $script:registryWas; registryNow = (Read-PresenterRegistry) }
 }
 
 function Test-Stop { if ([PageTurnDesk]::Stop) { throw "stopped" } }
@@ -432,6 +457,8 @@ function Start-Stage([string]$name, [string]$text, [int]$seconds) {
   Send-Event @{ event = "stage"; name = $name }
   Wait-Go
   Test-Stop
+  # It only reads. A rehearsal does it too, for the window that is in front then.
+  if ($name -eq "compare" -and ($FakeDisplay -or -not $DryRun)) { try { [PageTurnDesk]::Emit([PageTurnDesk]::InputMethod()) } catch { [Console]::Error.WriteLine($_.Exception.Message) } }
   if ($DryRun) { return }
   # In the stage compare, each try looks for a thief itself.
   if ($name -ne "compare") { [PageTurnDesk]::StartWatching() }
@@ -457,14 +484,14 @@ function Compare-Methods([int]$first, [int]$waitMs) {
     $good = $true
     foreach ($next in $true, $false) {
       Test-Stop
-      $from = Get-Page; $problem = ""
-      try { Send-Page $method $next } catch { $problem = $_.Exception.Message }
+      $from = Get-Page
+      $problem = Invoke-Turn $method $next $from
       Start-Sleep -Milliseconds $waitMs
       $to = Get-Page
       $thief = $(if ($DryRun) { "" } else { [PageTurnDesk]::Thief() })
       $target = $(if ($method -eq "com") { "SlideShowView" } elseif ($DryRun -and -not $FakeDisplay) { "fake" } else { [PageTurnDesk]::KeyTarget() })
       Send-Event @{ event = "try"; method = $method; key = $(if ($next) { "N" } else { "P" }); from = $from; to = $to; target = $target; error = $problem; stolen = $thief }
-      if ($problem -or $thief -or $to -ne $from + $(if ($next) { 1 } else { -1 })) { $good = $false }
+      if ($thief -or $to -ne $from + $(if ($next) { 1 } else { -1 })) { $good = $false }
       if ($thief) { [PageTurnDesk]::TakeForeground(); Start-Sleep -Milliseconds 400 }
     }
     if ($good -and -not $chosen) { $chosen = $method }
@@ -481,9 +508,9 @@ function Invoke-Plan([string]$stage, [string]$plan, [string]$method, [int]$waitM
     $n++
     $from = Get-Page
     # A way that worked in the stage compare can still fail now. Then the page stays, and that is the result.
-    try { Send-Page $method ($key -eq 'N') } catch { [Console]::Error.WriteLine($_.Exception.Message) }
+    $problem = Invoke-Turn $method ($key -eq 'N') $from
     Start-Sleep -Milliseconds $waitMs
-    Send-Event @{ event = "turn"; stage = $stage; n = $n; key = [string]$key; from = $from; to = (Get-Page) }
+    Send-Event @{ event = "turn"; stage = $stage; n = $n; key = [string]$key; from = $from; to = (Get-Page); error = $problem }
   }
 }
 
@@ -522,9 +549,9 @@ try {
   Stop-Stage "full"
 
   if ($OtherPlan) {
-    $skip = "time"
-    if (((Get-Date) - $startedAt).TotalSeconds -lt $OtherBeforeSeconds) { $skip = Start-Show $first $true }
-    if ($skip -ne "ok") { Send-Event @{ event = "other-skipped"; reason = $skip } }
+    $moved = "time"
+    if (((Get-Date) - $startedAt).TotalSeconds -lt $OtherBeforeSeconds) { $moved = Start-Show $first -other $true }
+    if ($moved -ne "ok") { Send-Event @{ event = "other-skipped"; reason = $moved } }
     else {
       Wait-Front
       Start-Stage "other" (Read-Text $OtherBase64) ($OtherPlan.Length * $otherMs / 1000)

@@ -16,6 +16,14 @@ import { placeWindow } from "./place";
 import { saveResult } from "./result";
 import type { Screen } from "./screens";
 
+/**
+ * src/trial/driver.ts gives the whole run 100 seconds. The run on the other display needs about 15, so it must begin
+ * before this many seconds of the life of this program. Vans alone has no such limit.
+ */
+const OTHER_BEFORE_SECONDS = 83;
+/** The page needs a moment to draw the next screen and to put the cursor in the right box. */
+const DRAW_MS = 300;
+
 const ROOT = path.join(__dirname, "..", "..");
 const helper = (name: string) => path.join(ROOT, "helpers", name);
 
@@ -91,13 +99,14 @@ export async function start(win: BrowserWindow, data: string, rehearse: number):
     buddyEarphoneKey: () => readBuddyEarphoneKey(buddyFolderPaths(homedir()).root),
     startPages: (seen) => {
       const window = ["-Window", String(win.getNativeWindowHandle().readBigInt64LE())];
-      const proc = launchPageTurns(helper("trial-page-turn.ps1"), rehearse ? ["-DryRun", "-FakeDisplay", String(rehearse)] : window);
+      const limit = process.env.TRIAL_PORT ? ["-OtherBeforeSeconds", String(Math.max(0, Math.round(OTHER_BEFORE_SECONDS - process.uptime())))] : [];
+      const proc = launchPageTurns(helper("trial-page-turn.ps1"), [...(rehearse ? ["-DryRun", "-FakeDisplay", String(rehearse)] : window), ...limit]);
       const done = runPageTurns(proc, (e) => {
         seen(e);
         if (rehearse) void rehearseInput(win, e, () => proc.stdin.write("click\n"));
       });
       slides = done;
-      return { done, go: () => void proc.stdin.write("go\n"), stop: () => void proc.stdin.end() };
+      return { done, go: () => void setTimeout(() => proc.stdin.writable && proc.stdin.write("go\n"), DRAW_MS), stop: () => void proc.stdin.end() };
     },
     takeForeground: (at) => {
       // The slide show can be on another display, for example the projector.

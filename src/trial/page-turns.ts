@@ -1,5 +1,6 @@
-// Trial A: compare the ways to turn a page in the background, then turn 20 pages with the first one that works, then
-// do a short run on the other display. Keys arrive in the trial window all the time.
+// Trial A has three stages. It compares the ways to turn a page in the background.
+// Then it turns 20 pages with the first way that works. Then it does a short run on the other display.
+// Keys arrive in the trial window all the time.
 // The work on the desktop is in helpers/trial-page-turn.ps1. This file starts it and judges its events.
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -31,12 +32,25 @@ export const METHODS = {
 } as const;
 export type Method = keyof typeof METHODS;
 
+/** The result lines of a run without an error. src/trial/driver.ts looks for them. */
+export const RIGHT = {
+  full: `換頁：${PAGE_PLAN.length}/${PAGE_PLAN.length} 次正確`,
+  other: `另一個螢幕換頁：${OTHER_PLAN.length}/${OTHER_PLAN.length} 次正確`,
+  typing: `打字（輸入法關著）：${TYPING_TEXT.length} 個字全部正確`,
+  otherTyping: `打字（另一個螢幕，輸入法關著）：${OTHER_TEXT.length} 個字全部正確`,
+};
+
 /** What arrived in the box. `compositions`: each text that the input method held back before it was final. */
 export interface Typed { text: string; compositions: string[] }
 
+/** Why there was no run on the other display. */
+export type SkipReason = "one-display" | "time" | "not-moved";
+
 export type PageTurnEvent =
-  /** The Presenter View setting of PowerPoint before the show. -1: on, 0: off. */
-  | { event: "presenter"; was: number }
+  /** The Presenter View setting of PowerPoint before and after. -1: on, 0: off. */
+  | { event: "presenter"; was: number; now: number | "unknown"; registryWas: string; registryNow: string }
+  /** `layout`: the Windows language number, 0404 is Chinese (Taiwan). `mode`: 1 in the last bit is Chinese. -1: no answer. */
+  | { event: "input-method"; layout: string; open: number; mode: number }
   /** `x`, `y`: the middle of the slide show in screen pixels. */
   | { event: "show-open"; x?: number; y?: number }
   | { event: "target"; focus: string; children: string }
@@ -46,9 +60,9 @@ export type PageTurnEvent =
   | { event: "chosen"; method: Method | "" }
   /** Only in a dry run: the title of each slide. */
   | { event: "slides"; titles: string[] }
-  | { event: "turn"; stage: "full" | "other"; n: number; key: string; from: number; to: number }
+  | { event: "turn"; stage: "full" | "other"; n: number; key: string; from: number; to: number; error?: string }
   | { event: "foreground"; process: string }
-  | { event: "other-skipped"; reason: string }
+  | { event: "other-skipped"; reason: SkipReason }
   | { event: "stopped"; reason: string };
 
 const STOP_REASONS: Record<string, string> = {
@@ -59,7 +73,7 @@ const STOP_REASONS: Record<string, string> = {
   error: "投影片打不開，不是你的錯",
   exited: "換頁的程式提早停了，不是你的錯",
 };
-const SKIP_REASONS: Record<string, string> = { time: "時間不夠，所以先停", "not-moved": "投影片沒有移到另一個螢幕" };
+const SKIP_REASONS: Record<SkipReason, string> = { "one-display": "只有一個螢幕", time: "時間不夠，所以先停", "not-moved": "投影片沒有移到另一個螢幕" };
 
 const isRight = (t: { key: string; from: number; to: number }) => t.to === t.from + (t.key === "N" ? 1 : -1);
 const KEY_NAMES: Record<string, string> = { N: "下一頁", P: "上一頁" };
@@ -108,13 +122,13 @@ export function judgePageTurns(events: PageTurnEvent[], typed: Partial<Record<St
           : undefined;
   const tries = events.filter((e) => e.event === "try");
   const presenter = events.find((e) => e.event === "presenter");
-  const open = !ended ? (STOP_REASONS[stopped?.reason ?? "exited"] ?? "沒有做完") : skipped && skipped !== "one-display" ? `另一個螢幕還沒試到：${SKIP_REASONS[skipped] ?? skipped}` : undefined;
+  const open = !ended ? (STOP_REASONS[stopped?.reason ?? "exited"] ?? "沒有做完") : skipped && skipped !== "one-display" ? `另一個螢幕還沒試到：${SKIP_REASONS[skipped]}` : undefined;
   const failed = noMethod || (ended && !!why);
   const chosen = events.find((e) => e.event === "chosen");
   const pages = [
     ...(chosen ? [chosen.method ? `用「${METHODS[chosen.method]}」做完整的測試` : "沒有可以用的方法，所以沒有做完整的測試"] : []),
     `換頁：${full.filter(isRight).length}/${PAGE_PLAN.length} 次正確`,
-    skipped ? (skipped === "one-display" ? "另一個螢幕：只有一個螢幕，所以沒有做" : `另一個螢幕：沒有做。${SKIP_REASONS[skipped] ?? skipped}`) : `另一個螢幕換頁：${other.filter(isRight).length}/${OTHER_PLAN.length} 次正確`,
+    skipped ? `另一個螢幕：沒有做。${SKIP_REASONS[skipped]}` : `另一個螢幕換頁：${other.filter(isRight).length}/${OTHER_PLAN.length} 次正確`,
   ];
   const front = thieves.length ? `前景視窗被搶走 ${thieves.length} 次：${thieves.join("、")}` : "前景視窗被搶走 0 次";
   const text = typingLines("打字（輸入法關著）", TYPING_TEXT, typed.full);
@@ -128,18 +142,22 @@ export function judgePageTurns(events: PageTurnEvent[], typed: Partial<Record<St
       ...(Object.keys(METHODS) as Method[]).flatMap((m) => {
         const mine = tries.filter((t) => t.method === m);
         if (!mine.length) return [];
-        const works = mine.length === 2 && mine.every((t) => isRight(t) && !t.error && !t.stolen);
-        const each = mine.map((t) => `${KEY_NAMES[t.key]}：第 ${t.from} 頁到第 ${t.to} 頁，${t.error ? `錯誤：${t.error}` : "沒有回報錯誤"}，${t.stolen ? `前景變成 ${t.stolen}` : "前景沒有變"}`);
+        const works = mine.length === 2 && mine.every((t) => isRight(t) && !t.stolen);
+        const each = mine.map((t) => `${KEY_NAMES[t.key]}：第 ${t.from} 頁到第 ${t.to} 頁，${t.error ? `回報錯誤：${t.error}` : "沒有回報錯誤"}，${t.stolen ? `前景變成 ${t.stolen}` : "前景沒有變"}`);
         return [`方法「${METHODS[m]}」：${works ? "可以用" : "不能用"}。送到 ${mine[0].target || "（找不到視窗）"}。${each.join("；")}`];
       }),
       ...events.filter((e) => e.event === "target").map((t) => `投影片的視窗：接收按鍵的是 ${t.focus || "（沒有）"}；子視窗有 ${t.children || "（沒有）"}`),
       ...pages,
       ...wrong.map((t) => `${t.stage === "other" ? "另一個螢幕" : ""}第 ${t.n} 次錯：要${KEY_NAMES[t.key]}，從第 ${t.from} 頁到第 ${t.to} 頁`),
+      ...turns.filter((t) => t.error).map((t) => `${t.stage === "other" ? "另一個螢幕" : ""}第 ${t.n} 次換頁有回報錯誤：${t.error}`),
       front,
       ...text,
       ...(other.length ? typingLines("打字（另一個螢幕，輸入法關著）", OTHER_TEXT, typed.other) : []),
       ...(typed.compare ? typingLines("查輸入法用的打字（輸入法開著，不算成績）", PROBE_TEXT, typed.compare) : []),
-      ...(presenter ? [presenter.was ? "PowerPoint 的「使用簡報者檢視畫面」：原本開著，放映時先關，結束時改回開著" : "PowerPoint 的「使用簡報者檢視畫面」：原本就關著，沒有改"] : []),
+      ...events.filter((e) => e.event === "input-method").map((m) => `開始打字時的輸入法：語言 ${m.layout}，開關 ${m.open}，模式 ${m.mode}`),
+      ...(presenter
+        ? [`PowerPoint 的「使用簡報者檢視畫面」：${presenter.now === presenter.was && presenter.registryNow === presenter.registryWas ? "和測試前一樣" : "和測試前不一樣，請檢查"}（${presenter.was} 到 ${presenter.now}，登錄檔「${presenter.registryWas}」到「${presenter.registryNow}」）`]
+        : []),
     ],
   };
 }

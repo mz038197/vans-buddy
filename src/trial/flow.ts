@@ -161,22 +161,31 @@ export class TrialFlow {
     const onOther = (n: number) => this.show(screens.otherDisplayScreen(n, OTHER_PLAN.length));
     const typed: Partial<Record<Stage, Typed>> = {};
     const reads: Promise<void>[] = [];
+    const read = (stage: Stage) =>
+      reads.push(
+        this.ports.takeTyped(stage).then(
+          (text) => void (typed[stage] = text),
+          () => {}, // The window is closed.
+        ),
+      );
+    /** The stage that runs now. Its text must be in the result also when the trial stops. */
+    let running: Stage | null = null;
     const run = this.ports.startPages((e) => {
+      if (e.event === "stopped" && running) read(running);
       if (this.stopped) return;
       if (e.event === "show-open") this.ports.takeForeground(e.x === undefined || e.y === undefined ? undefined : { x: e.x, y: e.y });
       if (e.event === "focus-needed") this.show(screens.clickHereScreen());
       if (e.event === "stage") {
         ({ compare: () => this.show(screens.comparingScreen()), full: () => turning(0), other: () => onOther(0) })[e.name]();
+        running = e.name;
         run.go();
       }
       if (e.event === "turn") (e.stage === "full" ? turning : onOther)(e.n);
-      if (e.event === "stage-end")
-        reads.push(
-          this.ports.takeTyped(e.name).then((text) => {
-            typed[e.name] = text;
-            run.go();
-          }),
-        );
+      if (e.event === "stage-end") {
+        running = null;
+        read(e.name);
+        void reads.at(-1)!.then(() => run.go());
+      }
       if (e.event === "stage-end" && e.name === "full") this.show(screens.changingDisplayScreen());
       if (e.event === "other-skipped" || (e.event === "stage-end" && e.name === "other")) this.show(screens.closingSlidesScreen());
     });

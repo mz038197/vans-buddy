@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { displayOf, mostlyOn, toDesktop, toPage, type Area, type Point } from "./geometry";
+import { RIGHT } from "./page-turns";
 import { trialFolder } from "./result";
 
 const ROOT = path.join(__dirname, "..", "..");
@@ -19,7 +20,7 @@ const EXE = path.join(ROOT, "node_modules", "electron", "dist", "electron.exe");
 const LAUNCHER = path.join(ROOT, "開始試用.vbs");
 const PASSED = path.join(trialFolder(), "rehearsal", "passed.json");
 /** From the open window to the end. The rest of the 3 minutes is for closing. */
-const LIMIT_MS = 110_000;
+const LIMIT_MS = 100_000;
 /** For the window to open. With LIMIT_MS it stays below CLEAN_AFTER_SECONDS, so a slow good run is never cut. */
 const OPEN_MS = 15_000;
 /** When this program hangs, the cleanup starts by itself. It needs up to 40 seconds. */
@@ -243,7 +244,7 @@ class Run {
   /** The slide show is open. Click 「請用滑鼠點這裡」 when it shows, and wait for `next`. `ends`: the stage did not start. */
   private async slidesReady(next: string, seconds: number, ends: string[]): Promise<{ now: PageState; display: number }> {
     // The fake slide show always asks for the click. The real one asks only when the window did not get the foreground.
-    let now = await this.until(`拿到前景（${next}），或黃底提示出現`, ["A-click-here", ...(this.rehearse ? [] : [next]), ...ends], seconds);
+    let now = await this.until(`拿到前景（${next}），或黃底提示出現`, ["A-click-here", ...(this.rehearse && next !== "A-running" ? [] : [next]), ...ends], seconds);
     if (ends.includes(now.id)) return { now, display: -1 };
     if (now.id === "A-click-here") {
       this.check(/點這裡/.test(now.big) && now.hand === "you", "黃底提示說要點哪裡", now.big);
@@ -285,7 +286,7 @@ class Run {
         menu = await this.look();
       }
       const log = path.join(trialFolder(), "front.log");
-      console.log(`      鍵盤在：${menu.foreground}。輔助程式：${existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").at(-1) : "還沒有回答"}`);
+      console.log(`      鍵盤在：${menu.foreground}。輔助程式：${(existsSync(log) ? readFileSync(log, "utf8").split("\n").filter((l) => Date.parse(l.split(" ")[0]) > this.startedAt).at(-1) : null) ?? "還沒有回答"}`);
     }
     await this.shot("menu");
 
@@ -301,7 +302,8 @@ class Run {
     if (end.id === "A-comparing") {
       await sleep(this.rehearse ? 300 : 2500);
       await this.shot("A-comparing");
-      end = await this.until("比較完，開始完整的 20 次", ["A-running", "A-bad"], 25);
+      // The window can lose the foreground in the comparison. Then it asks for a click again.
+      end = (await this.slidesReady("A-running", 25, ["A-bad"])).now;
     }
     if (end.id === "A-running") {
       await sleep(this.rehearse ? 300 : 3000);
@@ -320,7 +322,7 @@ class Run {
     const file = readdirSync(results).find((f) => !old.has(f));
     const saved = file ? readFileSync(path.join(results, file), "utf8") : "";
     for (const line of saved.split("\n").filter((l) => l.startsWith("- "))) console.log(`      結果檔 ${line}`);
-    for (const [what, words] of [["20 次換頁都對", "換頁：20/20 次正確"], ["另一個螢幕的 6 次換頁都對", "另一個螢幕換頁：6/6 次正確"], ["190 個字都打進去", "打字（輸入法關著）：190 個字全部正確"], ["另一個螢幕的 38 個字都打進去", "打字（另一個螢幕，輸入法關著）：38 個字全部正確"]]) this.note(saved.includes(`- ${words}`), what);
+    for (const [, words] of Object.entries(RIGHT)) this.note(saved.includes(`- ${words}`), words);
     this.note(saved.includes("前景視窗被搶走 0 次"), "沒有別的視窗跳到前面");
     this.note(pages, "結果畫面說「成功」", end.lines[0]);
     await this.place("結果");
@@ -341,15 +343,15 @@ class Run {
       const stop = now.buttons.find((b) => b.name === "停止");
       if (stop) {
         await this.click(stop, "停止");
-        await this.until("按了「停止」", ["A-bad", "menu"], 12);
+        await this.until("按了「停止」", ["A-bad", "menu"], 8);
       }
     } catch {
       // The window is gone or does not answer. The desk closes the rest.
     }
     // In a rehearsal the window is invisible, so nobody can close it.
     if (this.rehearse) await this.page?.send("Page.close").catch(() => {});
-    else await this.desk.ask({ do: "clean" }, 45);
-    const left = await this.closed(15);
+    else await this.desk.ask({ do: "clean" }, 40);
+    const left = await this.closed(this.rehearse ? 15 : 5);
     this.note(left.trial === 0 && (!!this.rehearse || left.powerPoint === 0), "畫面還給 Vans：沒有留下視窗", `試用程式 ${left.trial}，PowerPoint ${this.rehearse ? "沒有用到" : left.powerPoint}`);
   }
 }
