@@ -1,7 +1,7 @@
-// Runs trial A from the launcher to the result, and checks every step. THROWAWAY code for VC-329.
+// Runs the trial from the launcher to the result, and checks every step. THROWAWAY code for VC-329.
 //
-//   node dist/trial/driver.js rehearse            an invisible window, a fake slide show, once on each display
-//   node dist/trial/driver.js real --vans-agreed  the real desktop: PowerPoint, mouse and keys. Vans must agree each time.
+//   node dist/trial/driver.js rehearse            an invisible window and fakes: A on each display, and B and C once
+//   node dist/trial/driver.js real --vans-agreed  trial A on the real desktop: PowerPoint, mouse and keys. Vans must agree each time.
 //
 // Both use the same steps. Only 「real」 moves the mouse, makes pictures, and checks the foreground, the order of the
 // windows and PowerPoint. It also accepts that the window gets the foreground without a click.
@@ -231,20 +231,20 @@ class Run {
   }
 
   /** Press one button, once, and wait for the next screen. */
-  private async press(name: string, next: string[]): Promise<PageState> {
+  private async press(name: string, next: string[], seconds = 4): Promise<PageState> {
     const before = await this.page.state();
     const button = before.buttons.find((b) => b.name.startsWith(name));
     if (!button) this.check(false, `找到按鈕「${name}」`, before.buttons.map((b) => b.name).join("、"));
     // The page ignores clicks for 500 ms after a change of the screen.
     await sleep(700);
     await this.click(button!, button!.name);
-    return this.until(`按了「${button!.name}」，畫面換了`, next, 4);
+    return this.until(`按了「${button!.name}」，畫面換了`, next, seconds);
   }
 
   /** The slide show is open. Click 「請用滑鼠點這裡」 when it shows, and wait for `next`. `ends`: the stage did not start. */
   private async slidesReady(next: string, seconds: number, ends: string[]): Promise<{ now: PageState; display: number }> {
     // The fake slide show always asks for the click. The real one asks only when the window did not get the foreground.
-    let now = await this.until(`拿到前景（${next}），或黃底提示出現`, ["A-click-here", ...(this.rehearse && next !== "A-running" ? [] : [next]), ...ends], seconds);
+    let now = await this.until(`拿到前景（${next}），或黃底提示出現`, ["A-click-here", ...(this.rehearse ? [] : [next]), ...ends], seconds);
     if (ends.includes(now.id)) return { now, display: -1 };
     if (now.id === "A-click-here") {
       this.check(/點這裡/.test(now.big) && now.hand === "you", "黃底提示說要點哪裡", now.big);
@@ -272,7 +272,8 @@ class Run {
     const old = new Set(readdirSync(results, { withFileTypes: true }).map((f) => f.name));
     spawn("wscript.exe", [LAUNCHER, ...(this.rehearse ? [`--rehearse=${this.rehearse}`] : [])], { env: { ...process.env, TRIAL_PORT: String(this.port) }, stdio: "ignore" });
     this.page = await Page.open(this.port, Date.now() + OPEN_MS);
-    this.deadline = Date.now() + LIMIT_MS;
+    // A rehearsal of B and C takes longer, and it borrows nothing.
+    this.deadline = Date.now() + (this.rehearse ? 125_000 : LIMIT_MS);
     await this.until("「正在打開」的畫面出現", ["opening"], 2);
     await this.place("正在打開");
     await this.shot("opening");
@@ -297,21 +298,15 @@ class Run {
     await this.shot("A-countdown");
     await this.until("說正在打開投影片", ["A-opening"], 10);
 
-    const compared = await this.slidesReady("A-comparing", 40, ["A-bad"]);
-    let end = compared.now;
-    if (end.id === "A-comparing") {
-      await sleep(this.rehearse ? 300 : 2500);
-      await this.shot("A-comparing");
-      // The window can lose the foreground in the comparison. Then it asks for a click again.
-      end = (await this.slidesReady("A-running", 25, ["A-bad"])).now;
-    }
+    const main = await this.slidesReady("A-running", 40, ["A-bad"]);
+    let end = main.now;
     if (end.id === "A-running") {
       await sleep(this.rehearse ? 300 : 3000);
       await this.shot("A-running");
-      await this.until("完整的 20 次做完", ["A-changing", "A-closing", "A-good", "A-bad"], 50);
+      await this.until("主螢幕的 20 次做完", ["A-changing", "A-closing", "A-good", "A-bad"], 50);
       const other = await this.slidesReady("A-other", 25, ["A-closing", "A-good", "A-bad"]);
       if (other.now.id === "A-other") {
-        this.check(other.display !== compared.display, "第二次的投影片在另一個螢幕", `第 ${other.display + 1} 個螢幕`);
+        this.check(other.display !== main.display, "第二次的投影片在另一個螢幕", `第 ${other.display + 1} 個螢幕`);
         await sleep(this.rehearse ? 300 : 2500);
         await this.shot("A-other");
       }
@@ -327,13 +322,48 @@ class Run {
     this.note(pages, "結果畫面說「成功」", end.lines[0]);
     await this.place("結果");
 
-    await this.press("先休息", ["menu"]);
+    if (this.rehearse === 1) await this.chromeAndEarphone(old);
+    else await this.press("先休息", ["menu"]);
     await sleep(700);
     const quit = (await this.page.state()).buttons.find((b) => b.name === "關掉")!;
     await this.click(quit, "關掉");
     const left = await this.closed(15);
     this.check(left.trial === 0, "按了「關掉」，試用視窗和程式都關了");
     if (!this.rehearse) this.check(left.powerPoint === 0, "PowerPoint 關好了");
+  }
+
+  /** B and C from the first to the last screen, with the fakes of src/trial/fake-desktop.ts. */
+  private async chromeAndEarphone(old: Set<string>): Promise<void> {
+    const again = "做好了，再檢查一次";
+    const steps: [string, string, number][] = [
+      ["做下一項：B", "B-intro", 4],
+      ["開始", "B-chrome-closed", 4],
+      [again, "B-extension", 8], // Claude has no Chrome tools.
+      [again, "B-countdown", 8],
+      ["", "B-running", 8],
+      ["", "B-good", 20],
+      ["做下一項：C", "C-intro", 4],
+      ["開始", "C-buddy-key", 4],
+      [again, "C-playing", 4], // Windows gave no value for the sound.
+      [again, "C-microphone", 4],
+      [again, "C-output", 4],
+      ["再檢查一次", "C-wear", 4],
+      ["戴好了", "C-countdown", 8],
+      ["", "C-press-single", 8],
+      ["", "C-press-double", 40],
+      ["", "C-good", 40],
+      ["回到選單", "menu", 4],
+    ];
+    for (const [button, next, seconds] of steps) {
+      if (button) await this.press(button, [next], seconds);
+      else await this.until(`${next} 出現`, [next], seconds);
+      if (!["C-press-single", "C-press-double", "menu"].includes(next)) await this.place(next);
+    }
+    const results = path.join(trialFolder(), "rehearsal", "results");
+    for (const [item, words] of [["B", "做完的輪數：5/5"], ["C", "按一下：20/20 次正確"], ["C", "按兩下：20/20 次正確"]]) {
+      const file = readdirSync(results).find((f) => !old.has(f) && f.startsWith(item));
+      this.note(!!file && readFileSync(path.join(results, file), "utf8").includes(words), `${item} 的結果檔：${words}`);
+    }
   }
 
   /** Press 「停止」 when there is one, and close what is left. */

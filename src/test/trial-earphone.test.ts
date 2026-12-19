@@ -1,6 +1,9 @@
 // VC-329 trial C, with a fake clock and no earphone.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import path from "node:path";
+import { startEarphone } from "../trial/earphone-source";
 import { judgePresses, PressTrial, SETTLE_MS, WAIT_MS, type Press } from "../trial/earphone-presses";
 
 /** A teacher who answers each request with `answer(request number)`. Time passes by itself. */
@@ -60,4 +63,31 @@ test("中途停止時，沒有結論，留下做完的次數", async () => {
   const r = judgePresses(tries);
   assert.equal(r.pass, null);
   assert.ok(r.lines.includes("按一下：3/3 次正確"));
+});
+
+test("40 次都沒有收到按鍵時，原因說一次都沒有收到", async () => {
+  const r = judgePresses((await play(() => [])).tries);
+  assert.equal(r.pass, false);
+  assert.match(r.why!, /一次都沒有收到/);
+});
+
+test("接收程式：準備好才算好；打不開、沒有回答、不能播放聲音時都看得出來", async () => {
+  const start = async (mode: string) => {
+    const presses: Press[] = [];
+    let proc!: ReturnType<typeof launch>;
+    const launch = () => spawn(process.execPath, [path.join(__dirname, "..", "trial", "fake-earphone.js")], { env: { ...process.env, FAKE_EARPHONE: mode }, stdio: "pipe" as const });
+    const source = startEarphone(() => (proc = launch()), { pressed: (p) => presses.push(p), lost: () => {} });
+    const ready = await Promise.race([source.ready, new Promise<string>((r) => setTimeout(() => r("no answer"), 1500))]);
+    if (ready === null) proc.stdin.write("single\ndouble\n");
+    await new Promise((r) => setTimeout(r, 200));
+    source.stop();
+    return { ready, presses, notes: source.notes().join() };
+  };
+  const [ok, broken, silent, noSound] = await Promise.all(["ok", "broken", "no-ready", "no-sound"].map(start));
+  assert.deepEqual([ok.ready, ok.presses, ok.notes], [null, ["single", "double"], ""]);
+  assert.match(broken.ready!, /打不開/);
+  assert.match(broken.notes, /SMTC setup failed/);
+  assert.equal(silent.ready, "no answer");
+  assert.equal(noSound.ready, null);
+  assert.match(noSound.notes, /沒有辦法播放無聲的聲音/);
 });

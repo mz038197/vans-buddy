@@ -45,16 +45,22 @@ test("兩個螢幕上，三種大小的視窗都整個放得進去", () => {
     for (const layout of ["full", "slides", "corner"] as const) assert.equal(displayOf(placeWindow(layout, work), [work]), 0, layout);
 });
 
-test("輔助程式回報的投影片中心是真實像素，每個螢幕都對", async () => {
+test("投影片在哪個螢幕打開都一樣：第一次在主螢幕，第二次在另一個螢幕，中心是真實像素", async () => {
   const desk = spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(HELPERS, "trial-desk.ps1"), "-Exe", "none"], { input: '{"do":"look"}\n', encoding: "utf8", windowsHide: true });
   const { displays } = JSON.parse(desk.stdout.trim().split(/\r?\n/)[1]) as { displays: Area[] };
   assert.ok(displays.length >= 1, desk.stderr);
   await Promise.all(
-    displays.map(async (d, i) => {
+    displays.map(async (_, i) => {
       const proc = launchPageTurns(path.join(HELPERS, "trial-page-turn.ps1"), ["-DryRun", "-FakeDisplay", String(i + 1)]);
-      const events = await runPageTurns(proc, (e) => e.event === "focus-needed" && proc.stdin.end());
-      const open = events.find((e) => e.event === "show-open")!;
-      assert.deepEqual([open.x, open.y], [Math.trunc((2 * d.x + d.width) / 2), Math.trunc((2 * d.y + d.height) / 2)]);
+      const events = await runPageTurns(proc, (e) => {
+        if (e.event === "focus-needed") proc.stdin.write("click\n");
+        if (e.event === "stage" || e.event === "stage-end") proc.stdin.write("go\n");
+      });
+      const middle = (a: Area) => [Math.trunc((2 * a.x + a.width) / 2), Math.trunc((2 * a.y + a.height) / 2)];
+      const main = displays.find((a) => a.x === 0 && a.y === 0)!;
+      const other = displays.find((a) => a !== main);
+      const opens = events.filter((e) => e.event === "show-open").map((e) => [e.x, e.y]);
+      assert.deepEqual(opens, [main, ...(other ? [other] : [])].map(middle));
     }),
   );
 });

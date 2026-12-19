@@ -13,7 +13,9 @@ const CHROME_TOOL = /^mcp__claude-in-chrome__/;
  */
 const DISCONNECTED = /extension is not connected|browser tools are not available|tab group no longer exists|extension disconnected|displaced by a newer call|none has been selected for this session|connection was lost|tool call failed unexpectedly|never delivered to the chrome extension|disconnected before responding|did not respond within|MCP server \S+ (is )?not connected/i;
 
-interface Turn extends PromptResult { tools: Map<string, string> }
+/** `status` and `text` can come in two messages, and a message can come twice. So a call counts at the end, once. */
+interface ToolCall { name?: string; status?: string; text: string }
+interface Turn { reply: string; tools: Map<string, ToolCall> }
 
 export class AcpSessions {
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -56,11 +58,11 @@ export class AcpSessions {
   }
 
   async prompt(sessionId: string, text: string): Promise<PromptResult> {
-    const turn: Turn = { reply: "", disconnects: [], toolErrors: [], chromeAnswers: 0, tools: new Map() };
+    const turn: Turn = { reply: "", tools: new Map() };
     this.turns.set(sessionId, turn);
     try {
       await this.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
-      return { reply: turn.reply, disconnects: turn.disconnects, toolErrors: turn.toolErrors, chromeAnswers: turn.chromeAnswers };
+      return { reply: turn.reply, ...countCalls([...turn.tools.values()]) };
     } finally {
       this.turns.delete(sessionId);
     }
@@ -87,7 +89,7 @@ export class AcpSessions {
     if (msg.method === undefined) {
       const p = this.pending.get(msg.id);
       this.pending.delete(msg.id);
-      if (msg.error) p?.reject(new Error(msg.error.message));
+      if (msg.error) p?.reject(new Error([msg.error.message, msg.error.data?.errorKind].filter(Boolean).join(" ") || "Claude Code 回報錯誤，沒有說原因"));
       else p?.resolve(msg.result);
     } else if (msg.method === "session/update") this.onUpdate(msg.params);
     else if (msg.method === "session/request_permission") {
@@ -101,14 +103,11 @@ export class AcpSessions {
     if (!turn) return;
     if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") turn.reply += u.content.text;
     if (u.sessionUpdate !== "tool_call" && u.sessionUpdate !== "tool_call_update") return;
-    const name = u._meta?.claudeCode?.toolName ?? turn.tools.get(u.toolCallId);
-    if (name) turn.tools.set(u.toolCallId, name);
-    if (!name || !CHROME_TOOL.test(name) || (u.status !== "completed" && u.status !== "failed")) return;
-    turn.chromeAnswers++;
-    const text = textOf(u.content) || textOf(u.rawOutput);
-    const short = `${name.replace(CHROME_TOOL, "")}：${text.replace(/\s+/g, " ").slice(0, 160)}`;
-    if (DISCONNECTED.test(text)) turn.disconnects.push(short);
-    else if (u.status === "failed") turn.toolErrors.push(short);
+    const call: ToolCall = turn.tools.get(u.toolCallId) ?? { text: "" };
+    turn.tools.set(u.toolCallId, call);
+    call.name = u._meta?.claudeCode?.toolName ?? call.name;
+    call.status = u.status ?? call.status;
+    call.text = textOf(u.content) || textOf(u.rawOutput) || call.text;
   }
 
   private request(method: string, params: unknown): Promise<any> {
@@ -123,6 +122,13 @@ export class AcpSessions {
   private write(msg: object) {
     this.child?.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
   }
+}
+
+function countCalls(calls: ToolCall[]): Omit<PromptResult, "reply"> {
+  const ended = calls.filter((c) => c.name && CHROME_TOOL.test(c.name) && (c.status === "completed" || c.status === "failed"));
+  const short = (c: ToolCall) => `${c.name!.replace(CHROME_TOOL, "")}：${c.text.replace(/\s+/g, " ").slice(0, 160)}`;
+  const lost = ended.filter((c) => DISCONNECTED.test(c.text));
+  return { disconnects: lost.map(short), toolErrors: ended.filter((c) => c.status === "failed" && !lost.includes(c)).map(short), chromeAnswers: ended.length };
 }
 
 /** All text inside an ACP content value, without the image data of a screenshot. */

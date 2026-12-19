@@ -5,22 +5,18 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { buddyFolderPaths } from "../main/buddy-folder";
-import { EarphoneKeySource } from "../main/earphone-key";
-import { launchHelper } from "../main/helper-process";
 import { CHROME_OPTIONS } from "../main/permission-settings";
 import { AcpSessions } from "./acp-pair";
+import type { Press } from "./earphone-presses";
 import { readBuddyEarphoneKey, readDesk } from "./desk";
+import { launchEarphone, startEarphone } from "./earphone-source";
+import { FakeDesktop } from "./fake-desktop";
 import { TrialFlow } from "./flow";
-import { launchPageTurns, runPageTurns, STAGE_TEXT, type PageTurnEvent, type Typed } from "./page-turns";
+import { launchPageTurns, runPageTurns, STAGE_TEXT, type PageTurnEvent } from "./page-turns";
 import { placeWindow } from "./place";
 import { saveResult } from "./result";
 import type { Screen } from "./screens";
 
-/**
- * src/trial/driver.ts gives the whole run 110 seconds. The run on the other display needs about 20, so it must begin
- * before this many seconds of the life of this program. Vans alone has no such limit.
- */
-const OTHER_BEFORE_SECONDS = 88;
 /** The page needs a moment to draw the next screen and to put the cursor in the right box. */
 const DRAW_MS = 300;
 
@@ -57,6 +53,9 @@ async function rehearseInput(win: BrowserWindow, e: PageTurnEvent, clicked: () =
 
 /** `data`: the folder for the files. `rehearse`: 0, or the display of the fake slide show; the window stays invisible then. */
 export async function start(win: BrowserWindow, data: string, rehearse: number): Promise<void> {
+  const fake = rehearse ? new FakeDesktop() : null;
+  /** A rehearsal waits less: the 40 presses of trial C take 100 seconds. The limits of a hanging helper stay. */
+  const wait = (ms: number) => (rehearse && ms <= 8000 ? ms / 4 : ms);
   const toFront = () => {
     if (rehearse) return;
     win.moveTop();
@@ -78,7 +77,7 @@ export async function start(win: BrowserWindow, data: string, rehearse: number):
   const flow = new TrialFlow({
     clock: {
       now: () => Date.now(),
-      setTimeout: (fn, ms) => setTimeout(fn, ms),
+      setTimeout: (fn, ms) => setTimeout(fn, wait(ms)),
       clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
     },
     show: (s: Screen) => {
@@ -93,38 +92,30 @@ export async function start(win: BrowserWindow, data: string, rehearse: number):
       win.webContents.send("trial:screen", s);
       // Vans must act here: come to the front. During trial A the helper decides that.
       if (s.hand !== "auto" && s.layout !== "slides" && !rehearse) win.focus();
+      const want = /^C-press-(single|double)$/.exec(s.id)?.[1] as Press | undefined;
+      if (fake && want) setTimeout(() => fake.press(want), 30);
     },
-    // Another PowerPoint does not disturb a rehearsal.
-    desk: async () => ({ ...(await readDesk(helper("trial-checks.ps1"))), ...(rehearse ? { powerPointOpen: false } : {}) }),
-    buddyEarphoneKey: () => readBuddyEarphoneKey(buddyFolderPaths(homedir()).root),
+    desk: fake ? fake.desk : () => readDesk(helper("trial-checks.ps1")),
+    buddyEarphoneKey: fake ? fake.buddyEarphoneKey : () => readBuddyEarphoneKey(buddyFolderPaths(homedir()).root),
     startPages: (seen) => {
       const window = ["-Window", String(win.getNativeWindowHandle().readBigInt64LE())];
-      const limit = process.env.TRIAL_PORT ? ["-OtherBeforeSeconds", String(Math.max(0, Math.round(OTHER_BEFORE_SECONDS - process.uptime())))] : [];
-      const proc = launchPageTurns(helper("trial-page-turn.ps1"), [...(rehearse ? ["-DryRun", "-FakeDisplay", String(rehearse)] : window), ...limit]);
+      const proc = launchPageTurns(helper("trial-page-turn.ps1"), rehearse ? ["-DryRun", "-FakeDisplay", String(rehearse)] : window);
       const done = runPageTurns(proc, (e) => {
         seen(e);
         if (rehearse) void rehearseInput(win, e, () => proc.stdin.write("click\n"));
       });
       slides = done;
-      return { done, go: () => void setTimeout(() => proc.stdin.writable && proc.stdin.write("go\n"), DRAW_MS), stop: () => void proc.stdin.end() };
+      return { done, go: () => void setTimeout(() => proc.stdin.writable && proc.stdin.write("go\n"), DRAW_MS), stop: () => void proc.stdin.end(), kill: () => void proc.kill() };
     },
     takeForeground: (at) => {
       // The slide show can be on another display, for example the projector.
       // `at` is in real pixels. Electron knows the scale of each display.
-      if (at) move(placeWindow("slides", displays.getDisplayNearestPoint(displays.screenToDipPoint(at)).workArea));
+      move(placeWindow("slides", displays.getDisplayNearestPoint(displays.screenToDipPoint(at)).workArea));
       toFront();
     },
-    takeTyped: () => win.webContents.executeJavaScript("takeTyped()") as Promise<Typed>,
-    newSessions: () => newSessions(data),
-    startEarphone: ({ pressed, lost }) => {
-      const source = new EarphoneKeySource(launchHelper(helper("earphone-key.ps1")), {
-        pressed: () => pressed("single"),
-        doublePressed: () => pressed("double"),
-        exited: lost,
-      });
-      source.start();
-      return source;
-    },
+    takeTyped: () => win.webContents.executeJavaScript("takeTyped()") as Promise<string>,
+    newSessions: () => (fake ? fake.newSessions() : newSessions(data)),
+    startEarphone: (on) => startEarphone(fake ? fake.launchEarphone : launchEarphone(helper("earphone-key.ps1")), on),
     save: (result) => {
       const at = new Date();
       try {

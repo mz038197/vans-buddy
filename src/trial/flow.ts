@@ -3,7 +3,7 @@
 import type { Clock } from "../core/ports";
 import { findChromeProblem, judgeChromeRounds, ROUNDS, runChromeRounds, TestSite, type ChromeProblem, type SessionsPort } from "./chrome-sessions";
 import { judgePresses, PressTrial, type Press } from "./earphone-presses";
-import { judgePageTurns, OTHER_PLAN, PAGE_PLAN, TURN_SECONDS, type PageTurnEvent, type Stage, type Typed } from "./page-turns";
+import { judgePageTurns, OTHER_PLAN, PAGE_PLAN, TURN_SECONDS, type PageTurnEvent, type Stage } from "./page-turns";
 import type { TrialResult } from "./result";
 import * as screens from "./screens";
 import { ITEMS, type Item, type Screen, type Status } from "./screens";
@@ -12,12 +12,12 @@ import { ITEMS, type Item, type Screen, type Status } from "./screens";
 export interface Desk {
   powerPointOpen: boolean;
   chromeOpen: boolean;
-  /** Programs that play sound and take the earphone key. */
-  playing: string[];
+  /** Programs that play sound and take the earphone key. null: Windows did not say. */
+  playing: string[] | null;
   /** The name of the default sound output. */
   output: string;
-  /** Programs that use the microphone now. */
-  microphone: string[];
+  /** Programs that use the microphone now. null: Windows did not say. */
+  microphone: string[] | null;
 }
 
 export interface FlowPorts {
@@ -26,18 +26,30 @@ export interface FlowPorts {
   desk(): Promise<Desk>;
   /** The 耳機鍵 setting of the 夥伴. Read only. */
   buddyEarphoneKey(): boolean;
-  /** Start the slide show. `go`: the trial window is ready for the next stage. `done` resolves when PowerPoint is closed again. */
-  startPages(seen: (e: PageTurnEvent) => void): { done: Promise<PageTurnEvent[]>; go(): void; stop(): void };
+  /**
+   * Start the slide show. `go`: the trial window is ready for the next stage. `done` resolves when PowerPoint is closed
+   * again. `kill` is for a helper that hangs in a call to PowerPoint: it closes nothing.
+   */
+  startPages(seen: (e: PageTurnEvent) => void): { done: Promise<PageTurnEvent[]>; go(): void; stop(): void; kill(): void };
   /** Bring the trial window to the front. `at`: a point of the slide show, in screen pixels. The window moves to that display. */
-  takeForeground(at?: { x: number; y: number }): void;
+  takeForeground(at: { x: number; y: number }): void;
   /** What arrived in the typing box in this stage. It empties the box. */
-  takeTyped(stage: Stage): Promise<Typed>;
+  takeTyped(stage: Stage): Promise<string>;
   newSessions(): SessionsPort & { start(): Promise<void>; close(): void };
-  startEarphone(handlers: { pressed(p: Press): void; lost(): void }): { stop(): void };
+  startEarphone(handlers: { pressed(p: Press): void; lost(): void }): EarphoneSource;
   /** false: the result could not be saved. */
   save(result: TrialResult): boolean;
 }
 
+/** The source of the presses. `ready` resolves to null, or to the reason why no press can arrive. */
+export interface EarphoneSource { ready: Promise<string | null>; stop(): void; /** What the result must say about it. */ notes(): string[] }
+
+/**
+ * Trial A ends within 2 minutes. The helper stops at 80 seconds (-LimitSeconds) and then needs up to 15 seconds to close
+ * PowerPoint. This limit is later, so it is only for a helper that hangs.
+ */
+const PAGES_LIMIT_MS = 110_000;
+const EARPHONE_START_MS = 20_000;
 const COUNTDOWN_SECONDS = 5;
 /** How long 「收到了」 stays before the next press. */
 const RECEIVED_MS = 900;
@@ -154,12 +166,13 @@ export class TrialFlow {
       if (!powerPointOpen) break;
       await this.ask(screens.powerPointOpenScreen());
     }
+    const limit = this.ports.clock.now() + PAGES_LIMIT_MS;
     await this.countdown("A");
     this.leaveIfStopped();
     this.show(screens.openingSlidesScreen());
-    const turning = (n: number) => this.show(screens.turningScreen(n, PAGE_PLAN.length, Math.ceil((PAGE_PLAN.length - n) * TURN_SECONDS) + 15));
+    const turning = (n: number) => this.show(screens.turningScreen(n, PAGE_PLAN.length, Math.ceil((PAGE_PLAN.length - n) * TURN_SECONDS) + 12));
     const onOther = (n: number) => this.show(screens.otherDisplayScreen(n, OTHER_PLAN.length));
-    const typed: Partial<Record<Stage, Typed>> = {};
+    const typed: Partial<Record<Stage, string>> = {};
     const reads: Promise<void>[] = [];
     const read = (stage: Stage) =>
       reads.push(
@@ -171,12 +184,15 @@ export class TrialFlow {
     /** The stage that runs now. Its text must be in the result also when the trial stops. */
     let running: Stage | null = null;
     const run = this.ports.startPages((e) => {
-      if (e.event === "stopped" && running) read(running);
+      if ((e.event === "stopped" || e.event === "other-skipped") && running) {
+        read(running);
+        running = null;
+      }
       if (this.stopped) return;
-      if (e.event === "show-open") this.ports.takeForeground(e.x === undefined || e.y === undefined ? undefined : { x: e.x, y: e.y });
+      if (e.event === "show-open") this.ports.takeForeground({ x: e.x, y: e.y });
       if (e.event === "focus-needed") this.show(screens.clickHereScreen());
       if (e.event === "stage") {
-        ({ compare: () => this.show(screens.comparingScreen()), full: () => turning(0), other: () => onOther(0) })[e.name]();
+        (e.name === "full" ? turning : onOther)(0);
         running = e.name;
         run.go();
       }
@@ -193,7 +209,14 @@ export class TrialFlow {
       this.show(screens.stoppingScreen("A"));
       run.stop();
     };
+    let hangs = false;
+    const guard = this.ports.clock.setTimeout(() => {
+      hangs = true;
+      run.kill();
+    }, limit - this.ports.clock.now());
     const events = await run.done;
+    this.ports.clock.clearTimeout(guard);
+    if (hangs) events.push({ event: "stopped", reason: "stuck", detail: "" });
     await Promise.all(reads);
     return judgePageTurns(events, typed);
   }
@@ -237,7 +260,8 @@ export class TrialFlow {
   }
 
   private async earphone(): Promise<TrialResult> {
-    await this.readyEarphone();
+    const unknown = await this.readyEarphone();
+    this.show(screens.startingEarphoneScreen());
     let lost = false;
     const trial = new PressTrial({
       clock: this.ports.clock,
@@ -259,16 +283,28 @@ export class TrialFlow {
         trial.stop();
       },
     });
-    this.onStop = () => trial.stop();
+    let late: unknown;
     try {
+      // A press before the source is ready is lost. Then the result would blame the earphone.
+      const problem = await Promise.race([
+        source.ready,
+        new Promise<string>((resolve) => (late = this.ports.clock.setTimeout(() => resolve("接收耳機按鍵的程式一直沒有準備好"), EARPHONE_START_MS))),
+        new Promise<string>((resolve) => (this.onStop = () => resolve("你按了停止"))),
+      ]);
+      const notes = () => [...unknown, ...source.notes()];
+      if (problem) return { ...judgePresses([]), open: problem, lines: [problem, ...notes()] };
+      this.onStop = () => trial.stop();
       const result = judgePresses(await trial.run());
-      return lost && result.pass === null ? { ...result, open: "接收耳機按鍵的程式停了，不是你的錯" } : result;
+      const all = { ...result, lines: [...result.lines, ...notes()] };
+      return lost && result.pass === null ? { ...all, open: "接收耳機按鍵的程式停了，不是你的錯" } : all;
     } finally {
+      this.ports.clock.clearTimeout(late);
       source.stop();
     }
   }
 
-  private async readyEarphone(): Promise<void> {
+  /** Returns what the checks could not find out, for the result. */
+  private async readyEarphone(): Promise<string[]> {
     let confirmedOutput = "";
     /** Checks that Vans overruled: a check can be wrong, and then there must be a way on. */
     const skipped = new Set<string>();
@@ -278,14 +314,15 @@ export class TrialFlow {
       return button;
     };
     const open = (screen: Screen) => !skipped.has(screen.id);
+    let desk: Desk;
     for (;;) {
       this.show(screens.checkingScreen("C"));
-      const desk = await this.ports.desk();
+      desk = await this.ports.desk();
       this.leaveIfStopped();
       const todo = [
         ...(this.ports.buddyEarphoneKey() ? [screens.buddyKeyScreen()] : []),
-        ...(desk.playing.length ? [screens.playingScreen(desk.playing)] : []),
-        ...(desk.microphone.length ? [screens.microphoneScreen(desk.microphone)] : []),
+        ...(desk.playing === null || desk.playing.length ? [screens.playingScreen(desk.playing)] : []),
+        ...(desk.microphone === null || desk.microphone.length ? [screens.microphoneScreen(desk.microphone)] : []),
       ].find(open);
       if (todo) {
         if ((await ask(todo)) === "again" && todo.id === "C-buddy-key") this.buddyKeyWasOn = true;
@@ -297,5 +334,10 @@ export class TrialFlow {
       } else break;
     }
     await this.ask(screens.wearScreen());
+    return [
+      ...(desk.playing ? [] : ["開始前查不到有沒有別的聲音在播"]),
+      ...(desk.microphone ? [] : ["開始前查不到有沒有程式在用麥克風"]),
+      ...(desk.output ? [] : ["開始前查不到聲音從哪裡出來"]),
+    ];
   }
 }

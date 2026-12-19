@@ -24,8 +24,11 @@ export interface SessionsPort {
 }
 
 /** Why trial B cannot start. Each one has its own screen. */
-export type ChromeProblem = "chrome-closed" | "login" | "extension" | "several-browsers" | "unknown";
+export type ChromeProblem = "chrome-closed" | "login" | "extension" | "several-browsers" | "limit" | "unknown";
 const CHECK_LIMIT_MS = 60_000;
+/** The words of Claude Code when the account can do no more now. They come as an error, or as the reply. */
+const LIMIT = /(usage|session|weekly|rate|spend\w*) limit|hit your limit|credit balance|rate_limit|billing_error/i;
+const LOGIN = /auth|log ?in/i;
 
 /** Ask Claude Code for one harmless Chrome call. It opens no tab. null: Chrome works. */
 export async function findChromeProblem(sessions: SessionsPort & { start(): Promise<void> }, limitMs = CHECK_LIMIT_MS): Promise<ChromeProblem | null> {
@@ -40,12 +43,15 @@ export async function findChromeProblem(sessions: SessionsPort & { start(): Prom
     const result = await Promise.race([check(), late]);
     const trouble = result.disconnects.join(" ");
     if (/none has been selected/i.test(trouble)) return "several-browsers";
+    if (!trouble && !result.chromeAnswers && LIMIT.test(result.reply)) return "limit";
+    if (!trouble && !result.chromeAnswers && /run \/login/i.test(result.reply)) return "login";
     if (trouble || !result.chromeAnswers) return "extension";
     // With no tab open yet, the answer can be an error about the tab group. The connection works then.
     const failed = result.toolErrors.filter((e) => !/tab group/i.test(e)).length;
     return result.chromeAnswers > failed ? null : "unknown";
   } catch (err) {
-    return /auth|log ?in/i.test((err as Error).message) ? "login" : "unknown";
+    const words = (err as Error).message;
+    return LIMIT.test(words) ? "limit" : LOGIN.test(words) ? "login" : "unknown";
   } finally {
     clearTimeout(timer);
   }
@@ -151,9 +157,16 @@ export async function runChromeRounds(sessions: SessionsPort, site: TestSite, sh
   return runs;
 }
 
+/** Words for the result file. Claude and Chrome can name other pages of Vans, and the file goes to Jira. */
+const quote = (text: string) => {
+  const clean = text.replace(/https?:\/\/(?!127\.0\.0\.1)\S+/g, "（網址）").replace(/\s+/g, " ").trim();
+  return clean.length > 100 ? `${clean.slice(0, 100)}…` : clean;
+};
+
 export function judgeChromeRounds(runs: RoundRun[], events: PageEvent[]): TrialResult {
   const owners = new Map<string, Set<SessionName>>();
-  for (const e of events) owners.set(e.tab, (owners.get(e.tab) ?? new Set()).add(e.session));
+  // Without its number, nobody knows which tab a page was in. Two such pages are not "the same tab".
+  for (const e of events) if (e.tab) owners.set(e.tab, (owners.get(e.tab) ?? new Set()).add(e.session));
   const home = new Map<SessionName, string>();
   const wrongTab: string[] = [];
   const lost: string[] = [];
@@ -163,14 +176,17 @@ export function judgeChromeRounds(runs: RoundRun[], events: PageEvent[]): TrialR
     const at = `第 ${run.round} 輪 ${run.session}`;
     const mine = events.filter((e) => e.session === run.session && e.round === run.round);
     const submits = mine.filter((e) => e.kind === "submit");
-    for (const e of mine) if (!home.has(run.session)) home.set(run.session, e.tab);
-    if (mine.some((e) => owners.get(e.tab)!.size > 1)) wrongTab.push(`${at}：和另一個 session 用了同一個分頁`);
-    else if (mine.some((e) => e.tab !== home.get(run.session))) wrongTab.push(`${at}：沒有用自己原來的分頁`);
+    const known = mine.filter((e) => e.tab);
+    for (const e of known) if (!home.has(run.session)) home.set(run.session, e.tab);
+    if (known.some((e) => owners.get(e.tab)!.size > 1)) wrongTab.push(`${at}：和另一個 session 用了同一個分頁`);
+    else if (known.some((e) => e.tab !== home.get(run.session))) wrongTab.push(`${at}：沒有用自己原來的分頁`);
     if (submits.some((e) => e.word !== run.word)) wrongTab.push(`${at}：頁面收到不是它的暗號`);
-    if (run.disconnects.length) lost.push(`${at}：${run.disconnects.join("；")}`);
-    if (run.failed) undone.push(`${at}：${run.failed}`);
-    else if (!submits.some((e) => e.word === run.word) || !run.reply.includes(run.code)) undone.push(`${at}：沒有完成登記或確認碼不對`);
-    toolErrors.push(...run.toolErrors.map((t) => `${at}：${t}`));
+    if (run.disconnects.length) lost.push(`${at}：${run.disconnects.map(quote).join("；")}`);
+    if (run.failed) undone.push(`${at}：${quote(run.failed)}`);
+    else if (known.length < mine.length) undone.push(`${at}：測試頁沒有回報它在哪個分頁，所以不能判斷`);
+    else if (!submits.some((e) => e.word === run.word)) undone.push(`${at}：測試頁沒有收到暗號。Claude 說：「${quote(run.reply) || "（沒有說話）"}」`);
+    else if (!run.reply.includes(run.code)) undone.push(`${at}：登記了，但是 Claude 沒有說出確認碼。Claude 說：「${quote(run.reply) || "（沒有說話）"}」`);
+    toolErrors.push(...run.toolErrors.map((t) => `${at}：${quote(t)}`));
   }
   const finished = runs.length === ROUNDS * SESSIONS.length;
   const list = (name: string, items: string[]) => [`${name}：${items.length} 次`, ...items];

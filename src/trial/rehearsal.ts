@@ -3,7 +3,7 @@
 import type { PromptResult } from "./acp-pair";
 import { TrialFlow, type Desk, type FlowPorts } from "./flow";
 import { WAIT_MS } from "./earphone-presses";
-import { METHODS, OTHER_PLAN, PAGE_PLAN, STAGE_TEXT, type Method, type PageTurnEvent, type SkipReason, type Stage } from "./page-turns";
+import { OTHER_PLAN, PAGE_PLAN, STAGE_TEXT, type PageTurnEvent, type Reason, type Stage } from "./page-turns";
 import type { TrialResult } from "./result";
 import type { Screen } from "./screens";
 
@@ -22,6 +22,8 @@ export interface Rehearsal {
   chromeWorks?: boolean;
   /** false: the result cannot be saved. */
   saved?: boolean;
+  /** Why no press can arrive. */
+  earphone?: string;
   /** What the earphone reports for a request. */
   press?: (want: "single" | "double", request: number) => ("single" | "double")[];
 }
@@ -41,34 +43,30 @@ const clock: FlowPorts["clock"] = {
   },
 };
 
-/** A slide show on two displays. Only the ways in `works` turn a page. */
-export function pagesWith(works: Method[], seen: (e: PageTurnEvent) => void, skip?: SkipReason): void {
-  seen({ event: "show-open" });
-  seen({ event: "stage", name: "compare" });
-  for (const method of Object.keys(METHODS) as Method[]) {
-    const to = works.includes(method) ? 3 : 2;
-    seen({ event: "try", method, key: "N", from: 2, to, target: "made-up", error: "", stolen: "" });
-    seen({ event: "try", method, key: "P", from: to, to: 2, target: "made-up", error: "", stolen: "" });
-  }
-  seen({ event: "stage-end", name: "compare" });
-  seen({ event: "chosen", method: works[0] ?? "" });
-  if (!works.length) return seen({ event: "stopped", reason: "no-method" });
-  const play = (stage: "full" | "other", plan: string) => {
+const SHOW = { event: "show-open", x: 960, y: 540, size: "1920x1080", main: true } as const;
+/** A good slide show. `skip`: why there is no run on the other display. */
+export function pagesWith(seen: (e: PageTurnEvent) => void, skip?: Reason): void {
+  const play = (stage: Stage, plan: string) => {
     seen({ event: "stage", name: stage });
     let page = 2;
-    [...plan].forEach((key, i) => seen({ event: "turn", stage, n: i + 1, key, from: page, to: (page += key === "N" ? 1 : -1) }));
+    [...plan].forEach((key, i) => seen({ event: "turn", stage, n: i + 1, key, from: page, to: (page += key === "N" ? 1 : -1), error: "" }));
     seen({ event: "stage-end", name: stage });
   };
+  seen(SHOW);
   play("full", PAGE_PLAN);
-  if (skip) seen({ event: "other-skipped", reason: skip });
+  if (skip) seen({ event: "other-skipped", reason: skip, detail: "" });
   else {
-    seen({ event: "show-open" });
+    seen({ ...SHOW, y: 1980, size: "2880x1800", main: false });
     play("other", OTHER_PLAN);
   }
   seen({ event: "done" });
 }
-/** A good slide show: all pages turn. */
-export const goodPages = (seen: (e: PageTurnEvent) => void) => pagesWith(["com"], seen);
+export const goodPages = (seen: (e: PageTurnEvent) => void) => pagesWith(seen);
+/** The slide show opens, and then it stops. */
+export const stopsWith = (reason: Reason) => (seen: (e: PageTurnEvent) => void) => {
+  seen(SHOW);
+  seen({ event: "stopped", reason, detail: "" });
+};
 
 export async function rehearse(r: Rehearsal): Promise<{ screens: Screen[]; results: TrialResult[]; calls: string[] }> {
   const shown: Screen[] = [];
@@ -111,10 +109,10 @@ export async function rehearse(r: Rehearsal): Promise<{ screens: Screen[]; resul
         if (e.event === "done" || e.event === "stopped") end(events);
       };
       setImmediate(() => (r.pages ?? goodPages)(take));
-      return { done, go: () => {}, stop: () => take({ event: "stopped", reason: "teacher" }) };
+      return { done, go: () => {}, stop: () => take({ event: "stopped", reason: "teacher", detail: "" }), kill: () => end(events) };
     },
     takeForeground: () => calls.push("foreground"),
-    takeTyped: async (stage) => ({ text: r.typed?.[stage] ?? STAGE_TEXT[stage], compositions: [] }),
+    takeTyped: async (stage) => r.typed?.[stage] ?? STAGE_TEXT[stage],
     newSessions: () => {
       calls.push("sessions open");
       let ids = 0;
@@ -142,7 +140,7 @@ export async function rehearse(r: Rehearsal): Promise<{ screens: Screen[]; resul
     startEarphone: (h) => {
       pressed = h.pressed;
       calls.push("earphone on");
-      return { stop: () => void calls.push("earphone off") };
+      return { ready: Promise.resolve(r.earphone ?? null), notes: () => [], stop: () => void calls.push("earphone off") };
     },
     save: (result) => (results.push(result), r.saved ?? true),
   };
@@ -161,16 +159,17 @@ export const only = (item: "A" | "B" | "C", r: Rehearsal = {}): Rehearsal => ({
 export const EVERY_SCREEN: Rehearsal[] = [
   // All three items, one after the other, all good.
   { click: (s) => (s.id === "menu" && s.buttons.at(-1)!.enter ? "quit" : undefined) },
-  only("A", { desks: [{ powerPointOpen: true }, {}], pages: (seen) => (seen({ event: "show-open" }), seen({ event: "focus-needed" }), seen({ event: "stopped", reason: "no-focus" })) }),
-  only("A", { pages: (seen) => (seen({ event: "show-open" }), seen({ event: "stage", name: "full" })), click: (s) => (s.id === "A-running" ? "stop" : undefined) }),
+  only("A", { desks: [{ powerPointOpen: true }, {}], pages: (seen) => (seen(SHOW), seen({ event: "focus-needed" }), seen({ event: "stopped", reason: "no-focus", detail: "" })) }),
+  only("A", { pages: (seen) => (seen(SHOW), seen({ event: "stage", name: "full" })), click: (s) => (s.id === "A-running" ? "stop" : undefined) }),
   only("B", {
     desks: [{ chromeOpen: false }, {}],
-    probes: [{ chromeAnswers: 0 }, { disconnects: ["none has been selected for this session"] }, new Error("Authentication required"), new Error("too slow"), {}],
+    probes: [{ chromeAnswers: 0 }, { disconnects: ["none has been selected for this session"] }, new Error("Authentication required"), new Error("You've hit your limit"), new Error("too slow"), {}],
     chromeWorks: false,
   }),
   only("A", { typed: { full: "第0行" } }),
-  only("A", { pages: (seen) => pagesWith([], seen) }),
-  only("A", { pages: (seen) => pagesWith(["com"], seen, "time") }),
+  only("A", { pages: stopsWith("no-show-window") }),
+  only("A", { pages: (seen) => pagesWith(seen, "not-moved") }),
+  only("C", { desks: [{ playing: null }, { microphone: null }, {}], earphone: "接收耳機按鍵的程式打不開" }),
   only("A", { saved: false }),
   only("B", { saved: false, chromeWorks: false }),
   only("A", { desks: [new Error("made-up failure")] }),

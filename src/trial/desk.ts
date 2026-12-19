@@ -21,14 +21,16 @@ export function appName(id: string): string {
 }
 
 export function parseDesk(json: string): Desk {
-  const d = JSON.parse(json) as Desk;
-  const names = (ids: string[]) => [...new Set(ids.map(appName))];
-  return { ...d, playing: names(d.playing), microphone: names(d.microphone) };
+  const d = JSON.parse(json) as Partial<Desk>;
+  // A check that failed gives null. That is not the same as "nothing plays".
+  const names = (ids: string[] | null | undefined) => (Array.isArray(ids) ? [...new Set(ids.map(appName))] : null);
+  return { powerPointOpen: !!d.powerPointOpen, chromeOpen: !!d.chromeOpen, output: d.output ?? "", playing: names(d.playing), microphone: names(d.microphone) };
 }
 
-export const readDesk = (script: string): Promise<Desk> =>
+/** `extra`: ["-Broken"] in a test. */
+export const readDesk = (script: string, extra: string[] = []): Promise<Desk> =>
   new Promise((resolve, reject) =>
-    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script], { encoding: "utf8", windowsHide: true, timeout: 30_000 }, (err, stdout) =>
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, ...extra], { encoding: "utf8", windowsHide: true, timeout: 10_000 }, (err, stdout) =>
       err ? reject(err) : resolve(parseDesk(stdout)),
     ),
   );

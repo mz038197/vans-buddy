@@ -1,6 +1,8 @@
 # Read-only checks before a trial of VC-329. Started by src/trial/desk.ts. THROWAWAY code.
 # Keep this file ASCII only: Windows PowerShell 5.1 reads a UTF-8 file without a BOM as ANSI.
 # It prints one JSON object. It changes nothing: no window, no key, no sound, no setting.
+# -Broken: every sound check fails, as on a computer where Windows gives no answer. For a test.
+param([switch]$Broken)
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $src = @'
@@ -55,11 +57,12 @@ function Get-Microphone {
   }
 }
 
-# A sound check that fails must not stop trial A or B. Trial C then asks the teacher.
-$playing = @(); $microphone = @(); $output = ""
+# A sound check that fails must not stop trial A or B. It gives null, and trial C then asks the teacher.
+$playing = $null; $microphone = $null; $output = $null
+if ($Broken) { function Get-Playing { throw "broken" }; function Get-Microphone { throw "broken" } }
 try { $playing = @(Get-Playing) } catch { [Console]::Error.WriteLine($_.Exception.Message) }
 try { $microphone = @(Get-Microphone) } catch { [Console]::Error.WriteLine($_.Exception.Message) }
-try { $output = [SoundOutput]::Name() } catch { [Console]::Error.WriteLine($_.Exception.Message) }
+try { if ($Broken) { throw "broken" }; $output = [SoundOutput]::Name() } catch { [Console]::Error.WriteLine($_.Exception.Message) }
 $out = @{
   powerPointOpen = [bool](Get-Process POWERPNT -ErrorAction SilentlyContinue)
   chromeOpen = [bool](Get-Process chrome -ErrorAction SilentlyContinue)

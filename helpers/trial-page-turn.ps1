@@ -2,32 +2,28 @@
 # Started by src/trial/page-turns.ts. THROWAWAY code. It does not go to main.
 # Keep this file ASCII only: Windows PowerShell 5.1 reads a UTF-8 file without a BOM as ANSI.
 #
-# It has three stages. compare: each way to turn a page, once forward and once back. full: -Plan with the first way that
-# works. other: the short -OtherPlan on the other display, when there is one and when there is time.
+# It turns the pages with the commands of PowerPoint itself (COM), so it works only with PowerPoint. It has two stages.
+# full: -Plan on the main display. other: the short -OtherPlan on another display, when there is one and when there is time.
 #
 # Arguments: -Plan "NNP..." (N = next page, P = previous page), -OtherPlan, -Window <handle of the trial window>,
-# -TextBase64, -ProbeBase64, -OtherBase64 <UTF-8 text to type in the stage full, compare, other>.
-# -CompileOnly: compile the C# and exit. -DryRun: the same steps with a fake slide show and no typing,
-# so a test touches no window, no key and no PowerPoint. -FakeWorks <ways>: the ways that turn a page in a dry run
-# (with -FakeDisplay only for com: the other ways send real messages to the fake slide show).
-# -FakeDisplay <n>: with -DryRun, the fake slide show is an invisible window that covers display n, and it asks for
-# the click. The line "click" on stdin stands for that click.
+# -TextBase64, -OtherBase64 <UTF-8 text to type in the stage full, other>, -LimitSeconds <time for everything but the closing>.
+# -CompileOnly: compile the C# and exit.
 # -FrontOnly: bring -Window to the foreground, say if it worked, and exit.
+# -DryRun: the same steps with no PowerPoint and no typing. The fake slide show is an invisible window on display
+# -FakeDisplay. Like the real one, it gives no window handle. It asks for the click: the line "click" on stdin.
+# -FakeCase no-window: no window exists. one-display: only one display. show-ends: the show closes in the stage full.
+# stuck: the pages do not move. late: no time is left for the other display.
 #
 # Output, one JSON object per line:
-#   {"event":"input-method","layout":"0404","open":1,"mode":1}   the input method of the trial window before the typing
-#   {"event":"show-open","x":960,"y":540}       a slide show runs, with its middle there (real pixels); the trial window
-#                                               takes the foreground now
-#   {"event":"target","focus":"...","children":"..."}   the windows inside the slide show
+#   {"event":"show-open","x":960,"y":540,"size":"1920x1080","main":true}   a slide show runs, with its middle there (real
+#                                               pixels). The trial window takes the foreground now
 #   {"event":"focus-needed"}                    the trial window did not get the foreground: the teacher must click it
 #   {"event":"stage","name":"full"}             the trial window has the foreground; waits for the line "go"
-#   {"event":"try","method":"com","key":"N","from":3,"to":4,"target":"...","error":"","stolen":""}
-#   {"event":"chosen","method":"com"}
 #   {"event":"turn","stage":"full","n":1,"key":"N","from":3,"to":4,"error":""}
 #   {"event":"foreground","process":"..."}      another window took the foreground
 #   {"event":"stage-end","name":"full"}         all keys are sent; waits for the line "go"
-#   {"event":"other-skipped","reason":"..."}    one-display, time, or not-moved
-#   {"event":"stopped","reason":"..."}          the teacher stopped it, or it could not go on
+#   {"event":"other-skipped","reason":"...","detail":""}   no run, or no complete run, on the other display
+#   {"event":"stopped","reason":"...","detail":""}         it could not go on. src/trial/page-turns.ts lists the reasons
 #   {"event":"done"}
 #   {"event":"presenter","was":0,"now":0,"registryWas":"0","registryNow":"0"}   the Presenter View setting before and after
 # It stops when stdin closes.
@@ -37,11 +33,10 @@ param(
   [long]$Window = 0,
   [int]$TurnEveryMs = 1500,
   [string]$OtherPlan = "",
-  [string]$ProbeBase64 = "",
   [string]$OtherBase64 = "",
-  [int]$OtherBeforeSeconds = 600,
-  [string]$FakeWorks = "com",
-  [int]$FakeDisplay = 0,
+  [int]$LimitSeconds = 80,
+  [int]$FakeDisplay = 1,
+  [ValidateSet("", "no-window", "one-display", "show-ends", "stuck", "late")][string]$FakeCase = "",
   [switch]$FrontOnly,
   [switch]$CompileOnly,
   [switch]$DryRun
@@ -51,6 +46,7 @@ $startedAt = Get-Date
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $src = @'
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -66,7 +62,6 @@ public static class PageTurnDesk {
   [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-  [DllImport("user32.dll", SetLastError=true)] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
   [DllImport("user32.dll", SetLastError=true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
   [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort vk; public ushort scan; public uint flags; public uint time; public IntPtr extra; }
   [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx; public int dy; public uint data; public uint flags; public uint time; public IntPtr extra; }
@@ -112,132 +107,90 @@ public static class PageTurnDesk {
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
   static readonly IntPtr PER_MONITOR = (IntPtr)(-4);
 
-  // The middle in real pixels. powershell.exe does not know about scaled displays: without PER_MONITOR, Windows
-  // says that a 2880x1800 display at 200% is 1440x900.
-  public static int[] Middle(long hwnd) {
+  delegate bool MonitorProc(IntPtr monitor, IntPtr dc, ref RECT r, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorProc fn, IntPtr data);
+  static List<RECT> Displays() {
+    var all = new List<RECT>();
+    EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr m, IntPtr dc, ref RECT r, IntPtr d) { all.Add(r); return true; }, IntPtr.Zero);
+    return all;
+  }
+  public static int DisplayCount() { return Displays().Count; }
+  static bool IsMain(RECT r) { return r.left == 0 && r.top == 0; } // Windows puts the main display at 0,0.
+
+  // An invisible window (no WS_VISIBLE) with the size of display n (1 = the first) and the class of a real slide show.
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct WNDCLASS { public uint style; public IntPtr proc; public int a, b; public IntPtr instance, icon, cursor, brush; public string menu, name; }
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern ushort RegisterClass(ref WNDCLASS c);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+  [DllImport("kernel32.dll", CharSet=CharSet.Ansi)] static extern IntPtr GetProcAddress(IntPtr module, string name);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr CreateWindowEx(int ex, string cls, string name, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+  [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr h);
+  static IntPtr fakeShow;
+  public static void OpenFakeShow(int n) {
+    IntPtr before = SetThreadDpiAwarenessContext(PER_MONITOR);
+    try {
+      var c = new WNDCLASS(); c.proc = GetProcAddress(GetModuleHandle("user32.dll"), "DefWindowProcW"); c.name = "screenClass"; RegisterClass(ref c);
+      RECT on = Displays()[n - 1];
+      fakeShow = CreateWindowEx(0, "screenClass", "VC-329 fake show", 0x80000000, on.left, on.top, on.right - on.left, on.bottom - on.top, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+    } finally { SetThreadDpiAwarenessContext(before); }
+  }
+  public static void CloseFakeShow() { DestroyWindow(fakeShow); }
+
+  // The window of the slide show: the only window with this class that belongs to one of the programs.
+  // SlideShowWindow.HWND is of no use: the type library marks it as restricted, so PowerShell gives an empty value
+  // and no error. 0 when there is no such window. The caller must stop then.
+  delegate bool WindowProc(IntPtr h, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumWindows(WindowProc fn, IntPtr data);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  public static long FindShow(int[] programs, bool visible) {
+    long found = 0;
+    EnumWindows(delegate(IntPtr h, IntPtr d) {
+      var name = new StringBuilder(200); GetClassName(h, name, 200);
+      uint pid; GetWindowThreadProcessId(h, out pid);
+      if (name.ToString() != "screenClass" || Array.IndexOf(programs, (int)pid) < 0 || (visible && !IsWindowVisible(h))) return true;
+      found = (long)h; return false;
+    }, IntPtr.Zero);
+    return found;
+  }
+  public static bool Exists(long show) { return show != 0 && IsWindow((IntPtr)show); }
+
+  // In real pixels: the middle x and y, the width, the height, and 1 on the main display.
+  // powershell.exe does not know about scaled displays: without PER_MONITOR, Windows says that a 2880x1800 display
+  // at 200% is 1440x900.
+  public static int[] Place(long show) {
     IntPtr before = SetThreadDpiAwarenessContext(PER_MONITOR);
     try {
       RECT r;
-      if (!GetWindowRect((IntPtr)hwnd, out r)) return null;
-      return new int[] { (r.left + r.right) / 2, (r.top + r.bottom) / 2 };
+      if (show == 0 || !GetWindowRect((IntPtr)show, out r)) throw new Exception("no-show-window");
+      int x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2;
+      RECT main = Displays().Find(IsMain);
+      return new int[] { x, y, r.right - r.left, r.bottom - r.top, Holds(main, x, y) ? 1 : 0 };
     } finally { SetThreadDpiAwarenessContext(before); }
   }
+  static bool Holds(RECT r, int x, int y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; }
 
-  delegate bool MonitorProc(IntPtr monitor, IntPtr dc, ref RECT r, IntPtr data);
-  [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorProc fn, IntPtr data);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr CreateWindowEx(int ex, string cls, string name, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
-  // An invisible window (no WS_VISIBLE) with the size of display n (1 = the first).
-  // It has a window inside, like PowerPoint: that one turns the page for an arrow key and ignores the wheel.
-  // So a rehearsal really sends the messages, on a thread that reads them.
-  delegate IntPtr WndProc(IntPtr h, uint m, IntPtr w, IntPtr l);
-  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct WNDCLASS { public uint style; public WndProc proc; public int a, b; public IntPtr instance, icon, cursor, brush; public string menu, name; }
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern ushort RegisterClass(ref WNDCLASS c);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr DefWindowProc(IntPtr h, uint m, IntPtr w, IntPtr l);
-  [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr hwnd; public uint message; public IntPtr w, l; public uint time; public int x, y; }
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetMessage(out MSG m, IntPtr h, uint min, uint max);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr DispatchMessage(ref MSG m);
-  public static volatile int FakePage = 0;
-  static readonly WndProc fakePane = delegate(IntPtr h, uint m, IntPtr w, IntPtr l) {
-    if (m == 0x100 && (int)w == 0x27) FakePage++;
-    if (m == 0x100 && (int)w == 0x25) FakePage--;
-    return DefWindowProc(h, m, w, l);
-  };
-  public static long FakeShow(int n) {
-    long made = 0;
-    var ready = new ManualResetEvent(false);
-    var t = new Thread(delegate() {
-      SetThreadDpiAwarenessContext(PER_MONITOR);
-      var c = new WNDCLASS(); c.proc = fakePane; c.name = "paneClassDC"; RegisterClass(ref c);
-      var all = new System.Collections.Generic.List<RECT>();
-      EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr m, IntPtr dc, ref RECT r, IntPtr d) { all.Add(r); return true; }, IntPtr.Zero);
-      RECT on = all[n - 1];
-      IntPtr show = CreateWindowEx(0, "STATIC", "VC-329 fake show", 0x80000000, on.left, on.top, on.right - on.left, on.bottom - on.top, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-      CreateWindowEx(0, "paneClassDC", "Slide Show", 0x40000000, 0, 0, 100, 100, show, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-      made = (long)show;
-      ready.Set();
-      // Not Application.Run: it takes the arrow keys for itself.
-      MSG msg; while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) DispatchMessage(ref msg);
-    });
-    t.IsBackground = true; t.Start(); ready.WaitOne();
-    return made;
-  }
-  // Only the thread that made a window can destroy it. WM_CLOSE makes it do that.
-  public static void EndFakeShow(long show) { IntPtr result; SendMessageTimeout((IntPtr)show, 0x10, IntPtr.Zero, IntPtr.Zero, 2, 1000, out result); }
-
-  // Move the slide show to the first other display, without giving it the foreground. "ok", "one-display" or "not-moved".
-  public static string MoveToOther(long show) {
+  // Move the slide show without giving it the foreground. toMain: to the main display. Else to the first display that
+  // does not hold the point x, y. False when the window does not go there.
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
+  public static bool MoveShow(long show, bool toMain, int x, int y) {
+    Place(show);
     IntPtr before = SetThreadDpiAwarenessContext(PER_MONITOR);
     try {
-      var all = new System.Collections.Generic.List<RECT>();
-      EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr m, IntPtr dc, ref RECT r, IntPtr d) { all.Add(r); return true; }, IntPtr.Zero);
-      if (all.Count < 2) return "one-display";
-      int[] at = Middle(show);
-      RECT to = all.Find(delegate(RECT r) { return !Holds(r, at); });
-      for (int i = 0; i < 3; i++) {
+      var all = Displays();
+      int n = all.FindIndex(delegate(RECT r) { return toMain ? IsMain(r) : !Holds(r, x, y); });
+      if (n < 0) return false;
+      RECT to = all[n];
+      for (int i = 0; i < 4; i++) {
+        RECT now;
+        if (GetWindowRect((IntPtr)show, out now) && Near(now.left, to.left) && Near(now.top, to.top) && Near(now.right, to.right) && Near(now.bottom, to.bottom)) return true;
         SetWindowPos((IntPtr)show, IntPtr.Zero, to.left, to.top, to.right - to.left, to.bottom - to.top, 0x14); // NOZORDER, NOACTIVATE
         Thread.Sleep(300);
-        RECT now; GetWindowRect((IntPtr)show, out now);
-        if (Math.Abs(now.left - to.left) < 4 && Math.Abs(now.top - to.top) < 4 && Math.Abs(now.right - to.right) < 4 && Math.Abs(now.bottom - to.bottom) < 4) return "ok";
       }
-      return "not-moved";
+      return false;
     } finally { SetThreadDpiAwarenessContext(before); }
   }
-  static bool Holds(RECT r, int[] p) { return p[0] >= r.left && p[0] < r.right && p[1] >= r.top && p[1] < r.bottom; }
-  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
-
-  // The window inside the slide show that gets the keys when the slide show is in front.
-  [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO { public int size; public int flags; public IntPtr active; public IntPtr focus; public IntPtr capture; public IntPtr menu; public IntPtr move; public IntPtr caret; public RECT caretRect; }
-  delegate bool WindowProc(IntPtr h, IntPtr data);
-  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
-  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, WindowProc fn, IntPtr data);
-  [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr h);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
-  [DllImport("user32.dll", SetLastError=true)] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
-  static IntPtr keyTarget;
-  public static string Describe(IntPtr h) {
-    if (h == IntPtr.Zero) return "";
-    var s = new StringBuilder(200); GetClassName(h, s, 200);
-    return s.ToString() + " 0x" + h.ToString("X");
-  }
-  // The input method of the trial window. "mode" bit 1: Chinese. -1: no answer.
-  [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
-  [DllImport("imm32.dll")] static extern IntPtr ImmGetDefaultIMEWnd(IntPtr h);
-  static long AskInputMethod(long what) { IntPtr result; return SendMessageTimeout(ImmGetDefaultIMEWnd(GetForegroundWindow()), 0x283, (IntPtr)what, IntPtr.Zero, 2, 300, out result) == IntPtr.Zero ? -1 : (long)result; }
-  public static string InputMethod() {
-    uint pid; long layout = (long)GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), out pid));
-    return "{\"event\":\"input-method\",\"layout\":\"" + (layout & 0xFFFF).ToString("X4") + "\",\"open\":" + AskInputMethod(5) + ",\"mode\":" + AskInputMethod(1) + "}";
-  }
-  // Call it while the slide show still has the foreground: the focus of its thread is gone later.
-  public static string[] FindTarget(long show) {
-    uint pid; var info = new GUITHREADINFO(); info.size = Marshal.SizeOf(typeof(GUITHREADINFO));
-    GetGUIThreadInfo(GetWindowThreadProcessId((IntPtr)show, out pid), ref info);
-    var children = new System.Collections.Generic.List<IntPtr>();
-    EnumChildWindows((IntPtr)show, delegate(IntPtr h, IntPtr d) { children.Add(h); return true; }, IntPtr.Zero);
-    keyTarget = IsChild((IntPtr)show, info.focus) ? info.focus : children.Find(delegate(IntPtr h) { return Describe(h).StartsWith("paneClassDC"); });
-    return new string[] { Describe(info.focus), string.Join(", ", children.ConvertAll<string>(Describe).ToArray()) };
-  }
-  public static string KeyTarget() { return Describe(keyTarget); }
-
-  // One page with a message to the window inside the slide show. It throws when Windows reports an error.
-  public static void TurnByMessage(string method, bool next, long show) {
-    if (keyTarget == IntPtr.Zero) throw new Exception("no window inside the slide show");
-    if (method == "wheel") {
-      int[] at = Middle(show);
-      long where = (at[1] & 0xFFFFL) * 65536 + (at[0] & 0xFFFFL);
-      if (!PostMessage(keyTarget, 0x20A, (IntPtr)((next ? -120L : 120L) << 16), (IntPtr)where)) throw new Exception("PostMessage failed: " + Marshal.GetLastWin32Error());
-      return;
-    }
-    // An arrow key: down and up.
-    int vk = next ? 0x27 : 0x25, scan = next ? 0x4D : 0x4B;
-    long down = 1L + scan * 65536L + (1L << 24), up = down + (1L << 30) + (1L << 31);
-    bool post = method == "key-post";
-    foreach (long l in new long[] { down, up }) {
-      uint msg = l == down ? 0x100u : 0x101u;
-      IntPtr result;
-      bool ok = post ? PostMessage(keyTarget, msg, (IntPtr)vk, (IntPtr)l) : SendMessageTimeout(keyTarget, msg, (IntPtr)vk, (IntPtr)l, 2, 1000, out result) != IntPtr.Zero;
-      if (!ok) throw new Exception((post ? "PostMessage" : "SendMessageTimeout") + " failed: " + Marshal.GetLastWin32Error());
-    }
-  }
+  static bool Near(int a, int b) { return Math.Abs(a - b) < 4; }
 
   // Windows lets a thread change the foreground when it shares the input of the foreground thread.
   public static void TakeForeground() {
@@ -308,11 +261,24 @@ function Invoke-Office([scriptblock]$call) {
   }
 }
 
-$script:app = $null; $script:deck = $null; $script:show = $null; $script:page = 0; $script:showWindow = [long]0
+$script:app = $null; $script:deck = $null; $script:show = $null; $script:settings = $null
+$script:showWindow = [long]0; $script:page = 0
+$script:presenterWas = $null # not known yet
+# What it does now. A message of PowerPoint alone does not say what went wrong.
+$script:doing = "no-powerpoint"
+
+function Test-Stop {
+  if ([PageTurnDesk]::Stop) { throw "teacher" }
+  if (((Get-Date) - $startedAt).TotalSeconds -gt $LimitSeconds) { throw "too-long" }
+}
+
+# The Presenter View setting can belong to the teacher and not only to this deck. So it is off only while a show opens.
+function Set-Presenter([int]$to) { Invoke-Office { if ([int]$script:settings.ShowPresenterView -ne $to) { $script:settings.ShowPresenterView = $to } } }
+function Read-PresenterRegistry { [string](Get-ItemProperty "HKCU:\Software\Microsoft\Office\16.0\PowerPoint\Options" -ErrorAction SilentlyContinue).UseMonMgr }
 
 function Add-Slides($deck, [int]$slides) {
   for ($i = 1; $i -le $slides; $i++) {
-    if ([PageTurnDesk]::Stop -and -not $DryRun) { throw "stopped" }
+    Test-Stop
     $slide = Invoke-Office { $deck.Slides.Add($i, 11) } # ppLayoutTitleOnly
     Invoke-Office { $slide.Shapes.Item(1).TextFrame.TextRange.Text = "$([char]0x7B2C) $i $([char]0x9801)" } | Out-Null
   }
@@ -335,13 +301,6 @@ function New-FakeDeck {
   New-Object PSObject -Property @{ Slides = $all }
 }
 
-$script:settings = $null
-$script:presenterWas = $null # not known yet
-
-# The Presenter View setting can belong to the teacher and not only to this deck. So it is off only while a show opens.
-function Set-Presenter([int]$to) { Invoke-Office { if ([int]$script:settings.ShowPresenterView -ne $to) { $script:settings.ShowPresenterView = $to } } }
-function Read-PresenterRegistry { [string](Get-ItemProperty "HKCU:\Software\Microsoft\Office\16.0\PowerPoint\Options" -ErrorAction SilentlyContinue).UseMonMgr }
-
 function Open-Deck([int]$slides) {
   if ($DryRun) {
     Add-Slides (New-FakeDeck) $slides
@@ -351,61 +310,72 @@ function Open-Deck([int]$slides) {
   $script:registryWas = Read-PresenterRegistry
   $script:app = New-Object -ComObject PowerPoint.Application
   $script:deck = Invoke-Office { $script:app.Presentations.Add(-1) }
+  $script:doing = "no-slides"
   Add-Slides $script:deck $slides
   $script:settings = Invoke-Office { $script:deck.SlideShowSettings }
   $script:presenterWas = [int](Invoke-Office { $script:settings.ShowPresenterView })
 }
 
-# One page. Returns each error, also when a later try worked. COM can be busy: try again, but only while the page is the same.
-function Invoke-Turn([string]$method, [bool]$next, [int]$from) {
-  $problems = @()
-  for ($try = 0; $try -lt 3; $try++) {
-    try { Send-Page $method $next | Out-Null; break } catch { $problems += $_.Exception.Message }
-    if ($method -ne "com") { break }
-    Start-Sleep -Milliseconds 100
-    if ((Get-Page) -ne $from) { break }
-  }
-  return ($problems -join " / ")
+# The slide show of this script: no other PowerPoint ran before it.
+function Find-Show {
+  if ($DryRun) { return [PageTurnDesk]::FindShow(@($PID), $false) }
+  $programs = @(Get-Process POWERPNT -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+  if (-not $programs.Count) { return [long]0 }
+  return [PageTurnDesk]::FindShow($programs, $true)
 }
-function Set-FakePage([int]$to) { $script:page = $to; [PageTurnDesk]::FakePage = $to }
+function Wait-Show([bool]$open) {
+  $limit = (Get-Date).AddSeconds(5)
+  do {
+    $found = [long](Find-Show)
+    if ([bool]$found -eq $open) { return $found }
+    Start-Sleep -Milliseconds 100
+  } while ((Get-Date) -lt $limit)
+  if ($open) { throw "no-show-window" } else { throw "old-show-open" }
+}
 
-# Run the slide show. $other: on the display where it does not open by itself. Returns "ok" or why it did not work.
-function Start-Show([int]$first, [bool]$other) {
+function Start-Show([int]$first) {
+  $script:showWindow = [long]0
   if ($DryRun) {
-    Set-FakePage $first
-    if (-not $FakeDisplay) { return $(if ($other) { "one-display" } else { "ok" }) }
-    if ($script:showWindow) { [PageTurnDesk]::EndFakeShow($script:showWindow) }
-    $script:showWindow = [PageTurnDesk]::FakeShow($FakeDisplay)
+    [PageTurnDesk]::CloseFakeShow()
+    if ($FakeCase -ne "no-window") { [PageTurnDesk]::OpenFakeShow($FakeDisplay) }
+    $script:page = $first
   } else {
-    if ($script:show) { Invoke-Office { $script:show.View.Exit() } | Out-Null; Start-Sleep -Milliseconds 500 }
+    if ($script:show) {
+      Invoke-Office { $script:show.View.Exit() } | Out-Null
+      # Else the window of the old show could be taken for the new one.
+      [void](Wait-Show $false)
+    }
     Set-Presenter 0
     try { $script:show = Invoke-Office { $script:settings.Run() } } finally {
       # The show is open, so an error here must not end it. Close-Show tries again.
       try { Set-Presenter $script:presenterWas } catch { [Console]::Error.WriteLine($_.Exception.Message) }
     }
     Invoke-Office { $script:show.View.GotoSlide($first) } | Out-Null
-    $script:showWindow = [long](Invoke-Office { $script:show.HWND })
-    Start-Sleep -Milliseconds 300
   }
-  $found = [PageTurnDesk]::FindTarget($script:showWindow)
-  Send-Event @{ event = "target"; focus = $found[0]; children = $found[1] }
-  if ($other) { return [PageTurnDesk]::MoveToOther($script:showWindow) }
-  return "ok"
+  $script:showWindow = Wait-Show $true
 }
-function Get-Page { if ($FakeDisplay) { return [PageTurnDesk]::FakePage }; if ($DryRun) { return $script:page }; return [int](Invoke-Office { $script:show.View.CurrentShowPosition }) }
+function Get-Page { if ($DryRun) { return $script:page }; return [int](Invoke-Office { $script:show.View.CurrentShowPosition }) }
 
-# One page with one of the ways. An error goes to Invoke-Turn.
-function Send-Page([string]$method, [bool]$next) {
-  if ($DryRun -and ($method -eq "com" -or -not $FakeDisplay)) {
-    if ($method -in $FakeWorks.Split(",")) { Set-FakePage ((Get-Page) + $(if ($next) { 1 } else { -1 })) }
-    return
+# One page. Returns each error, also when a later try worked. PowerPoint can be busy: try again, but only while the page
+# is the same.
+function Invoke-Turn([bool]$next, [int]$from) {
+  if ($DryRun) {
+    if ($FakeCase -eq "show-ends") { [PageTurnDesk]::CloseFakeShow(); throw "The object does not exist." }
+    if ($FakeCase -ne "stuck") { if ($next) { $script:page++ } else { $script:page-- } }
+    return ""
   }
-  if ($method -eq "com") { if ($next) { $script:show.View.Next() } else { $script:show.View.Previous() } }
-  else { [PageTurnDesk]::TurnByMessage($method, $next, $script:showWindow) }
+  $problems = @()
+  for ($try = 0; $try -lt 3; $try++) {
+    try { if ($next) { $script:show.View.Next() | Out-Null } else { $script:show.View.Previous() | Out-Null }; break } catch { $problems += $_.Exception.Message }
+    Start-Sleep -Milliseconds 100
+    if ((Get-Page) -ne $from) { break }
+  }
+  return ($problems -join " / ")
 }
 
 function Close-Show {
-  if ($DryRun -or -not $script:app) { return }
+  if ($DryRun) { [PageTurnDesk]::CloseFakeShow(); return }
+  if (-not $script:app) { return }
   $now = "unknown"
   try { if ($null -ne $script:presenterWas) { Set-Presenter $script:presenterWas; $now = [int](Invoke-Office { $script:settings.ShowPresenterView }) } } catch { [Console]::Error.WriteLine($_.Exception.Message) }
   # Only the trial deck. The script refuses to start when PowerPoint already runs, so Quit closes nothing else.
@@ -419,11 +389,8 @@ function Close-Show {
   Send-Event @{ event = "presenter"; was = $script:presenterWas; now = $now; registryWas = $script:registryWas; registryNow = (Read-PresenterRegistry) }
 }
 
-function Test-Stop { if ([PageTurnDesk]::Stop) { throw "stopped" } }
-
 # The trial window reads its box and shows the next screen. Then it says "go".
 function Wait-Go {
-  if ($DryRun -and -not $FakeDisplay) { return }
   $limit = (Get-Date).AddSeconds(5)
   while (-not [PageTurnDesk]::Go -and -not [PageTurnDesk]::Stop -and (Get-Date) -lt $limit) { Start-Sleep -Milliseconds 30 }
   [PageTurnDesk]::Go = $false
@@ -431,107 +398,80 @@ function Wait-Go {
 
 # Tell the trial window where the slide show is, and wait until the trial window has the foreground.
 function Wait-Front {
-  $opened = @{ event = "show-open" }
-  if ($script:showWindow) {
-    $middle = [PageTurnDesk]::Middle($script:showWindow)
-    if ($middle) { $opened.x = $middle[0]; $opened.y = $middle[1] }
-  }
+  $at = [PageTurnDesk]::Place($script:showWindow)
   [PageTurnDesk]::Clicked = $false
-  Send-Event $opened
-  if ($FakeDisplay) {
+  Send-Event @{ event = "show-open"; x = $at[0]; y = $at[1]; size = "$($at[2])x$($at[3])"; main = [bool]$at[4] }
+  $limit = (Get-Date).AddSeconds(40)
+  if ($DryRun) {
     Start-Sleep -Milliseconds 1000
     Send-Event @{ event = "focus-needed" }
-    while (-not [PageTurnDesk]::Clicked -and -not [PageTurnDesk]::Stop) { Start-Sleep -Milliseconds 50 }
+    while (-not [PageTurnDesk]::Clicked) { Test-Stop; if ((Get-Date) -gt $limit) { throw "no-focus" }; Start-Sleep -Milliseconds 50 }
+    return
   }
-  if ($DryRun) { Test-Stop; return }
   # First the trial window takes the foreground by itself. Then this helper tries. Then the teacher clicks.
   Start-Sleep -Milliseconds 1200
   for ($try = 0; $try -lt 5 -and -not [PageTurnDesk]::HasForeground(); $try++) {
     [PageTurnDesk]::TakeForeground()
     Start-Sleep -Milliseconds 400
   }
-  $limit = (Get-Date).AddSeconds(180); $asked = $false
-  while (-not [PageTurnDesk]::HasForeground() -and (Get-Date) -lt $limit) {
+  $asked = $false
+  while (-not [PageTurnDesk]::HasForeground()) {
     Test-Stop
+    if ((Get-Date) -gt $limit) { throw "no-focus" }
     if (-not $asked) { Send-Event @{ event = "focus-needed" }; $asked = $true }
     Start-Sleep -Milliseconds 200
   }
-  if (-not [PageTurnDesk]::HasForeground()) { throw "no-focus" }
   # After a click, let the hand leave the mouse.
   if ($asked) { Start-Sleep -Milliseconds 1000 }
 }
 
-function Start-Stage([string]$name, [string]$text, [int]$seconds) {
+function Invoke-Stage([string]$stage, [string]$plan, [string]$base64, [int]$waitMs) {
+  $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($base64))
   Test-Stop
-  Send-Event @{ event = "stage"; name = $name }
+  Send-Event @{ event = "stage"; name = $stage }
   Wait-Go
   Test-Stop
-  # It only reads. A rehearsal does it too, for the window that is in front then.
-  if ($name -eq "compare" -and ($FakeDisplay -or -not $DryRun)) { try { [PageTurnDesk]::Emit([PageTurnDesk]::InputMethod()) } catch { [Console]::Error.WriteLine($_.Exception.Message) } }
-  if ($DryRun) { return }
-  # In the stage compare, each try looks for a thief itself.
-  if ($name -ne "compare") { [PageTurnDesk]::StartWatching() }
-  # The text takes as long as the page turns, so every turn happens while keys arrive.
-  [PageTurnDesk]::StartTyping($text, [int]($seconds * 1000 / [Math]::Max(1, $text.Length)))
-}
-function Stop-Stage([string]$name) {
   if (-not $DryRun) {
-    $limit = (Get-Date).AddSeconds(15)
-    while (-not [PageTurnDesk]::TypingDone() -and (Get-Date) -lt $limit) { Start-Sleep -Milliseconds 100 }
-    Start-Sleep -Milliseconds 500
-    [PageTurnDesk]::StopWatching()
+    [PageTurnDesk]::StartWatching()
+    # The text takes as long as the page turns, so every turn happens while keys arrive.
+    [PageTurnDesk]::StartTyping($text, [int]($plan.Length * $waitMs / [Math]::Max(1, $text.Length)))
   }
-  Test-Stop
-  Send-Event @{ event = "stage-end"; name = $name }
-  Wait-Go
-}
-
-# Try each way one page forward and one page back. Returns the first one that works, or "".
-function Compare-Methods([int]$first, [int]$waitMs) {
-  $chosen = ""
-  foreach ($method in "com", "key-post", "key-send", "wheel") {
-    $good = $true
-    foreach ($next in $true, $false) {
-      Test-Stop
-      $from = Get-Page
-      $problem = Invoke-Turn $method $next $from
-      Start-Sleep -Milliseconds $waitMs
-      $to = Get-Page
-      $thief = $(if ($DryRun) { "" } else { [PageTurnDesk]::Thief() })
-      $target = $(if ($method -eq "com") { "SlideShowView" } elseif ($DryRun -and -not $FakeDisplay) { "fake" } else { [PageTurnDesk]::KeyTarget() })
-      Send-Event @{ event = "try"; method = $method; key = $(if ($next) { "N" } else { "P" }); from = $from; to = $to; target = $target; error = $problem; stolen = $thief }
-      if ($thief -or $to -ne $from + $(if ($next) { 1 } else { -1 })) { $good = $false }
-      if ($thief) { [PageTurnDesk]::TakeForeground(); Start-Sleep -Milliseconds 400 }
-    }
-    if ($good -and -not $chosen) { $chosen = $method }
-    # The next way starts on the same page.
-    if ((Get-Page) -ne $first) { if ($DryRun) { Set-FakePage $first } else { Invoke-Office { $script:show.View.GotoSlide($first) } | Out-Null; Start-Sleep -Milliseconds 300 } }
-  }
-  return $chosen
-}
-
-function Invoke-Plan([string]$stage, [string]$plan, [string]$method, [int]$waitMs) {
   $n = 0
   foreach ($key in $plan.ToCharArray()) {
     Test-Stop
     $n++
     $from = Get-Page
-    # A way that worked in the stage compare can still fail now. Then the page stays, and that is the result.
-    $problem = Invoke-Turn $method ($key -eq 'N') $from
+    $problem = Invoke-Turn ($key -eq 'N') $from
     Start-Sleep -Milliseconds $waitMs
     Send-Event @{ event = "turn"; stage = $stage; n = $n; key = [string]$key; from = $from; to = (Get-Page); error = $problem }
   }
+  if (-not $DryRun) {
+    $limit = (Get-Date).AddSeconds(8)
+    while (-not [PageTurnDesk]::TypingDone() -and (Get-Date) -lt $limit) { Start-Sleep -Milliseconds 100 }
+    Start-Sleep -Milliseconds 500
+    [PageTurnDesk]::StopWatching()
+  }
+  Test-Stop
+  Send-Event @{ event = "stage-end"; name = $stage }
+  Wait-Go
 }
 
-function Read-Text([string]$base64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($base64)) }
-$running = $false
+# The reason of an error, and its own words when the reason does not say it all.
+function Get-Reason($problem) {
+  $words = [string]$problem.Exception.GetBaseException().Message
+  if ($words -in "teacher", "too-long", "no-focus", "no-show-window", "old-show-open", "not-moved") { return @{ reason = $words; detail = "" } }
+  # Only a window that is really gone is a show that ended.
+  $reason = $(if ($script:doing -eq "turning" -and -not [PageTurnDesk]::Exists($script:showWindow)) { "show-ended" } elseif ($script:doing -eq "turning") { "error" } else { $script:doing })
+  return @{ reason = $reason; detail = ($words -replace '\s+', ' ') }
+}
+
 [PageTurnDesk]::WatchStdin()
 if (-not $DryRun -and (Get-Process POWERPNT -ErrorAction SilentlyContinue)) {
-  Send-Event @{ event = "stopped"; reason = "powerpoint-open" }
+  Send-Event @{ event = "stopped"; reason = "powerpoint-open"; detail = "" }
   exit 0
 }
-$compareMs = 900; $otherMs = 1000
-if ($DryRun) { $compareMs = $otherMs = $TurnEveryMs = $(if ($FakeDisplay) { 250 } else { 0 }) }
+$otherMs = 1000
+if ($DryRun) { $otherMs = $TurnEveryMs = 250 }
 try {
   $depth = 0; $low = 0; $high = 0
   foreach ($key in $Plan.ToCharArray()) {
@@ -541,38 +481,40 @@ try {
   # One spare page on each side, so a wrong extra turn shows up as a wrong page.
   $first = 2 - $low
   Open-Deck ($first + $high + 1)
-  [void](Start-Show $first $false)
+  $script:doing = "show-not-open"
+  Start-Show $first
+  $script:doing = "turning"
+  # When the show does not go to the main display, the run goes on where it is. The result says where that was.
+  [void][PageTurnDesk]::MoveShow($script:showWindow, $true, 0, 0)
   if (-not $DryRun) { [PageTurnDesk]::UseWindow($Window) }
   Wait-Front
-  $running = $true
+  Invoke-Stage "full" $Plan $TextBase64 $TurnEveryMs
 
-  Start-Stage "compare" (Read-Text $ProbeBase64) 6
-  $method = Compare-Methods $first $compareMs
-  Stop-Stage "compare"
-  Send-Event @{ event = "chosen"; method = $method }
-  if (-not $method) { throw "no-method" }
-
-  if (-not $DryRun -and -not [PageTurnDesk]::HasForeground()) { Wait-Front }
-  Start-Stage "full" (Read-Text $TextBase64) ($Plan.Length * $TurnEveryMs / 1000)
-  Invoke-Plan "full" $Plan $method $TurnEveryMs
-  Stop-Stage "full"
-
-  if ($OtherPlan) {
-    $moved = "time"
-    if (((Get-Date) - $startedAt).TotalSeconds -lt $OtherBeforeSeconds) { $moved = Start-Show $first -other $true }
-    if ($moved -ne "ok") { Send-Event @{ event = "other-skipped"; reason = $moved } }
-    else {
+  $left = $LimitSeconds - ((Get-Date) - $startedAt).TotalSeconds
+  if ([PageTurnDesk]::DisplayCount() -lt 2 -or $FakeCase -eq "one-display") { Send-Event @{ event = "other-skipped"; reason = "one-display"; detail = "" } }
+  elseif ($left -lt 20 -or $FakeCase -eq "late") { Send-Event @{ event = "other-skipped"; reason = "time"; detail = "" } }
+  else {
+    # An error here does not change what the main display showed.
+    try {
+      $old = [PageTurnDesk]::Place($script:showWindow)
+      $script:doing = "show-not-open"
+      Start-Show $first
+      $script:doing = "turning"
+      if (-not [PageTurnDesk]::MoveShow($script:showWindow, $false, $old[0], $old[1])) { throw "not-moved" }
       Wait-Front
-      Start-Stage "other" (Read-Text $OtherBase64) ($OtherPlan.Length * $otherMs / 1000)
-      Invoke-Plan "other" $OtherPlan $method $otherMs
-      Stop-Stage "other"
+      Invoke-Stage "other" $OtherPlan $OtherBase64 $otherMs
+    } catch {
+      $why = Get-Reason $_
+      if ($why.reason -eq "teacher") { throw }
+      [PageTurnDesk]::StopWatching()
+      Send-Event @{ event = "other-skipped"; reason = $why.reason; detail = $why.detail }
     }
   }
   Send-Event @{ event = "done" }
 } catch {
-  $why = $_.Exception.Message
-  [Console]::Error.WriteLine($why)
-  Send-Event @{ event = "stopped"; reason = $(if ([PageTurnDesk]::Stop) { "teacher" } elseif ($why -in "no-focus", "no-method") { $why } elseif ($running) { "show-ended" } else { "error" }) }
+  [Console]::Error.WriteLine($_.Exception.Message)
+  $why = Get-Reason $_
+  Send-Event @{ event = "stopped"; reason = $why.reason; detail = $why.detail }
 } finally {
   [PageTurnDesk]::StopWatching()
   Close-Show

@@ -27,13 +27,13 @@ export interface Screen {
   /** A very large number or word, for the countdown and for trial C. */
   huge?: string;
   progress?: { done: number; total: number };
-  /** Shows the box that trial A types into. 「plain」: the input method (輸入法) is off for the box. */
-  typing?: "input-method" | "plain";
+  /** Shows the box that trial A types into. The input method (輸入法) is off for it. */
+  typing?: boolean;
   buttons: Button[];
 }
 
 const NAMES: Record<Item, string> = { A: "投影片自動換頁", B: "兩個 Claude 一起用 Chrome", C: "AirPods 按鍵" };
-const MINUTES: Record<Item, string> = { A: "大約 1 分半鐘", B: "5 到 15 分鐘", C: "大約 4 分鐘" };
+const MINUTES: Record<Item, string> = { A: "大約 1 分鐘，最多 2 分鐘", B: "5 到 15 分鐘", C: "大約 4 分鐘" };
 const STATUS_WORDS: Record<Status, string> = { todo: "還沒做", good: "成功", bad: "沒成功，要重做" };
 const YOU = "現在換你動手";
 const AUTO = "現在不用動手";
@@ -101,6 +101,8 @@ export function chromeProblemScreen(problem: ChromeProblem): Screen {
       return todoScreen("B-extension", "Chrome 裡的 Claude 沒有連上", ["1. 在 Chrome 右上角點拼圖圖示，再點「Claude」。", "2. 看到要登入，就登入。", "3. 回來按下面的按鈕。", "還是不行，就關掉 Chrome 再打開，再按一次。"]);
     case "several-browsers":
       return todoScreen("B-several-browsers", "有好幾個 Chrome 同時連著 Claude", ["1. 關掉別台電腦的 Chrome。", "2. 這台電腦有兩個 Chrome 使用者時，只留一個。", "3. 回來按下面的按鈕。"]);
+    case "limit":
+      return todoScreen("B-limit", "Claude 的用量用完了", ["1. 打開 Claude Code，看什麼時候可以再用。", "2. 到了那個時間，再按下面的按鈕。"]);
     case "login":
       return todoScreen("B-login", "Claude Code 還沒登入", ["1. 打開你平常用的 Claude Code。", "2. 照它的畫面登入。", "3. 回來按下面的按鈕。"]);
     case "unknown":
@@ -110,10 +112,11 @@ export function chromeProblemScreen(problem: ChromeProblem): Screen {
 
 export const buddyKeyScreen = () =>
   todoScreen("C-buddy-key", "請先關掉夥伴的耳機鍵", ["夥伴會把你的按鍵搶走，所以要先關。", "1. 在夥伴的圖案上按右鍵，點「設定」。", "2. 把「用耳機鍵喚醒夥伴」的勾勾拿掉。", "3. 回來按下面的按鈕。"], "夥伴沒有開著，直接繼續");
-export const playingScreen = (apps: string[]) =>
-  todoScreen("C-playing", "請先停掉正在播的聲音", [`正在播放的是：${apps.join("、")}`, "1. 把它暫停或關掉。", "2. 回來按下面的按鈕。"], "我確定沒有聲音，直接繼續");
-export const microphoneScreen = (apps: string[]) =>
-  todoScreen("C-microphone", "有程式正在用麥克風", [`正在用的是：${apps.join("、")}`, "麥克風開著時，電腦收不到耳機的按鍵。", "1. 關掉那個程式，或結束會議。", "2. 回來按下面的按鈕。"], "我確定沒有在用，直接繼續");
+/** `apps` is null when Windows did not say. Then Vans looks. */
+export const playingScreen = (apps: string[] | null) =>
+  todoScreen("C-playing", apps ? "請先停掉正在播的聲音" : "電腦查不到有沒有聲音在播", [apps ? `正在播放的是：${apps.join("、")}` : "請你看一下：有音樂或影片在播嗎？", "1. 把它暫停或關掉。", "2. 回來按下面的按鈕。"], "我確定沒有聲音，直接繼續");
+export const microphoneScreen = (apps: string[] | null) =>
+  todoScreen("C-microphone", apps ? "有程式正在用麥克風" : "電腦查不到有沒有程式在用麥克風", [apps ? `正在用的是：${apps.join("、")}` : "請你看一下：有會議或錄音開著嗎？", "麥克風開著時，電腦收不到耳機的按鍵。", "1. 關掉那個程式，或結束會議。", "2. 回來按下面的按鈕。"], "我確定沒有在用，直接繼續");
 export const outputScreen = (name: string): Screen => ({
   id: "C-output",
   layout: "corner",
@@ -159,7 +162,7 @@ export const openingSlidesScreen = (): Screen => ({
   time: "還要大約 1 分鐘",
   big: "正在打開投影片",
   lines: ["不要碰鍵盤和滑鼠。打開以後會自己開始。"],
-  typing: "input-method",
+  typing: true,
   buttons: [STOP],
 });
 export const clickHereScreen = (): Screen => ({
@@ -170,18 +173,7 @@ export const clickHereScreen = (): Screen => ({
   time: "點了就開始",
   big: "請用滑鼠點這裡一下",
   lines: ["點完，手就離開鍵盤和滑鼠。"],
-  typing: "input-method",
-  buttons: [STOP],
-});
-export const comparingScreen = (): Screen => ({
-  id: "A-comparing",
-  layout: "slides",
-  hand: "auto",
-  strip: "不要碰鍵盤和滑鼠",
-  time: "還要大約 1 分鐘",
-  big: "正在比較換頁的方法",
-  lines: ["有些方法沒有用，所以投影片可能不動。這是正常的。"],
-  typing: "input-method",
+  typing: true,
   buttons: [STOP],
 });
 export const turningScreen = (done: number, total: number, secondsLeft: number): Screen => ({
@@ -192,7 +184,7 @@ export const turningScreen = (done: number, total: number, secondsLeft: number):
   time: `還要大約 ${secondsLeft} 秒`,
   big: `正在自己換頁：${done} / ${total}`,
   progress: { done, total },
-  typing: "plain",
+  typing: true,
   buttons: [STOP],
 });
 export const changingDisplayScreen = (): Screen => ({
@@ -203,7 +195,7 @@ export const changingDisplayScreen = (): Screen => ({
   time: "還要大約 15 秒",
   big: "接下來看另一個螢幕",
   lines: ["投影片會關掉，再打開一次。這是正常的。"],
-  typing: "plain",
+  typing: true,
   buttons: [STOP],
 });
 export const otherDisplayScreen = (done: number, total: number): Screen => ({
@@ -214,7 +206,7 @@ export const otherDisplayScreen = (done: number, total: number): Screen => ({
   time: `還要大約 ${total - done + 3} 秒`,
   big: `在另一個螢幕換頁：${done} / ${total}`,
   progress: { done, total },
-  typing: "plain",
+  typing: true,
   buttons: [STOP],
 });
 export const closingSlidesScreen = (): Screen => ({
@@ -225,7 +217,7 @@ export const closingSlidesScreen = (): Screen => ({
   time: "幾秒鐘",
   big: "換頁結束，正在關掉投影片",
   lines: ["關好以後，這裡會告訴你結果。"],
-  typing: "plain",
+  typing: true,
   buttons: [],
 });
 
@@ -241,6 +233,16 @@ export const roundScreen = (round: number, total: number): Screen => ({
   buttons: [STOP],
 });
 
+export const startingEarphoneScreen = (): Screen => ({
+  id: "C-starting",
+  layout: "full",
+  hand: "auto",
+  strip: "先不要按 AirPods",
+  time: "幾秒鐘",
+  big: "正在準備接收 AirPods 的按鍵",
+  lines: ["好了會先倒數，再請你按。"],
+  buttons: [STOP],
+});
 const PRESS_NAMES: Record<Press, string> = { single: "按一下", double: "按兩下" };
 const pressTime = (want: Press, n: number) => {
   const left = PRESSES_EACH - n + 1 + (want === "single" ? PRESSES_EACH : 0);

@@ -4,12 +4,12 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { AcpSessions } from "../trial/acp-pair";
-import { judgeChromeRounds, runChromeRounds, TestSite } from "../trial/chrome-sessions";
+import { findChromeProblem, judgeChromeRounds, runChromeRounds, TestSite } from "../trial/chrome-sessions";
 
 async function play(mode: string, opts: { limitMs?: number; stopAfter?: number; error?: string } = {}) {
   const sessions = new AcpSessions({
     command: process.execPath,
-    args: [path.join(__dirname, "trial-fake-acp.js")],
+    args: [path.join(__dirname, "..", "trial", "fake-acp.js")],
     env: { ...process.env, TRIAL_FAKE: mode, TRIAL_FAKE_ERROR: opts.error ?? "" },
     cwd: tmpdir(),
     claudeOptions: {},
@@ -73,6 +73,32 @@ for (const error of [
     assert.ok(result.lines.includes("沒有完成：0 次"));
   });
 }
+
+test("狀態和內容分開送來，或送來兩次時，同一個工具只算一次", async () => {
+  const { result } = await play("split");
+  assert.ok(result.lines.includes("斷線：10 次"), result.lines.join("\n"));
+  assert.ok(result.lines.some((l) => l.startsWith("第 1 輪 甲：navigate：Browser extension is not connected")));
+});
+
+test("開始前的檢查：沒有工具、用量用完和能用，各有自己的結果", async () => {
+  const check = async (mode: string) => {
+    const sessions = new AcpSessions({ command: process.execPath, args: [path.join(__dirname, "..", "trial", "fake-acp.js")], env: { ...process.env, TRIAL_FAKE: mode }, cwd: tmpdir(), claudeOptions: {} });
+    const problem = await findChromeProblem(sessions);
+    sessions.close();
+    return problem;
+  };
+  assert.deepEqual(await Promise.all(["no-tools", "limit", "ok"].map(check)), ["extension", "limit", null]);
+});
+
+test("測試頁沒有給分頁編號時，說不能判斷，不說用錯分頁；Claude 的話寫進結果，別的網址拿掉", () => {
+  const run = (session: "甲" | "乙", reply: string) => ({ session, round: 1, word: "w", code: "c", reply, disconnects: [], toolErrors: [], chromeAnswers: 1 });
+  const at = (session: "甲" | "乙") => ({ session, round: 1, tab: "", kind: "submit" as const, word: "w" });
+  const r = judgeChromeRounds([run("甲", "c"), run("乙", "c")], [at("甲"), at("乙")]);
+  assert.ok(r.lines.includes("用錯分頁：0 次"));
+  assert.ok(r.lines.some((l) => l.includes("沒有回報它在哪個分頁")));
+  const said = judgeChromeRounds([run("甲", "打不開 https://school.example/class?id=3")], []);
+  assert.ok(said.lines.includes("第 1 輪 甲：測試頁沒有收到暗號。Claude 說：「打不開 （網址）」"), said.lines.join("\n"));
+});
 
 test("超過時間的那一輪會停掉，算沒有完成", async () => {
   const { result } = await play("hang", { limitMs: 60 });

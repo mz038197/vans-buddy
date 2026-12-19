@@ -4,17 +4,12 @@ const typing = $("typing");
 // Chromium turns the input method (輸入法) off in a password box. #typing shows the same text, so Vans can read it.
 const plain = $("plain");
 plain.addEventListener("input", () => (typing.value = plain.value));
-/** Each text that the input method held back before it was final. */
-let compositions = [];
-typing.addEventListener("compositionstart", () => compositions.push(""));
-typing.addEventListener("compositionupdate", (e) => compositions.length && (compositions[compositions.length - 1] = e.data));
 
 /** What arrived since the last call. src/trial/app.ts calls it at the end of each stage. */
 function takeTyped() {
-  const taken = { text: typing.value, compositions };
-  compositions = [];
+  const text = plain.value;
   typing.value = plain.value = "";
-  return taken;
+  return text;
 }
 let screen = null;
 // The second click of a double click must not press a button of the next screen, for example 「停止」.
@@ -37,8 +32,7 @@ function draw(s) {
   if (s.progress) $("fill").style.width = `${(100 * s.progress.done) / s.progress.total}%`;
   $("lines").replaceChildren(...(s.lines ?? []).map((text) => Object.assign(document.createElement("p"), { textContent: text })));
   typing.hidden = !s.typing;
-  typing.readOnly = s.typing === "plain";
-  plain.hidden = s.typing !== "plain";
+  plain.hidden = !s.typing;
   focusTyping();
   // Keep the buttons while the same screen only counts, so a click is never lost.
   if (changed) $("buttons").replaceChildren(...s.buttons.map(makeButton));
@@ -65,7 +59,7 @@ window.addEventListener("keydown", (e) => {
 });
 // The keys of trial A must reach the box, also after a click on another part of the window.
 function focusTyping() {
-  if (screen?.typing) (screen.typing === "plain" ? plain : typing).focus();
+  if (screen?.typing) plain.focus();
 }
 window.addEventListener("focus", focusTyping);
 window.addEventListener("click", focusTyping);

@@ -105,7 +105,7 @@ export function judgePresses(tries: PressTry[]): TrialResult {
     item: "C",
     title: "AirPods 按一下和按兩下各 20 次",
     pass: finished ? right("single") >= PASS_AT_LEAST && right("double") >= PASS_AT_LEAST : null,
-    why: finished ? weak.map((want) => `「${NAMES[want]}」只對了 ${right(want)} 次，要 ${PASS_AT_LEAST} 次才夠`).join("；") : undefined,
+    why: finished && weak.length && !counted.some((t) => t.got.length) ? "電腦一次都沒有收到 AirPods 的按鍵" : finished ? weak.map((want) => `「${NAMES[want]}」只對了 ${right(want)} 次，要 ${PASS_AT_LEAST} 次才夠`).join("；") : undefined,
     ...(finished ? {} : { open: "沒有做完" }),
     lines: [
       ...(["single", "double"] as const).flatMap((want) => [
