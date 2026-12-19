@@ -72,7 +72,7 @@ function start() {
     setTimeout: (fn, ms) => setTimeout(fn, ms),
     clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
   };
-  const desktop = wireAgentDesktop(settings);
+  const desktop = wireAgentDesktop(settings, folder.agentDesktop);
   // The 夥伴 MCP runs in this process. Claude Code gets it at every session/new.
   let vans: McpServer | null = null;
   // ask_teacher (#7) reaches the 夥伴核心. Claude Code calls it only after buddy.start(), so `buddy` exists then.

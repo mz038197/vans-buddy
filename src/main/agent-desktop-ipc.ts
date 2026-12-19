@@ -3,9 +3,10 @@ import { app, ipcMain } from "electron";
 import { AgentDesktop, findAgentDesktop } from "./agent-desktop";
 import type { SettingsStore } from "./settings";
 
-export function wireAgentDesktop(settings: SettingsStore): AgentDesktop {
+export function wireAgentDesktop(settings: SettingsStore, home: string): AgentDesktop {
   const desktop = new AgentDesktop({
     exe: findAgentDesktop(),
+    home,
     overlay: () => settings.load().cursorOverlay,
   });
 
