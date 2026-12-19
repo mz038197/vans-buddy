@@ -1,7 +1,7 @@
 // Draws every screen of the trial window as a PNG. The windows are offscreen: nothing shows on the desktop.
 // Run: npm run build, then node_modules\electron\dist\electron.exe dist\trial\screenshots.js
 import { app, BrowserWindow, ipcMain } from "electron";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { placeWindow, WINDOW_SIZE } from "./place";
@@ -46,8 +46,10 @@ async function main() {
     const key = s.id === "menu" ? `menu-${count("good")}good-${count("bad")}bad` : /-bad$/.test(s.id) && s.lines!.some((l) => /沒有存好/.test(l)) ? `${s.id}-沒有存好` : s.id === "A-good" && s.lines![0].includes("沒有存好") ? "A-good-沒有存好" : /-bad$/.test(s.id) ? `${s.id}-${s.lines![0].replace(/^原因：|[。；「」（），\s].*$/g, "")}` : s.id;
     for (const k of new Set([key, ...(/-bad$/.test(s.id) ? [s.id] : [])])) groups.set(k, [...(groups.get(k) ?? []), s]);
   }
+  const words = JSON.parse(readFileSync(path.join(ROOT, "renderer", "trial-opening.json"), "utf8")) as Record<string, Screen>;
+  for (const s of Object.values(words)) groups.set(s.id, [s]);
   const problems: string[] = [];
-  const win = offscreen(980, 720, path.join(__dirname, "app-preload.js"));
+  const win = offscreen(980, 720, path.join(ROOT, "renderer", "trial-preload.js"));
   await win.loadFile(path.join(ROOT, "renderer", "trial.html"));
   await checkDoubleClick(win, groups.get("A-intro")![0], groups.get("A-checking")![0]);
   const pictures = new Map<string, string>();

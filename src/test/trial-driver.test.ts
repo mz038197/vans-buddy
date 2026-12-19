@@ -1,0 +1,60 @@
+// The places of trial A on displays with different scales, and the gate in front of a real run. Nothing is visible.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import { displayOf, toDesktop, toPage, type Area } from "../trial/geometry";
+import { mayRunReal } from "../trial/driver";
+import { launchPageTurns, runPageTurns } from "../trial/page-turns";
+import { placeWindow } from "../trial/place";
+
+// The computer of Vans: 2880x1800 at 200% below 1920x1080 at 100%. Real pixels.
+const DISPLAYS: Area[] = [
+  { x: -475, y: 1080, width: 2880, height: 1800 },
+  { x: 0, y: 0, width: 1920, height: 1080 },
+];
+const HELPERS = path.join(__dirname, "..", "..", "helpers");
+
+test("頁面上的按鈕換成桌面位置時，用那個螢幕的縮放比例，換回來是同一點", () => {
+  const small = { x: 478, y: 187, width: 964, height: 681 };
+  assert.deepEqual(toDesktop({ x: 78, y: 630 }, small, 1), { x: 556, y: 817 });
+  const large = { x: 80, y: 1844, width: 1768, height: 926 };
+  const at = toDesktop({ x: 78, y: 400 }, large, 2);
+  assert.deepEqual(at, { x: 236, y: 2644 });
+  assert.deepEqual(toPage(at, large, 2), { x: 78, y: 400 });
+  assert.equal(displayOf({ ...at, width: 1, height: 1 }, DISPLAYS), 0);
+});
+
+test("視窗有一部分跑到螢幕外，就不算在那個螢幕裡", () => {
+  assert.equal(displayOf({ x: 477, y: 156, width: 966, height: 713 }, DISPLAYS), 1);
+  assert.equal(displayOf({ x: 78, y: 1784, width: 1778, height: 989 }, DISPLAYS), 0);
+  assert.equal(displayOf({ x: 1000, y: 500, width: 966, height: 713 }, DISPLAYS), -1);
+});
+
+test("兩個螢幕上，三種大小的視窗都整個放得進去", () => {
+  // Scaled units, as Electron reports them.
+  for (const work of [{ x: -238, y: 1080, width: 1441, height: 852 }, { x: 0, y: 0, width: 1920, height: 1032 }])
+    for (const layout of ["full", "slides", "corner"] as const) assert.equal(displayOf(placeWindow(layout, work), [work]), 0, layout);
+});
+
+test("輔助程式回報的投影片中心是真實像素，每個螢幕都對", async () => {
+  const desk = spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(HELPERS, "trial-desk.ps1"), "-Exe", "none"], { input: '{"do":"look"}\n', encoding: "utf8", windowsHide: true });
+  const { displays } = JSON.parse(desk.stdout.trim().split(/\r?\n/)[1]) as { displays: Area[] };
+  assert.ok(displays.length >= 1, desk.stderr);
+  await Promise.all(
+    displays.map(async (d, i) => {
+      const proc = launchPageTurns(path.join(HELPERS, "trial-page-turn.ps1"), ["-DryRun", "-FakeDisplay", String(i + 1)]);
+      const events = await runPageTurns(proc, (e) => e.event === "focus-needed" && proc.stdin.end());
+      const open = events.find((e) => e.event === "show-open")!;
+      assert.deepEqual([open.x, open.y], [Math.trunc((2 * d.x + d.width) / 2), Math.trunc((2 * d.y + d.height) / 2)]);
+    }),
+  );
+});
+
+test("排練沒通過、程式改過或螢幕改過，都不可以正式測試", () => {
+  const now = { fingerprint: "a", displays: DISPLAYS };
+  assert.equal(mayRunReal({ ...now }, now), true);
+  assert.equal(mayRunReal({}, now), false);
+  assert.equal(mayRunReal({ ...now, fingerprint: "b" }, now), false);
+  assert.equal(mayRunReal({ ...now, displays: [DISPLAYS[1]] }, now), false);
+});

@@ -1,0 +1,22 @@
+{
+  "opening": {
+    "id": "opening",
+    "layout": "full",
+    "hand": "auto",
+    "strip": "現在不用動手",
+    "time": "大約 5 秒",
+    "big": "正在打開，請等一下",
+    "lines": ["打開後，這裡會自己換成選單。"],
+    "buttons": []
+  },
+  "failed": {
+    "id": "opening-failed",
+    "layout": "full",
+    "hand": "over",
+    "tone": "bad",
+    "strip": "試用沒有打開",
+    "big": "試用沒有打開，不是你的錯",
+    "lines": ["請把這個畫面拍下來，傳給凡思。"],
+    "buttons": [{ "id": "quit", "label": "關掉", "enter": true }]
+  }
+}

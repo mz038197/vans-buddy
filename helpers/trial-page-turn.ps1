@@ -6,6 +6,9 @@
 # -Window <handle of the trial window>: the text goes into its box.
 # -CompileOnly: compile the C# and exit. -DryRun: the same steps with a fake slide show and no typing,
 # so a test touches no window, no key and no PowerPoint.
+# -FakeDisplay <n>: with -DryRun, the fake slide show is an invisible window that covers display n, and it asks for
+# the click. The line "click" on stdin stands for that click.
+# -FrontOnly: bring -Window to the foreground and exit.
 #
 # Output, one JSON object per line:
 #   {"event":"show-open","x":960,"y":540}       the slide show runs, with its middle there; the trial window
@@ -23,6 +26,8 @@ param(
   [string]$TextBase64 = "",
   [long]$Window = 0,
   [int]$TurnEveryMs = 1500,
+  [int]$FakeDisplay = 0,
+  [switch]$FrontOnly,
   [switch]$CompileOnly,
   [switch]$DryRun
 )
@@ -59,11 +64,12 @@ public static class PageTurnDesk {
   static volatile bool watching = false;
   static volatile bool typingDone = false;
   public static volatile bool Stop = false;
+  public static volatile bool Clicked = false;
 
   public static void Emit(string json) { lock (outLock) { Console.Out.WriteLine(json); Console.Out.Flush(); } }
 
   public static void WatchStdin() {
-    var t = new Thread(() => { while (Console.In.ReadLine() != null) { } Stop = true; });
+    var t = new Thread(() => { string line; while ((line = Console.In.ReadLine()) != null) { if (line == "click") Clicked = true; } Stop = true; });
     t.IsBackground = true;
     t.Start();
   }
@@ -86,10 +92,32 @@ public static class PageTurnDesk {
 
   [StructLayout(LayoutKind.Sequential)] struct RECT { public int left; public int top; public int right; public int bottom; }
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+  static readonly IntPtr PER_MONITOR = (IntPtr)(-4);
+
+  // The middle in real pixels. powershell.exe does not know about scaled displays: without PER_MONITOR, Windows
+  // says that a 2880x1800 display at 200% is 1440x900.
   public static int[] Middle(long hwnd) {
-    RECT r;
-    if (!GetWindowRect((IntPtr)hwnd, out r)) return null;
-    return new int[] { (r.left + r.right) / 2, (r.top + r.bottom) / 2 };
+    IntPtr before = SetThreadDpiAwarenessContext(PER_MONITOR);
+    try {
+      RECT r;
+      if (!GetWindowRect((IntPtr)hwnd, out r)) return null;
+      return new int[] { (r.left + r.right) / 2, (r.top + r.bottom) / 2 };
+    } finally { SetThreadDpiAwarenessContext(before); }
+  }
+
+  delegate bool MonitorProc(IntPtr monitor, IntPtr dc, ref RECT r, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorProc fn, IntPtr data);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr CreateWindowEx(int ex, string cls, string name, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+  // An invisible window (no WS_VISIBLE) with the size of display n (1 = the first).
+  public static long FakeShow(int n) {
+    IntPtr before = SetThreadDpiAwarenessContext(PER_MONITOR);
+    try {
+      var all = new System.Collections.Generic.List<RECT>();
+      EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr m, IntPtr dc, ref RECT r, IntPtr d) { all.Add(r); return true; }, IntPtr.Zero);
+      RECT on = all[n - 1];
+      return (long)CreateWindowEx(0, "STATIC", "VC-329 fake show", 0x80000000, on.left, on.top, on.right - on.left, on.bottom - on.top, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+    } finally { SetThreadDpiAwarenessContext(before); }
   }
 
   // Windows lets a thread change the foreground when it shares the input of the foreground thread.
@@ -145,6 +173,15 @@ public static class PageTurnDesk {
 Add-Type -TypeDefinition $src -ReferencedAssemblies System.Windows.Forms
 if ($CompileOnly) { [PageTurnDesk]::Emit('{"event":"compiled"}'); exit 0 }
 
+if ($FrontOnly) {
+  [PageTurnDesk]::UseWindow($Window)
+  for ($try = 0; $try -lt 5 -and -not [PageTurnDesk]::HasForeground(); $try++) {
+    [PageTurnDesk]::TakeForeground()
+    Start-Sleep -Milliseconds 300
+  }
+  exit 0
+}
+
 function Send-Event($data) { [PageTurnDesk]::Emit(($data | ConvertTo-Json -Compress)) }
 
 # PowerPoint answers "busy" (RPC_E_CALL_REJECTED) for a moment now and then. Try again.
@@ -189,6 +226,7 @@ function Open-Show([int]$slides, [int]$first) {
     $script:page = $first
     Add-Slides (New-FakeDeck) $slides
     Send-Event @{ event = "slides"; titles = @($script:fakeRanges | ForEach-Object { $_.Text }) }
+    if ($FakeDisplay) { $script:showWindow = [PageTurnDesk]::FakeShow($FakeDisplay) }
     return
   }
   $script:app = New-Object -ComObject PowerPoint.Application
@@ -231,7 +269,7 @@ try {
   $noFocus = $false
   if (-not $DryRun) { [PageTurnDesk]::UseWindow($Window) }
   $opened = @{ event = "show-open" }
-  if (-not $DryRun) {
+  if ($script:showWindow) {
     $middle = [PageTurnDesk]::Middle($script:showWindow)
     if ($middle) { $opened.x = $middle[0]; $opened.y = $middle[1] }
   }
@@ -252,10 +290,15 @@ try {
     # After a click, let the hand leave the mouse.
     if ($asked -and -not $noFocus) { Start-Sleep -Milliseconds 1000 }
   }
+  if ($FakeDisplay) {
+    Start-Sleep -Milliseconds 1500
+    Send-Event @{ event = "focus-needed" }
+    while (-not [PageTurnDesk]::Clicked -and -not [PageTurnDesk]::Stop) { Start-Sleep -Milliseconds 100 }
+  }
   if (-not [PageTurnDesk]::Stop -and -not $noFocus) {
     Send-Event @{ event = "ready" }
     $running = $true
-    if ($DryRun) { $turnEveryMs = 0 } else {
+    if ($DryRun) { $turnEveryMs = $(if ($FakeDisplay) { 400 } else { 0 }) } else {
       [PageTurnDesk]::StartWatching()
       # The text takes as long as all page turns, so every turn happens while keys arrive.
       [PageTurnDesk]::StartTyping($text, [int]($Plan.Length * $turnEveryMs / [Math]::Max(1, $text.Length)))

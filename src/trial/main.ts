@@ -1,4 +1,4 @@
-// The commands of trial D of VC-329: d1 and d2 (lectures). Trials A, B and C have a window: src/trial/app.ts.
+// The commands of trial D of VC-329: d1 and d2 (lectures). Trials A, B and C have a window: helpers/trial-open.js.
 // THROWAWAY code. The steps for the teacher are in docs/trial/VC-329-steps.md.
 import { mkdirSync } from "node:fs";
 import path from "node:path";

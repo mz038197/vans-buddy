@@ -1,0 +1,388 @@
+// Runs trial A from the launcher to the result, and checks every step. THROWAWAY code for VC-329.
+//
+//   node dist/trial/driver.js rehearse            an invisible window, a fake slide show, once on each display
+//   node dist/trial/driver.js real --vans-agreed  the real desktop: PowerPoint, mouse and keys. Vans must agree each time.
+//
+// Both use the same steps. They differ only in the launcher argument, in who clicks, and in the pictures.
+// 「real」 refuses to start when the last rehearsal had an error, or when a file of the trial changed after it.
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import { displayOf, toDesktop, toPage, type Area, type Point } from "./geometry";
+import { PAGE_PLAN, TYPING_TEXT } from "./page-turns";
+import { trialFolder } from "./result";
+
+const ROOT = path.join(__dirname, "..", "..");
+const EXE = path.join(ROOT, "node_modules", "electron", "dist", "electron.exe");
+const LAUNCHER = path.join(ROOT, "開始試用.vbs");
+const PASSED = path.join(trialFolder(), "rehearsal", "passed.json");
+/** From the open window to the end. The rest of the 3 minutes is for closing. */
+const LIMIT_MS = 150_000;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** All files that a run uses. A change after the rehearsal makes the rehearsal worthless. */
+function fingerprint(): string {
+  const hash = createHash("sha256");
+  const files = ["helpers", "renderer", "src/trial"].flatMap((d) => readdirSync(path.join(ROOT, d)).filter((f) => d === "src/trial" || f.startsWith("trial")).map((f) => path.join(ROOT, d, f)));
+  for (const f of [LAUNCHER, ...files].sort()) hash.update(f).update(readFileSync(f));
+  return hash.digest("hex");
+}
+
+interface Rehearsed { fingerprint: string; displays: Area[] }
+/** Only after a good rehearsal of exactly this program on exactly these displays. */
+export const mayRunReal = (passed: Partial<Rehearsed>, now: Rehearsed): boolean =>
+  passed.fingerprint === now.fingerprint && JSON.stringify(passed.displays) === JSON.stringify(now.displays);
+
+interface Look { displays: Area[]; trial: Area | null; client: Area | null; show: Area | null; trialAboveShow: boolean | null; foreground: string }
+
+/** helpers/trial-desk.ps1 */
+class Desk {
+  private readonly proc;
+  private readonly waiting: ((line: string) => void)[] = [];
+  private readonly ready: Promise<string>;
+
+  constructor(real: boolean) {
+    this.proc = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", path.join(ROOT, "helpers", "trial-desk.ps1"), "-Exe", EXE, ...(real ? ["-Real"] : [])], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+    this.ready = new Promise((r) => this.waiting.push(r));
+    createInterface({ input: this.proc.stdout }).on("line", (line) => this.waiting.shift()?.(line));
+    this.proc.on("close", () => this.waiting.splice(0).forEach((w) => w('{"error":"the desk helper ended"}')));
+  }
+
+  async ask<T>(command: object): Promise<T> {
+    await this.ready;
+    const line = await new Promise<string>((r) => {
+      this.waiting.push(r);
+      this.proc.stdin.write(`${JSON.stringify(command)}\n`);
+    });
+    const answer = JSON.parse(line) as T & { error?: string };
+    if (answer.error) throw new Error(answer.error);
+    return answer;
+  }
+  look = () => this.ask<Look>({ do: "look" });
+  end = () => void this.proc.stdin.end();
+}
+
+interface PageState { id: string; hand: string; strip: string; time: string; big: string; lines: string[]; buttons: { name: string; x: number; y: number }[]; middle: Point; scale: number; width: number; height: number; typed: string }
+
+/** The page of the trial window, through the DevTools port. Names and places come from the page, not from colours. */
+class Page {
+  private constructor(private readonly socket: WebSocket) {}
+  private next = 0;
+
+  static async open(port: number, until: number): Promise<Page> {
+    for (;;) {
+      try {
+        const targets = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()) as { type: string; url: string; webSocketDebuggerUrl: string }[];
+        const target = targets.find((t) => t.type === "page" && t.url.endsWith("/renderer/trial.html"));
+        if (target) {
+          const socket = new WebSocket(target.webSocketDebuggerUrl);
+          await new Promise((done, fail) => {
+            socket.onopen = done;
+            socket.onerror = fail;
+          });
+          const page = new Page(socket);
+          if (await page.run<boolean>("document.readyState === 'complete' && !!document.body.dataset.screen")) return page;
+          page.close();
+        }
+      } catch {
+        // Not open yet.
+      }
+      if (Date.now() > until) throw new Error("試用視窗沒有打開");
+      await sleep(50);
+    }
+  }
+
+  send<T>(method: string, params: object = {}): Promise<T> {
+    if (this.socket.readyState !== WebSocket.OPEN) return Promise.reject(new Error("試用視窗關掉了"));
+    const id = ++this.next;
+    return new Promise((resolve, reject) => {
+      const end = (fn: () => void) => {
+        clearTimeout(timer);
+        this.socket.removeEventListener("message", onMessage);
+        this.socket.removeEventListener("close", onClose);
+        fn();
+      };
+      const timer = setTimeout(() => end(() => reject(new Error(`${method}: no answer`))), 5000);
+      const onMessage = (e: MessageEvent) => {
+        const m = JSON.parse(String(e.data)) as { id?: number; result: T; error?: { message: string } };
+        if (m.id === id) end(() => (m.error ? reject(new Error(m.error.message)) : resolve(m.result)));
+      };
+      const onClose = () => end(() => reject(new Error("試用視窗關掉了")));
+      this.socket.addEventListener("message", onMessage);
+      this.socket.addEventListener("close", onClose);
+      this.socket.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  async run<T>(expression: string): Promise<T> {
+    const r = await this.send<{ result: { value: T }; exceptionDetails?: { text: string; exception?: { description?: string } } }>("Runtime.evaluate", { expression, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+    return r.result.value;
+  }
+
+  state = () =>
+    this.run<PageState>(`(() => {
+      const text = (s) => document.querySelector(s).textContent;
+      const middle = (el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+      return { id: document.body.dataset.screen ?? "", hand: document.body.dataset.hand ?? "", strip: text("#hand"), time: text("#time"), big: text("#big"),
+        lines: [...document.querySelectorAll("#lines p")].map((p) => p.textContent),
+        buttons: [...document.querySelectorAll("#buttons button")].map((b) => ({ name: b.firstChild.textContent, ...middle(b) })),
+        middle: middle(document.querySelector("#big")), scale: devicePixelRatio, width: innerWidth, height: innerHeight, typed: document.querySelector("#typing").value };
+    })()`);
+
+  close = () => this.socket.close();
+}
+
+class Wrong extends Error {}
+
+class Run {
+  readonly steps: { ok: boolean; what: string; detail: string }[] = [];
+  readonly foregrounds: string[] = [];
+  private readonly startedAt = Date.now();
+  private deadline = Infinity;
+  private shots = 0;
+  private page!: Page;
+
+  constructor(private readonly desk: Desk, private readonly port: number, private readonly rehearse: number, private readonly out: string) {}
+
+  private check(ok: boolean, what: string, detail = ""): void {
+    this.steps.push({ ok, what, detail });
+    console.log(`${ok ? "對" : "錯"}  ${((Date.now() - this.startedAt) / 1000).toFixed(1).padStart(5)} 秒  ${what}${detail ? `（${detail}）` : ""}`);
+    if (!ok) throw new Wrong(what);
+  }
+
+  /** A note about the real desktop that does not stop the run. */
+  private note(ok: boolean, what: string, detail = ""): void {
+    this.steps.push({ ok, what, detail });
+    console.log(`${ok ? "對" : "錯"}  ${((Date.now() - this.startedAt) / 1000).toFixed(1).padStart(5)} 秒  ${what}${detail ? `（${detail}）` : ""}`);
+  }
+
+  private async look(): Promise<Look> {
+    const look = await this.desk.look();
+    if (this.foregrounds.at(-1) !== look.foreground) {
+      this.foregrounds.push(look.foreground);
+      if (!this.rehearse) console.log(`    ${((Date.now() - this.startedAt) / 1000).toFixed(1).padStart(5)} 秒  前景：${look.foreground}`);
+    }
+    return look;
+  }
+
+  private async shot(name: string): Promise<void> {
+    if (this.rehearse) return; // Windows draws nothing for an invisible window. src/trial/screenshots.ts shows the screens.
+    const file = path.join(this.out, `${String(++this.shots).padStart(2, "0")}-${name}`);
+    try {
+      await this.desk.ask({ do: "shot", path: file });
+    } catch (err) {
+      this.note(false, `截圖 ${name}`, (err as Error).message);
+    }
+  }
+
+  /** Wait until one of the screens shows. Any other end is an error. */
+  private async until(what: string, ids: string[], seconds: number): Promise<PageState> {
+    const end = Math.min(Date.now() + seconds * 1000, this.deadline);
+    for (;;) {
+      const now = await this.page.state();
+      if (ids.includes(now.id)) {
+        this.check(true, what, now.big);
+        return now;
+      }
+      if (Date.now() > end) this.check(false, what, `畫面停在 ${now.id}「${now.big}」`);
+      if (!this.rehearse) await this.look();
+      await sleep(60);
+    }
+  }
+
+  /** The window must be whole on one display, and the page must have the scale of that display. */
+  private async place(where: string, withShow = false): Promise<Look> {
+    let look = await this.look();
+    let now = await this.page.state();
+    const good = () => !!look.trial && !!look.client && displayOf(look.trial, look.displays) >= 0 && Math.abs(look.client.width - now.width * now.scale) <= 2 && (!withShow || (!!look.show && displayOf(look.trial, look.displays) === displayOf(look.show, look.displays)));
+    // The window needs a moment after a move to another display.
+    for (let i = 0; i < 12 && !good(); i++) {
+      await sleep(100);
+      [look, now] = [await this.look(), await this.page.state()];
+    }
+    const at = look.trial ? `第 ${displayOf(look.trial, look.displays) + 1} 個螢幕，${look.trial.x},${look.trial.y} ${look.trial.width}x${look.trial.height}，縮放 ${now.scale * 100}%` : "找不到視窗";
+    this.check(good(), `${where}：${withShow ? "提示和投影片在同一個螢幕，而且" : ""}視窗整個在畫面裡`, withShow && look.show ? `${at}；投影片在第 ${displayOf(look.show, look.displays) + 1} 個螢幕` : at);
+    if (withShow && !this.rehearse) this.check(look.trialAboveShow === true, `${where}：小視窗在投影片前面`);
+    return look;
+  }
+
+  /** Click a point of the page. `expect`: the name of the button, or null for the whole window. */
+  private async click(css: Point, expect: string | null): Promise<void> {
+    const look = await this.look();
+    const { scale } = await this.page.state();
+    const at = toDesktop(css, look.client!, scale);
+    // Go back from the desktop point to the page, and ask the page what is there.
+    const back = toPage(at, look.client!, scale);
+    const hit = await this.page.run<string | null>(`document.elementFromPoint(${back.x}, ${back.y})?.closest("button")?.firstChild.textContent ?? null`);
+    this.check(hit === expect && displayOf({ ...at, width: 1, height: 1 }, look.displays) >= 0, expect ? `要點的位置就是「${expect}」` : "要點的位置在黃底視窗上", `${at.x},${at.y}`);
+    if (!this.rehearse) return this.check((await this.desk.ask<{ ok: boolean }>({ do: "click", ...at })).ok, "滑鼠點在試用視窗上");
+    for (const type of ["mousePressed", "mouseReleased"]) await this.page.send("Input.dispatchMouseEvent", { type, x: back.x, y: back.y, button: "left", clickCount: 1 });
+  }
+
+  /** Press one button, once, and wait for the next screen. */
+  private async press(name: string, next: string[]): Promise<PageState> {
+    const before = await this.page.state();
+    const button = before.buttons.find((b) => b.name.startsWith(name));
+    if (!button) this.check(false, `找到按鈕「${name}」`, before.buttons.map((b) => b.name).join("、"));
+    // The page ignores clicks for 500 ms after a change of the screen.
+    await sleep(700);
+    await this.click(button!, button!.name);
+    return this.until(`按了「${button!.name}」，畫面換了`, next, 4);
+  }
+
+  private async closed(seconds: number): Promise<{ powerPoint: number; trial: number }> {
+    const end = Date.now() + seconds * 1000;
+    for (;;) {
+      const left = await this.desk.ask<{ powerPoint: number; trial: number }>({ do: "left" });
+      if ((!left.trial && (this.rehearse || !left.powerPoint)) || Date.now() > end) return left;
+      await sleep(200);
+    }
+  }
+
+  async play(): Promise<void> {
+    const results = path.join(trialFolder(), ...(this.rehearse ? ["rehearsal"] : []), "results");
+    const old = new Set(readdirSync(results, { withFileTypes: true }).map((f) => f.name));
+    spawn("wscript.exe", [LAUNCHER, ...(this.rehearse ? [`--rehearse=${this.rehearse}`] : [])], { env: { ...process.env, TRIAL_PORT: String(this.port) }, stdio: "ignore" });
+    this.page = await Page.open(this.port, Date.now() + 30_000);
+    this.deadline = Date.now() + LIMIT_MS;
+    await this.until("「正在打開」的畫面出現", ["opening"], 2);
+    await this.place("正在打開");
+    await this.shot("opening");
+    await this.until("選單出現", ["menu"], 40);
+    const menu = await this.place("選單");
+    if (!this.rehearse) this.note(menu.foreground === "trial", "選單打開時在最前面，而且鍵盤在它上面", `前景：${menu.foreground}`);
+    await this.shot("menu");
+
+    await this.press("A", ["A-intro"]);
+    await this.shot("A-intro");
+    await this.press("開始", ["A-checking", "A-countdown"]);
+    await this.until("倒數出現", ["A-countdown"], 20);
+    await this.shot("A-countdown");
+    await this.until("說正在打開投影片", ["A-opening"], 10);
+
+    const first = await this.until(this.rehearse ? "黃底提示出現" : "拿到前景，或黃底提示出現", this.rehearse ? ["A-click-here"] : ["A-click-here", "A-running"], 40);
+    await this.place(first.id === "A-running" ? "進行中" : "黃底提示", true);
+    await this.shot(first.id);
+    if (first.id === "A-click-here") {
+      this.check(/點這裡/.test(first.big) && first.hand === "you", "黃底提示說要點哪裡", first.big);
+      await sleep(700);
+      await this.click(first.middle, null);
+      await this.until("點了黃底提示，就開始換頁", ["A-running"], 6);
+      await this.place("進行中", true);
+    } else this.note(true, "不用點，小視窗自己拿到前景");
+    await sleep(3000);
+    await this.shot("A-running");
+
+    const end = await this.until("A 結束", ["A-good", "A-bad"], 70);
+    const pages = end.id === "A-good";
+    await this.shot(end.id);
+    const file = readdirSync(results).find((f) => !old.has(f));
+    const saved = file ? readFileSync(path.join(results, file), "utf8") : "";
+    for (const line of saved.split("\n").filter((l) => l.startsWith("- "))) console.log(`      結果檔 ${line}`);
+    this.note(saved.includes(`換頁：${PAGE_PLAN.length}/${PAGE_PLAN.length} 次正確`), `換頁 ${PAGE_PLAN.length} 次都對`);
+    this.note(end.typed === TYPING_TEXT, `${TYPING_TEXT.length} 個字都打進去`, `收到 ${end.typed.length} 個字`);
+    this.note(saved.includes("前景視窗被搶走 0 次"), "沒有別的視窗跳到前面");
+    this.note(pages, "結果畫面說「成功」", end.lines[0]);
+    await this.place("結果");
+
+    await this.press("先休息", ["menu"]);
+    await sleep(700);
+    const quit = (await this.page.state()).buttons.find((b) => b.name === "關掉")!;
+    await this.click(quit, "關掉");
+    const left = await this.closed(15);
+    this.check(left.trial === 0, "按了「關掉」，試用視窗和程式都關了");
+    if (!this.rehearse) this.check(left.powerPoint === 0, "PowerPoint 關好了");
+  }
+
+  /** Press 「停止」 when there is one, and close what is left. */
+  async clean(): Promise<void> {
+    try {
+      const now = await this.page.state();
+      const stop = now.buttons.find((b) => b.name === "停止");
+      if (stop) {
+        await this.click(stop, "停止");
+        await this.until("按了「停止」", ["A-bad", "menu"], 12);
+      }
+    } catch {
+      // The window is gone or does not answer. The desk closes the rest.
+    }
+    // In a rehearsal the window is invisible, so nobody can close it.
+    if (this.rehearse) await this.page?.send("Page.close").catch(() => {});
+    else await this.desk.ask({ do: "clean" });
+    const left = await this.closed(15);
+    this.note(left.trial === 0 && (!!this.rehearse || left.powerPoint === 0), "畫面還給 Vans：沒有留下視窗", `試用程式 ${left.trial}，PowerPoint ${this.rehearse ? "沒有用到" : left.powerPoint}`);
+  }
+}
+
+async function once(rehearse: number): Promise<boolean> {
+  const out = path.join(trialFolder(), "screens-real", new Date().toISOString().replace(/[:.]/g, "-"));
+  if (!rehearse) mkdirSync(out, { recursive: true });
+  mkdirSync(path.join(trialFolder(), ...(rehearse ? ["rehearsal"] : []), "results"), { recursive: true });
+  const desk = new Desk(!rehearse);
+  const run = new Run(desk, 9300 + Math.floor(Math.random() * 600), rehearse, out);
+  try {
+    const left = await desk.ask<{ powerPoint: number; trial: number }>({ do: "left" });
+    if (left.trial) throw new Error("試用程式還開著，所以沒有開始");
+    if (!rehearse && left.powerPoint) throw new Error("PowerPoint 開著，所以沒有開始");
+    try {
+      await run.play();
+    } catch (err) {
+      if (!(err instanceof Wrong)) {
+        run.steps.push({ ok: false, what: (err as Error).message, detail: "" });
+        console.log(`錯  ${(err as Error).message}`);
+      }
+    }
+    await run.clean();
+  } catch (err) {
+    console.log(`錯  ${(err as Error).message}`);
+    return false;
+  } finally {
+    desk.end();
+  }
+  const bad = run.steps.filter((s) => !s.ok);
+  console.log(`${bad.length ? "錯" : "對"}：${run.steps.length - bad.length}/${run.steps.length} 步正確${rehearse ? "" : `。截圖：${out}`}`);
+  if (!rehearse) writeFileSync(path.join(out, "steps.json"), JSON.stringify({ steps: run.steps, foregrounds: run.foregrounds }, null, 1));
+  return !bad.length;
+}
+
+async function main(): Promise<number> {
+  const [mode, agreed] = process.argv.slice(2);
+  if (mode === "rehearse") {
+    rmSync(PASSED, { force: true });
+    const desk = new Desk(false);
+    const { displays } = await desk.look();
+    desk.end();
+    const before = fingerprint();
+    let ok = true;
+    for (let n = 1; n <= displays.length; n++) {
+      console.log(`\n== 排練：假的投影片在第 ${n} 個螢幕（${displays[n - 1].width}x${displays[n - 1].height}）`);
+      ok = (await once(n)) && ok;
+    }
+    if (ok) writeFileSync(PASSED, JSON.stringify({ fingerprint: before, displays }));
+    console.log(ok ? "\n對：排練全部正確，可以進行正式測試" : "\n錯：排練有錯，不可以進行正式測試");
+    return ok ? 0 : 1;
+  }
+  if (mode === "real" && agreed === "--vans-agreed") {
+    let passed: Partial<Rehearsed> = {};
+    try {
+      passed = JSON.parse(readFileSync(PASSED, "utf8"));
+    } catch {
+      // No rehearsal passed.
+    }
+    const desk = new Desk(false);
+    const { displays } = await desk.look();
+    desk.end();
+    if (!mayRunReal(passed, { fingerprint: fingerprint(), displays })) {
+      console.log("錯：排練沒有通過，或程式、螢幕在排練後改過。先跑 rehearse。沒有動畫面。");
+      return 2;
+    }
+    return (await once(0)) ? 0 : 1;
+  }
+  console.log("用法：node dist/trial/driver.js rehearse，或 real --vans-agreed（Vans 每一次都要先同意）");
+  return 2;
+}
+
+if (require.main === module) void main().then((code) => process.exit(code));

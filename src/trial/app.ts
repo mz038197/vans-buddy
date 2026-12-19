@@ -1,7 +1,6 @@
-// The trial window of VC-329, for trials A, B and C. 「開始試用.vbs」 starts it. THROWAWAY code.
+// The trial window of VC-329, for trials A, B and C. helpers/trial-open.js opens the window and calls start(). THROWAWAY code.
 // It runs apart from the 夥伴: its own process, its own folder (~/.vansbuddy-trial), and it only reads one setting.
-// --check: load everything, open no window, and end. It checks the launcher by hand without touching the desktop.
-import { app, BrowserWindow, ipcMain, screen as displays } from "electron";
+import { app, ipcMain, screen as displays, type BrowserWindow } from "electron";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -12,26 +11,16 @@ import { CHROME_OPTIONS } from "../main/permission-settings";
 import { AcpSessions } from "./acp-pair";
 import { readBuddyEarphoneKey, readDesk } from "./desk";
 import { TrialFlow } from "./flow";
-import { launchPageTurns, runPageTurns } from "./page-turns";
+import { launchPageTurns, runPageTurns, TYPING_TEXT } from "./page-turns";
 import { placeWindow } from "./place";
-import { saveResult, trialFolder } from "./result";
+import { saveResult } from "./result";
 import type { Screen } from "./screens";
 
 const ROOT = path.join(__dirname, "..", "..");
 const helper = (name: string) => path.join(ROOT, "helpers", name);
-const DATA = trialFolder();
 
-mkdirSync(path.join(DATA, "electron"), { recursive: true });
-app.setPath("userData", path.join(DATA, "electron"));
-
-if (process.argv.includes("--check")) {
-  console.log("trial ok");
-  app.exit(0);
-} else if (!app.requestSingleInstanceLock()) app.quit();
-else void app.whenReady().then(start);
-
-function newSessions(): AcpSessions {
-  const cwd = path.join(DATA, "workspace");
+function newSessions(data: string): AcpSessions {
+  const cwd = path.join(data, "workspace");
   mkdirSync(cwd, { recursive: true });
   const adapter = path.dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json"));
   return new AcpSessions({
@@ -44,24 +33,34 @@ function newSessions(): AcpSessions {
   });
 }
 
-async function start() {
-  const win = new BrowserWindow({
-    show: false,
-    title: "夥伴試用",
-    autoHideMenuBar: true,
-    maximizable: false,
-    webPreferences: { preload: path.join(__dirname, "app-preload.js"), contextIsolation: true, sandbox: true },
-  });
-  // Above the slide show and above Chrome, so the words are always where Vans can see them.
-  win.setAlwaysOnTop(true, "screen-saver");
-  // The page puts the cursor in the typing box when it has the focus.
-  win.on("focus", () => win.webContents.focus());
-  app.on("second-instance", () => {
-    win.show();
-    win.focus();
-  });
-  await win.loadFile(path.join(ROOT, "renderer", "trial.html"));
+/** The fake slide show has no real keys and no real foreground. This stands for both, without a key or a mouse of the desktop. */
+async function rehearseInput(win: BrowserWindow, event: string, clicked: () => void) {
+  if (event === "focus-needed") {
+    await win.webContents.executeJavaScript(`new Promise((done) => addEventListener("mousedown", () => done(1), { once: true }))`);
+    clicked();
+  } else if (event === "ready") {
+    for (const c of TYPING_TEXT) {
+      await win.webContents.insertText(c);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+}
 
+/** `data`: the folder for the files. `rehearse`: 0, or the display of the fake slide show; the window stays invisible then. */
+export async function start(win: BrowserWindow, data: string, rehearse: number): Promise<void> {
+  const toFront = () => {
+    if (rehearse) return;
+    win.moveTop();
+    win.focus();
+  };
+  /** When the window goes to a display with another scale, Windows resizes it once more. So set it until it stays. */
+  const move = (to: Electron.Rectangle) => {
+    for (let i = 0; i < 3; i++) {
+      win.setBounds(to);
+      const now = win.getBounds();
+      if (now.x === to.x && now.y === to.y && now.width === to.width && now.height === to.height) return;
+    }
+  };
   let layout = "";
   /** Where the window was before it moved onto the slide show. */
   let home = win.getBounds();
@@ -80,29 +79,33 @@ async function start() {
         if (s.layout === "slides") home = win.getBounds();
         const near = layout === "slides" ? home : win.getBounds();
         layout = s.layout;
-        win.setBounds(placeWindow(s.layout, displays.getDisplayMatching(near).workArea));
+        move(placeWindow(s.layout, displays.getDisplayMatching(near).workArea));
       }
       win.webContents.send("trial:screen", s);
-      if (!win.isVisible()) win.show();
       // Vans must act here: come to the front. During trial A the helper decides that.
-      if (s.hand !== "auto" && s.layout !== "slides") win.focus();
+      if (s.hand !== "auto" && s.layout !== "slides" && !rehearse) win.focus();
     },
-    desk: () => readDesk(helper("trial-checks.ps1")),
+    // Another PowerPoint does not disturb a rehearsal.
+    desk: async () => ({ ...(await readDesk(helper("trial-checks.ps1"))), ...(rehearse ? { powerPointOpen: false } : {}) }),
     buddyEarphoneKey: () => readBuddyEarphoneKey(buddyFolderPaths(homedir()).root),
     startPages: (seen) => {
-      const proc = launchPageTurns(helper("trial-page-turn.ps1"), ["-Window", String(win.getNativeWindowHandle().readBigInt64LE())]);
-      const done = runPageTurns(proc, seen);
+      const window = ["-Window", String(win.getNativeWindowHandle().readBigInt64LE())];
+      const proc = launchPageTurns(helper("trial-page-turn.ps1"), rehearse ? ["-DryRun", "-FakeDisplay", String(rehearse)] : window);
+      const done = runPageTurns(proc, (e) => {
+        seen(e);
+        if (rehearse) void rehearseInput(win, e.event, () => proc.stdin.write("click\n"));
+      });
       slides = done;
       return { done, stop: () => void proc.stdin.end() };
     },
     takeForeground: (at) => {
       // The slide show can be on another display, for example the projector.
-      if (at) win.setBounds(placeWindow("slides", displays.getDisplayNearestPoint(displays.screenToDipPoint(at)).workArea));
-      win.moveTop();
-      win.focus();
+      // `at` is in real pixels. Electron knows the scale of each display.
+      if (at) move(placeWindow("slides", displays.getDisplayNearestPoint(displays.screenToDipPoint(at)).workArea));
+      toFront();
     },
     typed: () => win.webContents.executeJavaScript(`document.querySelector("#typing").value`) as Promise<string>,
-    newSessions,
+    newSessions: () => newSessions(data),
     startEarphone: ({ pressed, lost }) => {
       const source = new EarphoneKeySource(launchHelper(helper("earphone-key.ps1")), {
         pressed: () => pressed("single"),
@@ -115,11 +118,11 @@ async function start() {
     save: (result) => {
       const at = new Date();
       try {
-        saveResult(DATA, result, at);
+        saveResult(data, result, at);
         return true;
       } catch (err) {
         try {
-          appendFileSync(path.join(DATA, "trial.log"), `${at.toISOString()} result not saved: ${(err as Error).message}\n`);
+          appendFileSync(path.join(data, "trial.log"), `${at.toISOString()} result not saved: ${(err as Error).message}\n`);
         } catch {
           // The same folder can refuse the log too. The end screen tells Vans what to do.
         }
