@@ -6,7 +6,8 @@
 #   {"do":"clean"}                     close what the trial left open (needs -Real)
 #   {"do":"left"}                      how many processes of PowerPoint and of the trial run
 #   {"do":"arm"}                       the run starts now. From here on, with -Real, it closes the trial when stdin
-#                                      ends without "clean", and after 160 seconds, also when the driver is gone.
+#                                      ends without "clean". After 160 seconds it asks the window to close,
+#                                      also when this program is stuck in a call.
 # Without -Real it only reads, and it also finds invisible windows.
 param([Parameter(Mandatory)][string]$Exe, [switch]$Real)
 $ErrorActionPreference = "Stop"
@@ -135,7 +136,6 @@ public static class TrialDesk {
   }
 
   public static void CloseTrial() { IntPtr h = Find(IsTrial); if (real && h != IntPtr.Zero) PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }
-  public static bool TrialOpen() { return Find(IsTrial) != IntPtr.Zero; }
   public static void MouseBack() { if (real) SetCursorPos(mouse.x, mouse.y); }
 }
 '@
@@ -146,8 +146,8 @@ function Wait-Until([scriptblock]$ok, [int]$seconds) { $end = (Get-Date).AddSeco
 
 # The trial closes its slides itself. This is for when it did not. It closes only the deck of the trial.
 function Close-Rest {
-  [TrialDesk]::CloseTrial()
-  Wait-Until { -not [TrialDesk]::TrialOpen() -and -not (Get-Process POWERPNT -ErrorAction SilentlyContinue) } 28
+  # Ask again and again: the window can still be on its way.
+  Wait-Until { [TrialDesk]::CloseTrial(); -not (Get-Trial).Count -and -not (Get-Process POWERPNT -ErrorAction SilentlyContinue) } 28
   if (Get-Process POWERPNT -ErrorAction SilentlyContinue) {
     try {
       $office = [Runtime.InteropServices.Marshal]::GetActiveObject("PowerPoint.Application")
@@ -178,4 +178,5 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     }
   } catch { @{ error = $_.Exception.Message } | ConvertTo-Json -Compress }
 }
-if ($armed) { Close-Rest }
+# The driver is gone. It can have started the launcher a moment ago.
+if ($armed) { Wait-Until { (Get-Trial).Count } 8; Close-Rest }

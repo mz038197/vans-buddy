@@ -21,6 +21,8 @@ const LAUNCHER = path.join(ROOT, "開始試用.vbs");
 const PASSED = path.join(trialFolder(), "rehearsal", "passed.json");
 /** From the open window to the end. The rest of the 3 minutes is for closing. */
 const LIMIT_MS = 110_000;
+/** When this program hangs, the cleanup starts by itself. It needs up to 40 seconds. */
+const CLEAN_AFTER_SECONDS = 130;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** The source and the built program. A change after the rehearsal makes the rehearsal worthless. */
@@ -45,7 +47,7 @@ class Desk {
   private readonly ready: Promise<string>;
 
   constructor(real: boolean) {
-    this.proc = spawn(process.execPath, [path.join(__dirname, "desk-relay.js"), path.join(ROOT, "helpers", "trial-desk.ps1"), "-Exe", EXE, ...(real ? ["-Real"] : [])], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true, detached: true });
+    this.proc = spawn(process.execPath, [path.join(__dirname, "desk-relay.js"), String(CLEAN_AFTER_SECONDS), path.join(ROOT, "helpers", "trial-desk.ps1"), "-Exe", EXE, ...(real ? ["-Real"] : [])], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true, detached: true });
     this.ready = new Promise((r) => this.waiting.push(r));
     createInterface({ input: this.proc.stdout }).on("line", (line) => this.waiting.shift()?.(line));
     this.proc.on("close", () => this.waiting.splice(0).forEach((w) => w('{"error":"the desk helper ended"}')));
