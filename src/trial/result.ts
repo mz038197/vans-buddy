@@ -1,6 +1,6 @@
 // The result of one trial item of VC-329, as Markdown that the teacher can paste into the ticket.
 // THROWAWAY code for the trial. It does not go to main.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -38,6 +38,14 @@ export function quote(text: string): string {
 export function toMarkdown(result: TrialResult, at: Date): string {
   const verdict = result.pass === null ? `還沒有結論：${result.open ?? "沒有做完"}` : result.pass ? "合格" : "不合格";
   return [`### ${result.item}. ${result.title}：${verdict}`, "", `時間：${at.toLocaleString("zh-TW", { hour12: false })}`, "", ...[...(result.todo ? [result.todo] : []), ...result.lines].map((l) => `- ${l}`), ""].join("\n");
+}
+
+/** The newest result of one item. null: none yet. */
+export function lastPass(dir: string, item: string): boolean | null {
+  const folder = path.join(dir, "results");
+  if (!existsSync(folder)) return null;
+  const newest = readdirSync(folder).filter((f) => new RegExp(`^${item}-\\d`).test(f)).sort().at(-1);
+  return newest ? readFileSync(path.join(folder, newest), "utf8").split("\n")[0].endsWith("：合格") : null;
 }
 
 /** Write the result and return the file path. A new run never overwrites an old result. */

@@ -37,6 +37,10 @@ export interface FlowPorts {
   takeTyped(stage: Stage): Promise<string>;
   newSessions(): SessionsPort & { start(): Promise<void>; close(): void };
   startEarphone(handlers: { pressed(p: Press): void; lost(): void }): EarphoneSource;
+  /** What each item gave the last time, also before this start of the program. */
+  last(): Partial<Record<Item, Status>>;
+  /** Phase 2 and trial D (live/live-flow.ts). It shows its own screens until Vans goes back to the menu. */
+  live: { run(): Promise<void>; press(screenId: string, button: string, text?: string): void };
   /** false: the result could not be saved. */
   save(result: TrialResult): boolean;
 }
@@ -65,7 +69,12 @@ export class TrialFlow {
   private stopped = false;
   private buddyKeyWasOn = false;
 
-  constructor(private readonly ports: FlowPorts) {}
+  /** Phase 2 has the window now. */
+  private live = false;
+
+  constructor(private readonly ports: FlowPorts) {
+    Object.assign(this.status, ports.last());
+  }
 
   /** Runs until Vans closes the window from the menu. */
   async run(): Promise<void> {
@@ -74,6 +83,12 @@ export class TrialFlow {
       if (!item) {
         const chosen = await this.choose(screens.menuScreen(this.status));
         if (chosen === "quit") return;
+        if (chosen === "T") {
+          this.live = true;
+          await this.ports.live.run();
+          this.live = false;
+          continue;
+        }
         item = chosen as Item;
       }
       item = await this.play(item);
@@ -81,7 +96,8 @@ export class TrialFlow {
   }
 
   /** A click or a key in the window. A click on a screen that is gone does nothing. */
-  press(screenId: string, button: string): void {
+  press(screenId: string, button: string, text?: string): void {
+    if (this.live) return this.ports.live.press(screenId, button, text);
     if (screenId !== this.screen?.id || !this.screen.buttons.some((b) => b.id === button)) return;
     if (button === "stop") this.stop();
     const answer = this.answer;

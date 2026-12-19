@@ -1,6 +1,7 @@
 // Runs the trial from the launcher to the result, and checks every step. THROWAWAY code for VC-329.
 //
 //   node dist/trial/driver.js rehearse            an invisible window and fakes: A on each display, and B and C once
+//   node dist/trial/driver.js rehearse-live       an invisible window and fakes: phase 2 and trial D
 //   node dist/trial/driver.js real --vans-agreed  trial A on the real desktop: PowerPoint, mouse and keys. Vans must agree each time.
 //
 // Both use the same steps. Only 「real」 moves the mouse, makes pictures, and checks the foreground, the order of the
@@ -12,6 +13,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { displayOf, mostlyOn, toDesktop, toPage, type Area, type Point } from "./geometry";
+import { FAKE_KEY } from "./live/fake-router";
+import type { LiveState } from "./live/money";
 import { RIGHT } from "./page-turns";
 import { trialFolder } from "./result";
 
@@ -366,6 +369,82 @@ class Run {
     }
   }
 
+  /** Open the window, and go to the list of phase 2. `seed`: where it starts, see live/ports.ts. */
+  private async openLive(seed: string): Promise<void> {
+    spawn("wscript.exe", [LAUNCHER, "--rehearse=1"], { env: { ...process.env, TRIAL_PORT: String(this.port), TRIAL_SEED: seed, VCR_API_KEY: "" }, stdio: "ignore" });
+    this.page = await Page.open(this.port, Date.now() + OPEN_MS);
+    this.deadline = Date.now() + 150_000;
+    await this.until("選單出現", ["menu"], 40);
+    await this.press("跟新夥伴通話", ["T-home"]);
+    await this.place("清單");
+  }
+
+  /** Click and wait, one after the other. An empty name only waits. 「key」 pastes the made-up key first. */
+  private async walk(steps: [string, string, number?][]): Promise<void> {
+    for (const [button, next, seconds = 6] of steps) {
+      if (button === "用這個 Key") {
+        await this.page.send("Input.insertText", { text: FAKE_KEY });
+        this.check((await this.page.run<string>(`document.querySelector("#secret").type + document.querySelector("#secret").value.length`)) === `password${FAKE_KEY.length}`, "Key 貼進格子，而且看不到");
+      }
+      if (button) await this.press(button, [next], seconds);
+      else await this.until(`${next} 出現`, [next], seconds);
+      const money = await this.page.run<string>(`document.querySelector("#money").textContent`);
+      if (next !== "menu") this.check(/^已經用了 US\$\d/.test(money), `${next}：看得到已經花多少錢`, money);
+    }
+  }
+
+  async playLive(seed: "JK" | "D"): Promise<void> {
+    await this.openLive(seed);
+    if (seed === "JK")
+      await this.walk([
+        ["做下一項", "T-JK-intro"],
+        ["開始", "T-key"],
+        ["用這個 Key", "T-JK-running", 15],
+        ["", "T-JK-good", 45],
+        ["做下一項", "T-E-intro"],
+        ["開始", "T-E-ready-1", 10],
+        ["開始", "T-E-mic"],
+        ["", "T-E-say", 25],
+        ["", "T-E-wait", 10],
+        ["", "T-E-say", 12],
+        ["", "T-E-wait", 10],
+        ["停止", "T-home", 10],
+      ]);
+    else
+      await this.walk([
+        ["做下一項", "D-intro"],
+        ["現在錄講課", "D-mic"],
+        ["麥克風 (範例音效卡)", "D-ready", 10],
+        ["開始錄", "D-recording"],
+        ["", "D-cues", 15],
+        ["開始", "D-cue-good", 10],
+        ...Array.from({ length: 9 }, (): [string, string, number] => ["下一句", "D-cue-good", 10]),
+        ["好了，合在一起", "D-listen", 30],
+        ["開始聽", "D-playing"],
+        ["", "D-decide", 10],
+        ["只有我的聲音", "T-D-good"],
+        ["做下一項", "T-H-intro"],
+        ["開始", "T-key"],
+        ["用這個 Key", "T-H-running", 15],
+      ]);
+    if (seed === "D") {
+      await sleep(8000);
+      await this.walk([["停止", "T-home", 10]]);
+    }
+    const folder = path.join(trialFolder(), "rehearsal", "live");
+    const saved = readFileSync(path.join(folder, "state.json"), "utf8");
+    const state = JSON.parse(saved) as LiveState;
+    this.note(state.openCalls.length === 0, "停止以後，沒有通話還開著");
+    this.note(state.items[seed]?.pass === true, `${seed === "D" ? "錄音" : "接通、掛斷、聽寫"}的結果存好了`);
+    const spent = state.items[seed === "D" ? "H" : "E"]?.minutes ?? 0;
+    this.note(spent > 0 && spent < 1, "停止的那一次，只算用掉的分鐘", `${spent.toFixed(2)} 分鐘`);
+    this.note(!saved.includes(FAKE_KEY), "檔案裡沒有 Key");
+    await this.press("回到選單", ["menu"]);
+    await sleep(700);
+    await this.click((await this.page.state()).buttons.find((b) => b.name === "關掉")!, "關掉");
+    this.check((await this.closed(15)).trial === 0, "按了「關掉」，試用視窗和程式都關了");
+  }
+
   /** Press 「停止」 when there is one, and close what is left. */
   async clean(): Promise<void> {
     try {
@@ -373,7 +452,7 @@ class Run {
       const stop = now.buttons.find((b) => b.name === "停止");
       if (stop) {
         await this.click(stop, "停止");
-        await this.until("按了「停止」", ["A-bad", "menu"], 8);
+        await this.until("按了「停止」", ["A-bad", "menu", "T-home"], 8);
       }
     } catch {
       // The window is gone or does not answer. The desk closes the rest.
@@ -386,7 +465,7 @@ class Run {
   }
 }
 
-async function once(rehearse: number): Promise<boolean> {
+async function once(rehearse: number, seed?: "JK" | "D"): Promise<boolean> {
   const out = path.join(trialFolder(), "screens-real", new Date().toISOString().replace(/[:.]/g, "-"));
   if (!rehearse) mkdirSync(out, { recursive: true });
   mkdirSync(path.join(trialFolder(), ...(rehearse ? ["rehearsal"] : []), "results"), { recursive: true });
@@ -398,7 +477,7 @@ async function once(rehearse: number): Promise<boolean> {
     if (!rehearse && left.powerPoint) throw new Error("PowerPoint 開著，所以沒有開始");
     await desk.ask({ do: "arm" });
     try {
-      await run.play();
+      await (seed ? run.playLive(seed) : run.play());
     } catch (err) {
       if (!(err instanceof Wrong)) {
         run.steps.push({ ok: false, what: (err as Error).message, detail: "" });
@@ -439,6 +518,15 @@ async function main(): Promise<number> {
     console.log(ok ? "\n對：排練全部正確，可以進行正式測試" : "\n錯：排練有錯，不可以進行正式測試");
     return ok ? 0 : 1;
   }
+  if (mode === "rehearse-live") {
+    let ok = true;
+    for (const seed of (["JK", "D"] as const).filter((s) => !agreed || s === agreed)) {
+      console.log(`\n== 排練：${seed === "JK" ? "通話" : "錄講課"}`);
+      ok = (await once(1, seed)) && ok;
+    }
+    console.log(ok ? "\n對：排練全部正確" : "\n錯：排練有錯");
+    return ok ? 0 : 1;
+  }
   if (mode === "real" && agreed === "--vans-agreed") {
     let passed: Partial<Rehearsed> = {};
     try {
@@ -455,7 +543,7 @@ async function main(): Promise<number> {
     }
     return (await once(0)) ? 0 : 1;
   }
-  console.log("用法：node dist/trial/driver.js rehearse，或 real --vans-agreed（Vans 每一次都要先同意）");
+  console.log("用法：node dist/trial/driver.js rehearse、rehearse-live，或 real --vans-agreed（Vans 每一次都要先同意）");
   return 2;
 }
 

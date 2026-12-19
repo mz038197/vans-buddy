@@ -7,18 +7,31 @@ import path from "node:path";
 import { appName, parseDesk, readBuddyEarphoneKey, readDesk } from "../trial/desk";
 import { placeWindow } from "../trial/place";
 import { EVERY_SCREEN, goodPages, only, rehearse } from "../trial/rehearsal";
+import { lastPass, saveResult } from "../trial/result";
 import type { Screen } from "../trial/screens";
 
 const ids = (screens: Screen[]) => screens.map((s) => s.id).filter((id, i, all) => id !== all[i - 1]);
 
-test("三項都成功：從選單開始，一項做完就問下一項，最後說三項都成功", async () => {
+test("三項都成功：從選單開始，一項做完就問下一項，最後請 Vans 接著試通話", async () => {
   const { screens, results } = await rehearse(EVERY_SCREEN[0]);
   assert.deepEqual(results.map((r) => [r.item, r.pass]), [["A", true], ["B", true], ["C", true]]);
   const path = ids(screens);
   assert.deepEqual(path.slice(9, 11), ["A-good", "B-intro"]);
   assert.deepEqual(path.slice(0, 9), ["menu", "A-intro", "A-checking", "A-countdown", "A-opening", "A-running", "A-changing", "A-other", "A-closing"]);
   assert.match(screens.find((s) => s.id === "A-good")!.buttons[0].label, /做下一項：B/);
-  assert.match(screens.at(-1)!.big, /三項都成功/);
+  assert.match(screens.at(-1)!.big, /都成功/);
+  assert.equal(screens.at(-1)!.buttons.find((b) => b.enter)!.id, "T");
+});
+
+test("上次成功的項目不用重做：選單直接指向通話，通話結束再回到選單", async () => {
+  const { screens, calls } = await rehearse({ last: { A: "good", B: "good", C: "good" }, click: (s, n) => (s.id === "menu" && n === 2 ? "quit" : undefined) });
+  assert.deepEqual(screens.map((s) => s.id), ["menu", "menu"]);
+  assert.deepEqual(calls, ["live"]);
+  const folder = mkdtempSync(path.join(tmpdir(), "vc329-last-"));
+  assert.equal(lastPass(folder, "A"), null);
+  saveResult(folder, { item: "A", title: "換頁", pass: false, lines: [] }, new Date("2026-12-19T10:00:00Z"));
+  saveResult(folder, { item: "A", title: "換頁", pass: true, lines: [] }, new Date("2026-12-19T11:00:00Z"));
+  assert.equal(lastPass(folder, "A"), true);
 });
 
 test("每一個畫面都說要不要動手；不能按的畫面會說還要多久；要動手的畫面有按鈕；字裡沒有終端機、英文檔名和程式用語", async () => {

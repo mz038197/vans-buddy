@@ -3,5 +3,6 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("trial", {
   onScreen: (fn) => ipcRenderer.on("trial:screen", (_e, screen) => fn(screen)),
-  press: (screenId, button) => ipcRenderer.send("trial:press", screenId, button),
+  // `text`: only the key that Vans pastes. It stays in memory.
+  press: (screenId, button, text) => ipcRenderer.send("trial:press", screenId, button, text),
 });

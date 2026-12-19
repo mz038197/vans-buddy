@@ -361,7 +361,8 @@ export class LiveFlow {
       const again = short(part);
       const why = this.money.refusal(id, partMinutes(part, again), this.p.clock.now());
       if (why) await this.ask(screens.refusedScreen(why));
-      const data = await this.part(id, part, n + 1, parts.length, again, clips);
+      const later = parts.slice(n + 1).flatMap((p) => p.calls).reduce((sum, c) => sum + c.seconds, 0);
+      const data = await this.part(id, part, n + 1, parts.length, again, clips, later);
       // What Vans stopped does not count. The money does.
       if (this.stopped) throw new Back();
       state.parts[part.id] = { good: partIsGood(id, data), data };
@@ -373,7 +374,7 @@ export class LiveFlow {
   }
 
   /** Run one part. A setting that is missing shows up here at the latest; then Vans repairs it and the part starts again. */
-  private async part(id: Exclude<ItemId, "D">, part: Part, n: number, total: number, again: boolean, clips: Map<string, Clip>): Promise<unknown> {
+  private async part(id: Exclude<ItemId, "D">, part: Part, n: number, total: number, again: boolean, clips: Map<string, Clip>, later: number): Promise<unknown> {
     const seconds = part.calls.map((c) => (again && part.againSeconds ? part.againSeconds : c.seconds));
     const all = seconds.reduce((a, b) => a + b, 0);
     for (;;) {
@@ -381,7 +382,7 @@ export class LiveFlow {
       const started = this.p.clock.now();
       let now = "正在接通…";
       const draw = () => {
-        if (!this.stopped) this.show(screens.runningScreen(id, part.id, n, total, now, all - (this.p.clock.now() - started) / 1000));
+        if (!this.stopped) this.show(screens.runningScreen(id, part.id, n, total, now, later + Math.max(0, all - (this.p.clock.now() - started) / 1000)));
       };
       const scripts = new Scripts({
         clock: this.p.clock,

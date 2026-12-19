@@ -1,6 +1,7 @@
-// The trial window of VC-329, for trials A, B and C. helpers/trial-open.js opens the window and calls start(). THROWAWAY code.
+// The trial window of VC-329. helpers/trial-open.js opens the window and calls start(). THROWAWAY code.
 // It runs apart from the 夥伴: its own process, its own folder (~/.vansbuddy-trial), and it only reads one setting.
-import { app, ipcMain, screen as displays, type BrowserWindow } from "electron";
+// Phase 2 and trial D are in live/.
+import { app, ipcMain, powerMonitor, screen as displays, type BrowserWindow } from "electron";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -14,8 +15,10 @@ import { FakeDesktop } from "./fake-desktop";
 import { TrialFlow } from "./flow";
 import { launchPageTurns, runPageTurns, STAGE_TEXT, type PageTurnEvent } from "./page-turns";
 import { placeWindow } from "./place";
-import { saveResult } from "./result";
-import type { Screen } from "./screens";
+import { LiveFlow } from "./live/live-flow";
+import { livePorts, rehearsalPorts, type Seed } from "./live/ports";
+import { lastPass, saveResult, type TrialResult } from "./result";
+import { ITEMS, type Screen } from "./screens";
 
 /** The page needs a moment to draw the next screen and to put the cursor in the right box. */
 const DRAW_MS = 300;
@@ -74,24 +77,48 @@ export async function start(win: BrowserWindow, data: string, rehearse: number):
   let home = win.getBounds();
   /** The slide show that runs now. */
   let slides: Promise<unknown> | null = null;
+  let shownId = "";
+  const show = (s: Screen) => {
+    if (win.isDestroyed()) return;
+    // Move only when the layout changes, so Vans can drag the window away.
+    if (s.layout !== layout) {
+      if (s.layout === "slides") home = win.getBounds();
+      const near = layout === "slides" ? home : win.getBounds();
+      layout = s.layout;
+      move(placeWindow(s.layout, displays.getDisplayMatching(near).workArea));
+    }
+    win.webContents.send("trial:screen", s);
+    // Vans must act here: come to the front. During trial A the helper decides that. A screen that only counts does not
+    // take the keys away again: Vans turns the slides while the lecture is recorded.
+    if (s.id !== shownId && s.hand !== "auto" && s.layout !== "slides" && !rehearse) win.focus();
+    shownId = s.id;
+  };
+  const save = (result: TrialResult) => {
+    const at = new Date();
+    try {
+      saveResult(data, result, at);
+      return true;
+    } catch (err) {
+      try {
+        appendFileSync(path.join(data, "trial.log"), `${at.toISOString()} result not saved: ${(err as Error).message}\n`);
+      } catch {
+        // The same folder can refuse the log too. The end screen tells Vans what to do.
+      }
+      return false;
+    }
+  };
+  const seed = process.env.TRIAL_SEED as Seed | undefined;
+  const live = new LiveFlow(rehearse ? await rehearsalPorts(win, data, { show, save }, seed ?? "JK") : livePorts(win, data, { show, save }));
   const flow = new TrialFlow({
+    last: () => Object.fromEntries(ITEMS.flatMap((i) => (rehearse && !seed ? [] : [[i, { true: "good", false: "bad", null: "todo" }[String(lastPass(data, i))]]]))),
+    live,
     clock: {
       now: () => Date.now(),
       setTimeout: (fn, ms) => setTimeout(fn, wait(ms)),
       clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
     },
-    show: (s: Screen) => {
-      if (win.isDestroyed()) return;
-      // Move only when the layout changes, so Vans can drag the window away.
-      if (s.layout !== layout) {
-        if (s.layout === "slides") home = win.getBounds();
-        const near = layout === "slides" ? home : win.getBounds();
-        layout = s.layout;
-        move(placeWindow(s.layout, displays.getDisplayMatching(near).workArea));
-      }
-      win.webContents.send("trial:screen", s);
-      // Vans must act here: come to the front. During trial A the helper decides that.
-      if (s.hand !== "auto" && s.layout !== "slides" && !rehearse) win.focus();
+    show: (s) => {
+      show(s);
       const want = /^C-press-(single|double)$/.exec(s.id)?.[1] as Press | undefined;
       if (fake && want) setTimeout(() => fake.press(want), 30);
     },
@@ -116,23 +143,13 @@ export async function start(win: BrowserWindow, data: string, rehearse: number):
     takeTyped: () => win.webContents.executeJavaScript("takeTyped()") as Promise<string>,
     newSessions: () => (fake ? fake.newSessions() : newSessions(data)),
     startEarphone: (on) => startEarphone(fake ? fake.launchEarphone : launchEarphone(helper("earphone-key.ps1")), on),
-    save: (result) => {
-      const at = new Date();
-      try {
-        saveResult(data, result, at);
-        return true;
-      } catch (err) {
-        try {
-          appendFileSync(path.join(data, "trial.log"), `${at.toISOString()} result not saved: ${(err as Error).message}\n`);
-        } catch {
-          // The same folder can refuse the log too. The end screen tells Vans what to do.
-        }
-        return false;
-      }
-    },
+    save,
   });
-  ipcMain.on("trial:press", (_e, screenId: string, button: string) => flow.press(screenId, button));
-  // Windows ends the helper of trial A together with this process. So wait until it closed PowerPoint.
+  ipcMain.on("trial:press", (_e, screenId: string, button: string, text: unknown) => flow.press(screenId, button, typeof text === "string" ? text : undefined));
+  // A call must not stay open while the computer sleeps. When this is too late, the router ends it after 45 seconds.
+  powerMonitor.on("suspend", () => void live.interrupt());
+  // Windows ends the helper of trial A together with this process. So wait until it closed PowerPoint, and until no call
+  // is open.
   let closing = false;
   win.on("close", (e) => {
     e.preventDefault();
@@ -140,7 +157,7 @@ export async function start(win: BrowserWindow, data: string, rehearse: number):
     closing = true;
     flow.stop();
     const limit = new Promise((r) => setTimeout(r, 25_000));
-    void Promise.race([slides, limit]).finally(() => setTimeout(() => win.destroy(), 300));
+    void Promise.race([Promise.all([slides, live.close()]), limit]).finally(() => setTimeout(() => win.destroy(), 300));
   });
   win.on("closed", () => app.quit());
   await flow.run();

@@ -19,6 +19,8 @@ export interface Job {
 /** The transcript can come after the event. Wait until no new words come. */
 const SETTLE_MS = 500;
 const SETTLE_LIMIT_MS = 2000;
+/** A fixed rule must act within 1 second, so it waits less. The rules take only a whole sentence. */
+const RULE_SETTLE_MS = 250;
 /** The rule was first, and then the event of the same sentence came. */
 const SAME_JOB_MS = 4000;
 
@@ -41,7 +43,7 @@ export class Work {
       if (event) {
         this.seen++;
         await this.take(event.id, event.at);
-      } else if (talk.lastWordsAt("teacher") > this.lastTry && this.now() - talk.lastWordsAt("teacher") >= SETTLE_MS) {
+      } else if (talk.lastWordsAt("teacher") > this.lastTry && this.now() - talk.lastWordsAt("teacher") >= RULE_SETTLE_MS) {
         this.lastTry = talk.lastWordsAt("teacher");
         this.rule();
       }

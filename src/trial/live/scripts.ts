@@ -181,7 +181,7 @@ export class Scripts {
     let faultAt = 0;
     let own = "";
     let call: LiveCall | null = null;
-    const { facts: f, startedAt } = await this.call({ item, seconds, video: false, voice }, `L-${fault}`, async (c) => {
+    const { facts: f, startedAt } = await this.call({ item, seconds, video: false, voice, network: fault !== "crash" }, `L-${fault}`, async (c) => {
       call = c;
       await this.answer(c, await this.say(c, HELLO), 5000);
       await c.until(() => this.now - c.startedAt >= FAULT_AT_MS, FAULT_AT_MS);

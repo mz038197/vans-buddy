@@ -191,8 +191,8 @@ export function resultScreen(result: TrialResult, o: { saved: boolean; next: Ite
     strip: `「${itemOf(id).name}」結束了，現在換你選`,
     tone: good ? "good" : "bad",
     huge: what,
-    big: o.stop ? "先停在這裡" : o.next ? "要接著做下一項嗎？" : "要現在重做嗎？",
-    lines: [...(good ? [] : [`原因：${result.why ?? result.open}。`]), ...(o.stop ? [o.stop] : []), ...(o.saved ? ["結果已經自動存好，你不用抄。"] : ["結果沒有存好。請把這些字拍下來，傳給凡思：", ...result.lines.slice(0, 6)])],
+    big: o.stop ? "先停在這裡" : o.next ? "要接著做下一項嗎？" : o.redo ? "要現在重做嗎？" : "這一項做完了",
+    lines: [...(good ? [] : [`原因：${result.why ?? result.open}。`]), ...(o.stop ? [o.stop] : []), ...(o.saved ? ["結果已經自動存好，你不用抄。"] : ["結果沒有存好。請把這些字拍下來，傳給凡思：", ...result.lines.slice(0, 3)])],
     buttons: [...(o.next ? [{ id: "next", label: `做下一項：${itemOf(o.next).name}`, note: price(itemMinutes(itemOf(o.next))), enter: good }] : []), ...(o.redo ? [{ id: "redo", label: "重做", note: o.redo }] : []), { id: "back", label: "先休息，回到清單", enter: !o.next || !good }],
   };
 }

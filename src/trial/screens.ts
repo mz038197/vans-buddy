@@ -53,11 +53,12 @@ export function menuScreen(status: Record<Item, Status>): Screen {
     layout: "full",
     hand: "you",
     strip: YOU,
-    big: next ? "要做哪一項？點一下就開始" : "三項都成功了！可以關掉這個視窗",
-    lines: next ? ["一次只做一項。開始以前會先告訴你要做什麼。"] : ["結果已經自動存好。謝謝你！"],
+    big: next ? "要做哪一項？點一下就開始" : "A、B、C 都成功了！接著做「跟新夥伴通話」",
+    lines: next ? ["一次只做一項。開始以前會先告訴你要做什麼。"] : ["結果已經自動存好。下一步開始以前，會先告訴你大約花多少錢。"],
     buttons: [
       ...ITEMS.map((i) => ({ id: i, label: `${i}　${NAMES[i]}`, note: `${MINUTES[i]}　${STATUS_WORDS[status[i]]}`, status: status[i], enter: i === next })),
-      { id: "quit", label: "關掉", enter: !next },
+      { id: "T", label: "跟新夥伴通話", note: "要花錢，會先問你", enter: !next },
+      { id: "quit", label: "關掉" },
     ],
   };
 }
@@ -331,7 +332,7 @@ export function endScreen(item: Item, result: TrialResult, next: Item | null, no
     strip: `${item} 結束了，現在換你選`,
     tone: good ? "good" : "bad",
     huge: good ? "成功" : "沒成功，要重做",
-    big: good ? (next ? "要接著做下一項嗎？" : "三項都成功了，謝謝你！") : "要現在重做嗎？",
+    big: good ? (next ? "要接著做下一項嗎？" : "A、B、C 都成功了，謝謝你！") : "要現在重做嗎？",
     lines: [...(result.todo ? [result.todo] : []), ...(good ? [] : [`原因：${result.why ?? result.open ?? "沒有做完"}。`]), ...(notes.saved ? ["結果已經自動存好，你不用抄。"] : ["結果沒有存好。請把這些字拍下來，傳給凡思：", ...(result.short ?? result.lines).filter((l) => !/第 \d+ [次輪]/.test(l))]), ...after],
     buttons: good ? [...forward, { id: "back", label: next ? "先休息，回到選單" : "回到選單", enter: !next }] : [{ id: "redo", label: `重做 ${item}`, enter: true }, ...forward, { id: "back", label: "先休息，回到選單" }],
   };

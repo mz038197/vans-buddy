@@ -5,6 +5,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { placeWindow, WINDOW_SIZE } from "./place";
+import { EVERY_LIVE_SCREEN, rehearseLive } from "./live/live-rehearsal";
+import { ALL_PROBLEMS, errorScreen, MONEY, problemScreen } from "./live/live-screens";
 import { EVERY_SCREEN, rehearse } from "./rehearsal";
 import { trialFolder } from "./result";
 import type { Screen } from "./screens";
@@ -45,6 +47,13 @@ async function main() {
     // A bad end has one picture for each reason, and one with the plain name.
     const key = s.id === "menu" ? `menu-${count("good")}good-${count("bad")}bad` : /-bad$/.test(s.id) && s.lines!.some((l) => /沒有存好/.test(l)) ? `${s.id}-沒有存好` : s.id === "A-good" && s.lines![0].includes("沒有存好") ? "A-good-沒有存好" : /-bad$/.test(s.id) ? `${s.id}-${s.lines![0].replace(/^原因：|[。；「」（），\s].*$/g, "")}` : s.id;
     for (const k of new Set([key, ...(/-bad$/.test(s.id) ? [s.id] : [])])) groups.set(k, [...(groups.get(k) ?? []), s]);
+  }
+  // Phase 2 and trial D. The list and the ends have one picture for each state.
+  const live = await Promise.all(EVERY_LIVE_SCREEN.map(rehearseLive));
+  for (const s of [...live.flatMap((r) => r.screens), errorScreen("Error: 範例的錯誤"), ...ALL_PROBLEMS.map((p) => ({ ...problemScreen(p, "503 live_unavailable"), money: MONEY(0, 0) }))]) {
+    const short = (text: string) => text.replace(/^原因：|[^\p{L}\p{N}]/gu, "").slice(0, 14);
+    const key = s.id === "T-home" ? `T-home-${s.lines!.length && !s.buttons.some((b) => b.id === "next") ? short(s.lines![0]) : `${s.table!.filter((r) => r.status === "good").length}good-${s.table!.filter((r) => r.status === "bad").length}bad`}` : /^[TD]-.*-(bad|open)$/.test(s.id) && s.lines?.[0] ? `${s.id}-${short(s.lines[0])}${s.lines.some((l) => l.includes("沒有存好")) ? "-沒有存好" : ""}` : s.id === "T-key" && s.tone ? "T-key-wrong" : s.id === "D-mic" && s.buttons.length === 2 ? "D-mic-none" : s.id;
+    groups.set(key, [...(groups.get(key) ?? []), s]);
   }
   const words = JSON.parse(readFileSync(path.join(ROOT, "renderer", "trial-opening.json"), "utf8")) as Record<string, Screen>;
   for (const s of Object.values(words)) groups.set(s.id, [s]);

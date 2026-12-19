@@ -20,10 +20,11 @@ export type PageEvent =
   | { type: "video"; source: Picture["source"] | null; at: number };
 export interface ServerEvent { type: string; [field: string]: unknown }
 
+export interface PageOptions { microphone: boolean; video: boolean; /** offline() can be used. */ network?: boolean }
 /** The hidden window with the WebRTC connection. One for each call. */
 export interface CallPage {
   /** Free: it makes the offer. `microphone`: the microphone of Vans, and the 前台 comes out of the speaker. */
-  open(o: { microphone: boolean; video: boolean }, on: (e: PageEvent) => void): Promise<string>;
+  open(o: PageOptions, on: (e: PageEvent) => void): Promise<string>;
   answer(sdp: string): Promise<void>;
   send(event: ServerEvent): void;
   play(clip: Clip): void;
@@ -52,6 +53,8 @@ export interface CallOptions {
   input?: StartRequest["input"];
   /** 連續 20 秒沒有說話就自動掛斷 (ADR 0009). */
   idle?: boolean;
+  /** Trial L cuts the connection. */
+  network?: boolean;
 }
 
 /** `asked`: the program or Vans ended it. `time`: the limit of this call. `money`: the limit of all trials. */
@@ -128,7 +131,7 @@ export class LiveCall {
   /** Resolves when both sides can talk, or when the call is over. It fails with a LiveError when nothing started. */
   async start(): Promise<void> {
     const { page, router, money, clock, guard } = this.parts;
-    const sdp = await page.open({ microphone: this.o.microphone ?? false, video: this.o.video }, (e) => this.took(e));
+    const sdp = await page.open({ microphone: this.o.microphone ?? false, video: this.o.video, network: this.o.network }, (e) => this.took(e));
     if (this.ending) {
       // Stopped before the request: nothing started, so nothing costs money.
       page.close();

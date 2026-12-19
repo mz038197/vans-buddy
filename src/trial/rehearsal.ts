@@ -20,6 +20,8 @@ export interface Rehearsal {
   probes?: (Partial<PromptResult> | Error)[];
   /** false: the two sessions do nothing in a round. */
   chromeWorks?: boolean;
+  /** What each item gave the last time. */
+  last?: ReturnType<FlowPorts["last"]>;
   /** false: the result cannot be saved. */
   saved?: boolean;
   /** Why no press can arrive. */
@@ -142,6 +144,8 @@ export async function rehearse(r: Rehearsal): Promise<{ screens: Screen[]; resul
       calls.push("earphone on");
       return { ready: Promise.resolve(r.earphone ?? null), notes: () => [], stop: () => void calls.push("earphone off") };
     },
+    last: () => r.last ?? {},
+    live: { run: async () => void calls.push("live"), press: () => {} },
     save: (result) => (results.push(result), r.saved ?? true),
   };
   const flow = new TrialFlow(ports);
@@ -158,7 +162,7 @@ export const only = (item: "A" | "B" | "C", r: Rehearsal = {}): Rehearsal => ({
 /** Runs that together show every screen at least once. */
 export const EVERY_SCREEN: Rehearsal[] = [
   // All three items, one after the other, all good.
-  { click: (s) => (s.id === "menu" && s.buttons.at(-1)!.enter ? "quit" : undefined) },
+  { click: (s) => (s.id === "menu" && s.buttons.find((b) => b.id === "T")!.enter ? "quit" : undefined) },
   only("A", { desks: [{ powerPointOpen: true }, {}], pages: (seen) => (seen(SHOW), seen({ event: "focus-needed" }), seen({ event: "stopped", reason: "no-focus", detail: "" })) }),
   only("A", { pages: (seen) => (seen(SHOW), seen({ event: "stage", name: "full" })), click: (s) => (s.id === "A-running" ? "stop" : undefined) }),
   only("B", {

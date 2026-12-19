@@ -44,3 +44,18 @@ body[data-screen="A-click-here"] h1 { font-size: 68px; text-align: center; }
 body[data-screen="A-click-here"] #lines { text-align: center; }
 /* The box must keep the cursor, but an empty box looks like a question. */
 body[data-screen="A-click-here"] #typing { height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; }
+/* Phase 2. */
+#money { padding: 6px 28px; font-size: 19px; background: #fff4d6; border-bottom: 1px solid #e3cf95; }
+#table { list-style: none; margin: 0; padding: 0; font-size: 20px; }
+#table li { display: grid; grid-template-columns: 1fr 170px 130px; gap: 12px; padding: 3px 10px; border-radius: 6px; }
+#table li:nth-child(odd) { background: #f4f6f8; }
+#table li.next { background: #1f5fa8; color: #fff; font-weight: 700; }
+#table li.good span:last-child { color: #1a7336; font-weight: 700; }
+#table li.bad span:last-child { color: #b3261e; font-weight: 700; }
+#secret { font-size: 26px; padding: 10px 14px; border: 3px solid #1f5fa8; border-radius: 8px; user-select: text; }
+/* A sentence to read aloud: as large as it fits. */
+body[data-screen="T-E-say"] #huge, body[data-screen^="D-cue-"] #huge { font-size: 64px; line-height: 1.25; }
+body[data-screen="T-E-wait"] #huge { font-size: 64px; }
+body[data-screen="T-E-say"] h1, body[data-screen="T-E-wait"] h1, body[data-screen^="D-cue-"] h1 { font-size: 26px; font-weight: 400; }
+/* Many answers to choose from. */
+body[data-screen="T-redo-item"] button, body[data-screen="D-which"] button, body[data-screen="T-E-score"] button, body[data-screen="D-mic"] button { font-size: 20px; padding: 8px 16px; }
