@@ -63,6 +63,7 @@ for (const error of [
   "Multiple Chrome browsers are connected to this account and none has been selected for this session.",
   "2 Chrome browsers are connected to this account, 1 of them on this computer, and none has been selected for this session.",
   'The "navigate" tool call was sent, but the connection was lost before its result came back.',
+  'The "navigate" tool call failed unexpectedly. This is usually transient',
   'The "navigate" tool call was never delivered to the Chrome extension.',
 ]) {
   test(`工具說連線出問題時不合格，就算後來完成了：${error}`, async () => {
