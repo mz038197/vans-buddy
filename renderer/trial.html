@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+<title>夥伴試用</title>
+<link rel="stylesheet" href="trial.css">
+</head>
+<body>
+  <header id="strip"><span id="hand"></span><span id="time"></span></header>
+  <main>
+    <div id="huge" hidden></div>
+    <h1 id="big"></h1>
+    <div id="bar" hidden><i id="fill"></i></div>
+    <div id="lines"></div>
+    <textarea id="typing" hidden readonly tabindex="-1" spellcheck="false" aria-label="電腦自己打的字"></textarea>
+    <input id="plain" type="password" autocomplete="off" hidden aria-hidden="true">
+  </main>
+  <footer id="buttons"></footer>
+  <script src="trial.js"></script>
+</body>
+</html>

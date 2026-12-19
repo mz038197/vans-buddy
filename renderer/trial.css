@@ -1,0 +1,46 @@
+/* The trial window of VC-329. Large words: Vans reads it from a few steps away. THROWAWAY code. */
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; font-family: "Microsoft JhengHei UI", sans-serif; color: #1b1f24; background: #fff; user-select: none; }
+#strip { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 28px; font-size: 26px; font-weight: 700; color: #fff; background: #3d4a5c; }
+body[data-hand="you"] #strip { background: #b34700; }
+body[data-tone="good"] #strip { background: #1a7336; }
+body[data-tone="bad"][data-hand="over"] #strip { background: #b3261e; }
+#time { font-size: 22px; font-weight: 400; white-space: nowrap; }
+main { flex: 1; min-height: 0; padding: 18px 28px 0; display: flex; flex-direction: column; justify-content: center; gap: 14px; }
+h1 { margin: 0; font-size: 38px; line-height: 1.25; }
+#huge { font-size: 110px; line-height: 1.1; font-weight: 700; text-align: center; color: #b34700; }
+body[data-hand="auto"] #huge { color: #3d4a5c; }
+body[data-tone="good"] #huge { color: #1a7336; }
+body[data-tone="bad"] #huge { font-size: 72px; color: #b3261e; }
+body.has-huge h1 { text-align: center; }
+body.has-huge #lines { text-align: center; }
+#lines { font-size: 24px; line-height: 1.5; }
+#lines p { margin: 0 0 4px; }
+#bar { height: 18px; border-radius: 9px; background: #dfe4ea; overflow: hidden; }
+#fill { display: block; height: 100%; background: #2b6cb0; }
+#typing { width: 100%; height: 110px; resize: none; border: 2px solid #b8c1cc; border-radius: 8px; padding: 8px; font: 17px "Microsoft JhengHei UI", sans-serif; color: #55606e; outline: none; }
+/* It has the cursor, but #typing shows its text. */
+#plain { width: 100%; height: 1px; padding: 0; border: 0; opacity: 0; }
+#buttons { display: flex; flex-wrap: wrap; gap: 12px; padding: 18px 28px 22px; }
+button { font: 700 24px "Microsoft JhengHei UI", sans-serif; padding: 12px 24px; border-radius: 10px; border: 2px solid #8792a0; background: #fff; color: #1b1f24; cursor: pointer; text-align: left; }
+button small { display: block; font-size: 18px; font-weight: 400; }
+button.main { background: #1f5fa8; border-color: #1f5fa8; color: #fff; }
+button:hover { filter: brightness(0.93); }
+button:focus-visible { outline: 4px solid #f5b301; }
+body[data-screen="menu"] #buttons { flex-direction: column; }
+body[data-screen="menu"] button { font-size: 30px; display: flex; justify-content: space-between; align-items: center; }
+body[data-screen="menu"] small { font-size: 22px; }
+button.good small { color: #1a7336; font-weight: 700; }
+button.bad small { color: #b3261e; font-weight: 700; }
+button.main small { color: #fff; }
+/* The smaller windows. */
+body[data-layout="corner"] h1, body[data-layout="slides"] h1 { font-size: 32px; }
+body[data-layout="corner"] #lines { font-size: 21px; }
+body[data-layout="corner"] button, body[data-layout="slides"] button { font-size: 21px; }
+/* 「請用滑鼠點這裡一下」: the whole window is the target. */
+body[data-screen="A-click-here"] { background: #ffe9a8; cursor: pointer; }
+body[data-screen="A-click-here"] h1 { font-size: 68px; text-align: center; }
+body[data-screen="A-click-here"] #lines { text-align: center; }
+/* The box must keep the cursor, but an empty box looks like a question. */
+body[data-screen="A-click-here"] #typing { height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; }
