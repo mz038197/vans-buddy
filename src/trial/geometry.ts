@@ -11,3 +11,11 @@ export const inside = (inner: Area, outer: Area): boolean =>
 
 /** The index of the display that holds the whole area, or -1 when a part is off that display. */
 export const displayOf = (area: Area, displays: Area[]): number => displays.findIndex((d) => inside(area, d));
+
+/** The index of the display that shows most of the area. A slide show can be a pixel larger than its display. */
+export function mostlyOn(area: Area, displays: Area[]): number {
+  const shared = (d: Area) =>
+    Math.max(0, Math.min(area.x + area.width, d.x + d.width) - Math.max(area.x, d.x)) * Math.max(0, Math.min(area.y + area.height, d.y + d.height) - Math.max(area.y, d.y));
+  const all = displays.map(shared);
+  return Math.max(...all) > 0 ? all.indexOf(Math.max(...all)) : -1;
+}

@@ -138,7 +138,7 @@ export async function start(win: BrowserWindow, data: string, rehearse: number):
     if (closing) return;
     closing = true;
     flow.stop();
-    const limit = new Promise((r) => setTimeout(r, 15_000));
+    const limit = new Promise((r) => setTimeout(r, 25_000));
     void Promise.race([slides, limit]).finally(() => setTimeout(() => win.destroy(), 300));
   });
   win.on("closed", () => app.quit());

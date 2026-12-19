@@ -199,6 +199,7 @@ $script:app = $null; $script:deck = $null; $script:show = $null; $script:page = 
 
 function Add-Slides($deck, [int]$slides) {
   for ($i = 1; $i -le $slides; $i++) {
+    if ([PageTurnDesk]::Stop -and -not $DryRun) { throw "stopped" }
     $slide = Invoke-Office { $deck.Slides.Add($i, 11) } # ppLayoutTitleOnly
     Invoke-Office { $slide.Shapes.Item(1).TextFrame.TextRange.Text = "$([char]0x7B2C) $i $([char]0x9801)" } | Out-Null
   }
@@ -325,7 +326,7 @@ try {
   else { Send-Event @{ event = "done" } }
 } catch {
   [Console]::Error.WriteLine($_.Exception.Message)
-  Send-Event @{ event = "stopped"; reason = $(if ($running) { "show-ended" } else { "error" }) }
+  Send-Event @{ event = "stopped"; reason = $(if ([PageTurnDesk]::Stop) { "teacher" } elseif ($running) { "show-ended" } else { "error" }) }
 } finally {
   [PageTurnDesk]::StopWatching()
   Close-Show

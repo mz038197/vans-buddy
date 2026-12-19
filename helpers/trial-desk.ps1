@@ -4,6 +4,8 @@
 #   {"do":"click","x":1,"y":2}         a real mouse click, only on the trial window (needs -Real)
 #   {"do":"shot","path":"C:\\a\\01"}   pictures of only the trial window and the slide show (needs -Real)
 #   {"do":"clean"}                     close what the trial left open (needs -Real)
+#   {"do":"left"}                      how many processes of PowerPoint and of the trial run
+# With -Real it also closes the trial when stdin ends without "clean", or after 160 seconds, whatever the driver does.
 # Without -Real it only reads, and it also finds invisible windows.
 param([Parameter(Mandatory)][string]$Exe, [switch]$Real)
 $ErrorActionPreference = "Stop"
@@ -39,7 +41,8 @@ public static class TrialDesk {
   static string exe; static bool real; static POINT mouse;
   static readonly string TITLE = "\u5925\u4f34\u8a66\u7528";
 
-  public static void Start(string path, bool r) { SetThreadDpiAwarenessContext((IntPtr)(-4)); exe = path; real = r; GetCursorPos(out mouse); }
+  public static void Start(string path, bool r) { SetThreadDpiAwarenessContext((IntPtr)(-4)); exe = path; real = r; GetCursorPos(out mouse); if (r) CloseAfter(160); }
+  static void CloseAfter(int seconds) { var t = new Thread(() => { Thread.Sleep(seconds * 1000); CloseTrial(); }); t.IsBackground = true; t.Start(); }
   static string Class(IntPtr h) { var s = new StringBuilder(200); GetClassName(h, s, 200); return s.ToString(); }
   static string Title(IntPtr h) { var s = new StringBuilder(200); GetWindowText(h, s, 200); return s.ToString(); }
   static Process Owner(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); try { return Process.GetProcessById((int)p); } catch { return null; } }
@@ -75,9 +78,17 @@ public static class TrialDesk {
   public static bool Click(int x, int y) {
     POINT p; p.x = x; p.y = y;
     IntPtr trial = Find(IsTrial);
-    if (!real || trial == IntPtr.Zero || GetAncestor(WindowFromPoint(p), 2) != trial) return false;
-    SetCursorPos(x, y); Thread.Sleep(80); mouse_event(2, 0, 0, 0, IntPtr.Zero); Thread.Sleep(50); mouse_event(4, 0, 0, 0, IntPtr.Zero);
-    return true;
+    if (!real || trial == IntPtr.Zero) return false;
+    // Between displays with different scales the mouse can land next to the target. Press only when it is there,
+    // and only when the trial window is under it at that moment.
+    for (int i = 0; i < 5; i++) {
+      SetCursorPos(x, y); Thread.Sleep(80);
+      POINT now; GetCursorPos(out now);
+      if (Math.Abs(now.x - x) > 2 || Math.Abs(now.y - y) > 2 || GetAncestor(WindowFromPoint(now), 2) != trial) continue;
+      mouse_event(2, 0, 0, 0, IntPtr.Zero); Thread.Sleep(50); mouse_event(4, 0, 0, 0, IntPtr.Zero);
+      return true;
+    }
+    return false;
   }
 
   // The parts of `area` that windows of other programs cover. `above`: the windows above the wanted one.
@@ -85,6 +96,17 @@ public static class TrialDesk {
     var hit = new List<Rectangle>();
     foreach (var r in above) { var both = Rectangle.Intersect(area, r); if (both.Width > 0 && both.Height > 0) { both.Offset(-area.X, -area.Y); hit.Add(both); } }
     return hit;
+  }
+
+  // The visible windows of other programs above the slide show.
+  static List<Rectangle> Above(IntPtr show, IntPtr trial) {
+    var above = new List<Rectangle>();
+    foreach (var h in Windows()) {
+      if (h == show) break;
+      int cloaked; DwmGetWindowAttribute(h, 14, out cloaked, 4);
+      if (h != trial && IsWindowVisible(h) && !IsIconic(h) && cloaked == 0) above.Add(Frame(h));
+    }
+    return above;
   }
 
   public static int Shot(string path) {
@@ -102,14 +124,9 @@ public static class TrialDesk {
     }
     // The slide show as it is on the display, with the trial window in front. Grey covers all other windows.
     if (show != IntPtr.Zero) {
-      var area = Frame(show); var above = new List<Rectangle>();
-      foreach (var h in Windows()) {
-        if (h == show) break;
-        int cloaked; DwmGetWindowAttribute(h, 14, out cloaked, 4);
-        if (h != trial && IsWindowVisible(h) && !IsIconic(h) && cloaked == 0) above.Add(Frame(h));
-      }
+      var area = Frame(show); var above = Above(show, trial);
       using (var b = new Bitmap(area.Width, area.Height)) {
-        using (var g = Graphics.FromImage(b)) { g.CopyFromScreen(area.Location, Point.Empty, area.Size); foreach (var r in Foreign(area, above)) g.FillRectangle(Brushes.Gray, r); }
+        using (var g = Graphics.FromImage(b)) { g.CopyFromScreen(area.Location, Point.Empty, area.Size); above.AddRange(Above(show, trial)); foreach (var r in Foreign(area, above)) g.FillRectangle(Brushes.Gray, r); }
         b.Save(path + "-together.png"); n++;
       }
     }
@@ -129,12 +146,12 @@ function Wait-Until([scriptblock]$ok, [int]$seconds) { $end = (Get-Date).AddSeco
 # The trial closes its slides itself. This is for when it did not. It closes only the deck of the trial.
 function Close-Rest {
   [TrialDesk]::CloseTrial()
-  Wait-Until { -not [TrialDesk]::TrialOpen() -and -not (Get-Process POWERPNT -ErrorAction SilentlyContinue) } 18
+  Wait-Until { -not [TrialDesk]::TrialOpen() -and -not (Get-Process POWERPNT -ErrorAction SilentlyContinue) } 28
   if (Get-Process POWERPNT -ErrorAction SilentlyContinue) {
     try {
       $office = [Runtime.InteropServices.Marshal]::GetActiveObject("PowerPoint.Application")
       foreach ($deck in @($office.Presentations)) {
-        if ($deck.Path -eq "" -and $deck.Slides.Count -gt 5 -and $deck.Slides.Item(1).Shapes.Item(1).TextFrame.TextRange.Text -eq "$([char]0x7B2C) 1 $([char]0x9801)") { $deck.Saved = -1; $deck.Close() }
+        if ($deck.Path -eq "" -and ($deck.Slides.Count -eq 0 -or $deck.Slides.Item(1).Shapes.Item(1).TextFrame.TextRange.Text -eq "$([char]0x7B2C) 1 $([char]0x9801)")) { $deck.Saved = -1; $deck.Close() }
       }
       if ($office.Presentations.Count -eq 0) { $office.Quit() }
       $deck = $null; $office = $null
@@ -145,6 +162,7 @@ function Close-Rest {
   [TrialDesk]::MouseBack()
 }
 
+$cleaned = $false
 '{"ready":true}'
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   $c = $line | ConvertFrom-Json
@@ -153,8 +171,9 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       "look" { [TrialDesk]::Look() }
       "click" { @{ ok = [TrialDesk]::Click($c.x, $c.y) } | ConvertTo-Json -Compress }
       "shot" { @{ ok = [TrialDesk]::Shot($c.path) } | ConvertTo-Json -Compress }
-      "clean" { if ($Real) { Close-Rest }; @{ ok = $true } | ConvertTo-Json -Compress }
+      "clean" { if ($Real) { Close-Rest }; $cleaned = $true; @{ ok = $true } | ConvertTo-Json -Compress }
       "left" { @{ powerPoint = @(Get-Process POWERPNT -ErrorAction SilentlyContinue).Count; trial = (Get-Trial).Count } | ConvertTo-Json -Compress }
     }
   } catch { @{ error = $_.Exception.Message } | ConvertTo-Json -Compress }
 }
+if ($Real -and -not $cleaned) { Close-Rest }

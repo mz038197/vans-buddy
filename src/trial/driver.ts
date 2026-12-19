@@ -3,14 +3,15 @@
 //   node dist/trial/driver.js rehearse            an invisible window, a fake slide show, once on each display
 //   node dist/trial/driver.js real --vans-agreed  the real desktop: PowerPoint, mouse and keys. Vans must agree each time.
 //
-// Both use the same steps. They differ only in the launcher argument, in who clicks, and in the pictures.
+// Both use the same steps. Only 「real」 moves the mouse, makes pictures, and checks the foreground, the order of the
+// windows and PowerPoint. It also accepts that the window gets the foreground without a click.
 // 「real」 refuses to start when the last rehearsal had an error, or when a file of the trial changed after it.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { displayOf, toDesktop, toPage, type Area, type Point } from "./geometry";
+import { displayOf, mostlyOn, toDesktop, toPage, type Area, type Point } from "./geometry";
 import { PAGE_PLAN, TYPING_TEXT } from "./page-turns";
 import { trialFolder } from "./result";
 
@@ -19,14 +20,14 @@ const EXE = path.join(ROOT, "node_modules", "electron", "dist", "electron.exe");
 const LAUNCHER = path.join(ROOT, "開始試用.vbs");
 const PASSED = path.join(trialFolder(), "rehearsal", "passed.json");
 /** From the open window to the end. The rest of the 3 minutes is for closing. */
-const LIMIT_MS = 150_000;
+const LIMIT_MS = 110_000;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** All files that a run uses. A change after the rehearsal makes the rehearsal worthless. */
+/** The source and the built program. A change after the rehearsal makes the rehearsal worthless. */
 function fingerprint(): string {
   const hash = createHash("sha256");
-  const files = ["helpers", "renderer", "src/trial"].flatMap((d) => readdirSync(path.join(ROOT, d)).filter((f) => d === "src/trial" || f.startsWith("trial")).map((f) => path.join(ROOT, d, f)));
-  for (const f of [LAUNCHER, ...files].sort()) hash.update(f).update(readFileSync(f));
+  const files = ["helpers", "renderer", "src", "dist"].flatMap((d) => readdirSync(path.join(ROOT, d), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name)));
+  for (const f of [LAUNCHER, path.join(ROOT, "package-lock.json"), ...files].sort()) hash.update(f).update(readFileSync(f));
   return hash.digest("hex");
 }
 
@@ -50,10 +51,14 @@ class Desk {
     this.proc.on("close", () => this.waiting.splice(0).forEach((w) => w('{"error":"the desk helper ended"}')));
   }
 
-  async ask<T>(command: object): Promise<T> {
+  async ask<T>(command: object, seconds = 10): Promise<T> {
     await this.ready;
-    const line = await new Promise<string>((r) => {
-      this.waiting.push(r);
+    const line = await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("看桌面的程式沒有回答")), seconds * 1000);
+      this.waiting.push((answer) => {
+        clearTimeout(timer);
+        resolve(answer);
+      });
       this.proc.stdin.write(`${JSON.stringify(command)}\n`);
     });
     const answer = JSON.parse(line) as T & { error?: string };
@@ -148,12 +153,11 @@ class Run {
   constructor(private readonly desk: Desk, private readonly port: number, private readonly rehearse: number, private readonly out: string) {}
 
   private check(ok: boolean, what: string, detail = ""): void {
-    this.steps.push({ ok, what, detail });
-    console.log(`${ok ? "對" : "錯"}  ${((Date.now() - this.startedAt) / 1000).toFixed(1).padStart(5)} 秒  ${what}${detail ? `（${detail}）` : ""}`);
+    this.note(ok, what, detail);
     if (!ok) throw new Wrong(what);
   }
 
-  /** A note about the real desktop that does not stop the run. */
+  /** A check that does not stop the run when it is wrong. */
   private note(ok: boolean, what: string, detail = ""): void {
     this.steps.push({ ok, what, detail });
     console.log(`${ok ? "對" : "錯"}  ${((Date.now() - this.startedAt) / 1000).toFixed(1).padStart(5)} 秒  ${what}${detail ? `（${detail}）` : ""}`);
@@ -197,14 +201,14 @@ class Run {
   private async place(where: string, withShow = false): Promise<Look> {
     let look = await this.look();
     let now = await this.page.state();
-    const good = () => !!look.trial && !!look.client && displayOf(look.trial, look.displays) >= 0 && Math.abs(look.client.width - now.width * now.scale) <= 2 && (!withShow || (!!look.show && displayOf(look.trial, look.displays) === displayOf(look.show, look.displays)));
+    const good = () => !!look.trial && !!look.client && displayOf(look.trial, look.displays) >= 0 && Math.abs(look.client.width - now.width * now.scale) <= 2 && (!withShow || (!!look.show && displayOf(look.trial, look.displays) === mostlyOn(look.show, look.displays) && (!!this.rehearse || look.trialAboveShow === true)));
     // The window needs a moment after a move to another display.
     for (let i = 0; i < 12 && !good(); i++) {
       await sleep(100);
       [look, now] = [await this.look(), await this.page.state()];
     }
     const at = look.trial ? `第 ${displayOf(look.trial, look.displays) + 1} 個螢幕，${look.trial.x},${look.trial.y} ${look.trial.width}x${look.trial.height}，縮放 ${now.scale * 100}%` : "找不到視窗";
-    this.check(good(), `${where}：${withShow ? "提示和投影片在同一個螢幕，而且" : ""}視窗整個在畫面裡`, withShow && look.show ? `${at}；投影片在第 ${displayOf(look.show, look.displays) + 1} 個螢幕` : at);
+    this.check(good(), `${where}：${withShow ? "提示和投影片在同一個螢幕，而且" : ""}視窗整個在畫面裡`, withShow && look.show ? `${at}；投影片在第 ${mostlyOn(look.show, look.displays) + 1} 個螢幕` : at);
     if (withShow && !this.rehearse) this.check(look.trialAboveShow === true, `${where}：小視窗在投影片前面`);
     return look;
   }
@@ -252,7 +256,12 @@ class Run {
     await this.place("正在打開");
     await this.shot("opening");
     await this.until("選單出現", ["menu"], 40);
-    const menu = await this.place("選單");
+    let menu = await this.place("選單");
+    // The second way to take the foreground needs a moment.
+    for (let i = 0; i < 30 && !this.rehearse && menu.foreground !== "trial"; i++) {
+      await sleep(100);
+      menu = await this.look();
+    }
     if (!this.rehearse) this.note(menu.foreground === "trial", "選單打開時在最前面，而且鍵盤在它上面", `前景：${menu.foreground}`);
     await this.shot("menu");
 
@@ -311,7 +320,7 @@ class Run {
     }
     // In a rehearsal the window is invisible, so nobody can close it.
     if (this.rehearse) await this.page?.send("Page.close").catch(() => {});
-    else await this.desk.ask({ do: "clean" });
+    else await this.desk.ask({ do: "clean" }, 45);
     const left = await this.closed(15);
     this.note(left.trial === 0 && (!!this.rehearse || left.powerPoint === 0), "畫面還給 Vans：沒有留下視窗", `試用程式 ${left.trial}，PowerPoint ${this.rehearse ? "沒有用到" : left.powerPoint}`);
   }
@@ -360,6 +369,10 @@ async function main(): Promise<number> {
     for (let n = 1; n <= displays.length; n++) {
       console.log(`\n== 排練：假的投影片在第 ${n} 個螢幕（${displays[n - 1].width}x${displays[n - 1].height}）`);
       ok = (await once(n)) && ok;
+    }
+    if (fingerprint() !== before) {
+      console.log("錯：排練時程式改過或重新建置過。再排練一次。");
+      ok = false;
     }
     if (ok) writeFileSync(PASSED, JSON.stringify({ fingerprint: before, displays }));
     console.log(ok ? "\n對：排練全部正確，可以進行正式測試" : "\n錯：排練有錯，不可以進行正式測試");

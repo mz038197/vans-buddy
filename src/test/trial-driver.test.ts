@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { displayOf, toDesktop, toPage, type Area } from "../trial/geometry";
+import { displayOf, mostlyOn, toDesktop, toPage, type Area } from "../trial/geometry";
 import { mayRunReal } from "../trial/driver";
 import { launchPageTurns, runPageTurns } from "../trial/page-turns";
 import { placeWindow } from "../trial/place";
@@ -29,6 +29,12 @@ test("視窗有一部分跑到螢幕外，就不算在那個螢幕裡", () => {
   assert.equal(displayOf({ x: 477, y: 156, width: 966, height: 713 }, DISPLAYS), 1);
   assert.equal(displayOf({ x: 78, y: 1784, width: 1778, height: 989 }, DISPLAYS), 0);
   assert.equal(displayOf({ x: 1000, y: 500, width: 966, height: 713 }, DISPLAYS), -1);
+});
+
+test("投影片比螢幕大一個像素時，還是算在那個螢幕", () => {
+  assert.equal(mostlyOn({ x: -476, y: 1079, width: 2882, height: 1802 }, DISPLAYS), 0);
+  assert.equal(mostlyOn({ x: -1, y: -1, width: 1922, height: 1082 }, DISPLAYS), 1);
+  assert.equal(mostlyOn({ x: 9000, y: 0, width: 10, height: 10 }, DISPLAYS), -1);
 });
 
 test("兩個螢幕上，三種大小的視窗都整個放得進去", () => {
