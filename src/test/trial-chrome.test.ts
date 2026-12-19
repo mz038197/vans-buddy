@@ -1,0 +1,75 @@
+// VC-329 trial B, with the real test pages and a fake Claude Code. No Chrome and no real Claude Code.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { tmpdir } from "node:os";
+import { AcpSessions } from "../trial/acp-pair";
+import { judgeChromeRounds, runChromeRounds, TestSite } from "../trial/chrome-sessions";
+
+async function play(mode: string, opts: { limitMs?: number; stopAfter?: number } = {}) {
+  const sessions = new AcpSessions({
+    command: process.execPath,
+    args: [path.join(__dirname, "trial-fake-acp.js")],
+    env: { ...process.env, TRIAL_FAKE: mode },
+    cwd: tmpdir(),
+    claudeOptions: {},
+  });
+  const site = new TestSite();
+  let rounds = 0;
+  try {
+    await site.start();
+    await sessions.start();
+    const runs = await runChromeRounds(sessions, site, () => void rounds++, () => rounds >= (opts.stopAfter ?? Infinity), opts.limitMs);
+    return { runs, result: judgeChromeRounds(runs, site.events) };
+  } finally {
+    sessions.close();
+    site.close();
+  }
+}
+
+test("5 輪都用自己的分頁登記時合格；兩個 session 真的同時做；其他工具錯誤只列出來", async () => {
+  const { runs, result } = await play("ok");
+  assert.equal(result.pass, true, result.lines.join("\n"));
+  assert.equal(runs.length, 10);
+  assert.ok(runs.every((r) => r.reply.endsWith("同時 2")));
+  assert.ok(result.lines.includes("其他工具錯誤（不影響合格，請看一下）：10 次"));
+  assert.ok(result.lines.includes("第 1 輪 甲：find：Element not found"));
+});
+
+test("兩個 session 用到同一個分頁時不合格", async () => {
+  const { result } = await play("shared-tab");
+  assert.equal(result.pass, false);
+  assert.ok(result.lines.includes("第 1 輪 乙：和另一個 session 用了同一個分頁"));
+});
+
+test("暗號打到另一個 session 的頁面時不合格", async () => {
+  const { result } = await play("swap");
+  assert.equal(result.pass, false);
+  assert.ok(result.lines.includes("第 1 輪 甲：頁面收到不是它的暗號"));
+});
+
+test("同一個 session 換到別的分頁時不合格", () => {
+  const run = (round: number) => ({ session: "甲" as const, round, word: "w", code: "c", reply: "c", disconnects: [], toolErrors: [] });
+  const at = (round: number, tab: string) => ({ session: "甲" as const, round, tab, kind: "submit" as const, word: "w" });
+  const r = judgeChromeRounds([run(1), run(2)], [at(1, "x"), at(2, "y")]);
+  assert.ok(r.lines.includes("第 2 輪 甲：沒有用自己原來的分頁"));
+});
+
+test("工具說 Chrome 斷線時不合格，就算後來完成了", async () => {
+  const { result } = await play("disconnect");
+  assert.equal(result.pass, false);
+  assert.ok(result.lines.includes("斷線：5 次"));
+  assert.ok(result.lines.includes("沒有完成：0 次"));
+});
+
+test("超過時間的那一輪會停掉，算沒有完成", async () => {
+  const { result } = await play("hang", { limitMs: 60 });
+  assert.equal(result.pass, false);
+  assert.ok(result.lines.includes("第 5 輪 乙：超過時間"));
+});
+
+test("中途停止時沒有結論", async () => {
+  const { result } = await play("ok", { stopAfter: 2 });
+  assert.equal(result.pass, null);
+  assert.ok(result.lines.includes("做完的輪數：1/5"));
+});
