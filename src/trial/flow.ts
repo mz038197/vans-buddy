@@ -4,7 +4,7 @@ import type { Clock } from "../core/ports";
 import { findChromeProblem, judgeChromeRounds, ROUNDS, runChromeRounds, TestSite, type ChromeProblem, type SessionsPort } from "./chrome-sessions";
 import { judgePresses, PressTrial, type Press } from "./earphone-presses";
 import { judgePageTurns, OTHER_PLAN, PAGE_PLAN, TURN_SECONDS, type PageTurnEvent, type Stage } from "./page-turns";
-import type { TrialResult } from "./result";
+import { quote, type TrialResult } from "./result";
 import * as screens from "./screens";
 import { ITEMS, type Item, type Screen, type Status } from "./screens";
 
@@ -106,7 +106,7 @@ export class TrialFlow {
       result = await { A: () => this.pages(), B: () => this.chrome(), C: () => this.earphone() }[item]();
     } catch (err) {
       if (err instanceof LeftEarly) return null;
-      result = { item, title: "程式出錯", pass: null, open: "程式出錯了，不是你的錯", lines: [(err as Error).message] };
+      result = { item, title: "程式出錯", pass: null, open: "程式出錯了，不是你的錯", lines: [quote((err as Error).message)] };
     } finally {
       this.onStop = null;
     }

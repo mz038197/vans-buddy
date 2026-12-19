@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { PromptResult } from "./acp-pair";
-import type { TrialResult } from "./result";
+import { quote, type TrialResult } from "./result";
 
 export const ROUNDS = 5;
 export const ROUND_LIMIT_MS = 180_000;
@@ -156,12 +156,6 @@ export async function runChromeRounds(sessions: SessionsPort, site: TestSite, sh
   }
   return runs;
 }
-
-/** Words for the result file. Claude and Chrome can name other pages of Vans, and the file goes to Jira. */
-const quote = (text: string) => {
-  const clean = text.replace(/https?:\/\/(?!127\.0\.0\.1)\S+/g, "（網址）").replace(/\s+/g, " ").trim();
-  return clean.length > 100 ? `${clean.slice(0, 100)}…` : clean;
-};
 
 export function judgeChromeRounds(runs: RoundRun[], events: PageEvent[]): TrialResult {
   const owners = new Map<string, Set<SessionName>>();

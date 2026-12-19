@@ -24,15 +24,23 @@ export function parseDesk(json: string): Desk {
   const d = JSON.parse(json) as Partial<Desk>;
   // A check that failed gives null. That is not the same as "nothing plays".
   const names = (ids: string[] | null | undefined) => (Array.isArray(ids) ? [...new Set(ids.map(appName))] : null);
-  return { powerPointOpen: !!d.powerPointOpen, chromeOpen: !!d.chromeOpen, output: d.output ?? "", playing: names(d.playing), microphone: names(d.microphone) };
+  return { powerPointOpen: d.powerPointOpen === true, chromeOpen: d.chromeOpen !== false, output: d.output ?? "", playing: names(d.playing), microphone: names(d.microphone) };
 }
 
-/** `extra`: ["-Broken"] in a test. */
+/**
+ * Never fails. No answer means: not known. Then trial C asks Vans. Trials A and B go on, because their next step checks
+ * PowerPoint and Chrome again. `extra`: ["-Broken"] in a test.
+ */
 export const readDesk = (script: string, extra: string[] = []): Promise<Desk> =>
-  new Promise((resolve, reject) =>
-    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, ...extra], { encoding: "utf8", windowsHide: true, timeout: 10_000 }, (err, stdout) =>
-      err ? reject(err) : resolve(parseDesk(stdout)),
-    ),
+  new Promise((resolve) =>
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, ...extra], { encoding: "utf8", windowsHide: true, timeout: 10_000 }, (err, stdout) => {
+      try {
+        resolve(parseDesk(stdout));
+      } catch {
+        if (err) console.error(err.message);
+        resolve(parseDesk("{}"));
+      }
+    }),
   );
 
 /** The 「用耳機鍵喚醒夥伴」 setting in the 夥伴資料夾. It only reads. No file: the 夥伴 has it off. */

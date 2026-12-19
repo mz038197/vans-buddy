@@ -30,7 +30,7 @@ public static class SoundOutput {
   }
 }
 '@
-Add-Type -TypeDefinition $src
+try { Add-Type -TypeDefinition $src } catch { [Console]::Error.WriteLine($_.Exception.Message) }
 
 # Media sessions that play now: they take the play key of the earphone.
 function Get-Playing {
@@ -49,8 +49,9 @@ function Get-Playing {
 # Programs that use the microphone now: Windows writes LastUsedTimeStop = 0 while one does.
 function Get-Microphone {
   $root = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'
+  # An error ends the function, and then the answer is "not known".
   foreach ($path in @($root, "$root\NonPackaged")) {
-    foreach ($key in @(Get-ChildItem $path -ErrorAction SilentlyContinue)) {
+    foreach ($key in @(Get-ChildItem $path)) {
       $start = $key.GetValue('LastUsedTimeStart'); $stop = $key.GetValue('LastUsedTimeStop')
       if ($start -and $null -ne $stop -and $stop -eq 0) { $key.PSChildName }
     }

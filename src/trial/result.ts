@@ -13,6 +13,8 @@ export interface TrialResult {
   open?: string;
   /** Why it did not pass, in words for the teacher. */
   why?: string;
+  /** What Vans must still do, also after a good result. */
+  todo?: string;
   lines: string[];
   /** The short lines for the end screen when the result could not be saved. Without it: `lines`. */
   short?: string[];
@@ -24,9 +26,18 @@ export interface TrialResult {
  */
 export const trialFolder = (home = homedir()) => path.join(home, ".vansbuddy-trial");
 
+/**
+ * Words of another program for the result file, which goes to Jira: no address of another page, no path, not too long.
+ * Claude says the cause at the end, so the end stays.
+ */
+export function quote(text: string): string {
+  const clean = text.replace(/https?:\/\/(?!127\.0\.0\.1)\S+/g, "（網址）").replace(/[A-Za-z]:[\\/][^\s"'，。]+/g, "（路徑）").replace(/\s+/g, " ").trim();
+  return clean.length > 160 ? `${clean.slice(0, 50)}…${clean.slice(-110)}` : clean;
+}
+
 export function toMarkdown(result: TrialResult, at: Date): string {
   const verdict = result.pass === null ? `還沒有結論：${result.open ?? "沒有做完"}` : result.pass ? "合格" : "不合格";
-  return [`### ${result.item}. ${result.title}：${verdict}`, "", `時間：${at.toLocaleString("zh-TW", { hour12: false })}`, "", ...result.lines.map((l) => `- ${l}`), ""].join("\n");
+  return [`### ${result.item}. ${result.title}：${verdict}`, "", `時間：${at.toLocaleString("zh-TW", { hour12: false })}`, "", ...[...(result.todo ? [result.todo] : []), ...result.lines].map((l) => `- ${l}`), ""].join("\n");
 }
 
 /** Write the result and return the file path. A new run never overwrites an old result. */

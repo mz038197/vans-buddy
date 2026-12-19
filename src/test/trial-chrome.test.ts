@@ -97,6 +97,8 @@ test("測試頁沒有給分頁編號時，說不能判斷，不說用錯分頁�
   assert.ok(r.lines.includes("用錯分頁：0 次"));
   assert.ok(r.lines.some((l) => l.includes("沒有回報它在哪個分頁")));
   const said = judgeChromeRounds([run("甲", "打不開 https://school.example/class?id=3")], []);
+  const long = judgeChromeRounds([run("甲", `我先打開測試頁。${"步驟，".repeat(80)}最後按鈕沒有反應`)], []);
+  assert.ok(long.lines.some((l) => l.includes("最後按鈕沒有反應")));
   assert.ok(said.lines.includes("第 1 輪 甲：測試頁沒有收到暗號。Claude 說：「打不開 （網址）」"), said.lines.join("\n"));
 });
 

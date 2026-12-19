@@ -80,7 +80,8 @@ test("A 中途停掉時，結果檔還是有收到的字", async () => {
 test("A 的程式卡在 PowerPoint 時，會自己停掉，並說 PowerPoint 可能還開著", async () => {
   const { results } = await rehearse(only("A", { pages: (seen) => seen({ event: "stage", name: "full" }) , click: (s) => (s.id === "A-running" ? "none" : undefined) }));
   assert.equal(results[0].pass, null);
-  assert.match(results[0].open!, /一直沒有回應.*可能還開著/);
+  assert.match(results[0].open!, /一直沒有回應/);
+  assert.match(results[0].todo!, /請自己關掉/);
 });
 
 test("C 查不到有沒有聲音或麥克風時，請 Vans 看，不當成沒有；直接繼續時寫在結果裡", async () => {
@@ -100,6 +101,8 @@ test("C 的接收程式沒有準備好時，不請 Vans 按，原因不怪耳機
 test("檢查聲音的程式真的查不到時，回報查不到，不回報沒有聲音", async () => {
   const desk = await readDesk(path.join(__dirname, "..", "..", "helpers", "trial-checks.ps1"), ["-Broken"]);
   assert.deepEqual([desk.playing, desk.microphone, desk.output], [null, null, ""]);
+  // The whole check fails: nothing is known, and no error ends the trial.
+  assert.deepEqual(await readDesk("no-such-file.ps1"), { powerPointOpen: false, chromeOpen: true, output: "", playing: null, microphone: null });
 });
 
 test("按停止：說是自己按的，存成沒有結論；在倒數時停止就回到選單，不存結果", async () => {

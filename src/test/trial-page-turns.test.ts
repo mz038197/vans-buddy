@@ -60,11 +60,28 @@ test("只有一個螢幕時照樣合格；另一個螢幕沒做完時沒有結�
   assert.match(other.open!, /主螢幕做完了。另一個螢幕沒有做完：投影片沒有移到另一個螢幕/);
 });
 
+test("投影片留在另一個螢幕時，不說主螢幕做完了，也不算合格", () => {
+  const swapped = GOOD.map((e) => (e.event === "show-open" ? { ...e, main: !e.main } : e));
+  const r = judgePageTurns(swapped, STAGE_TEXT);
+  assert.equal(r.pass, null);
+  assert.match(r.open!, /沒有移到主螢幕/);
+  assert.ok(r.lines.includes("主螢幕換頁：6/6 次正確"));
+  const skipped = collect((seen) => pagesWith(seen, "not-moved")).map((e) => (e.event === "show-open" ? { ...e, main: false } : e));
+  assert.match(judgePageTurns(skipped, { full: STAGE_TEXT.full }).open!, /^另一個螢幕做完了。主螢幕沒有做完/);
+});
+
+test("PowerPoint 沒有關掉時，合格的結果也會請 Vans 關；停住時也會", () => {
+  assert.match(judgePageTurns([...GOOD, { event: "still-open" }], STAGE_TEXT).todo!, /請自己關掉/);
+  const late = judgePageTurns([{ event: "stopped", reason: "teacher", detail: "" }, { event: "stopped", reason: "stuck", detail: "" }], {});
+  assert.match(late.todo!, /請自己關掉/);
+  assert.equal(judgePageTurns(GOOD, STAGE_TEXT).todo, undefined);
+});
+
 test("每一種停下來都有自己的原因；PowerPoint 的錯誤訊息也寫出來", () => {
   const open = (reason: Reason) => judgePageTurns(collect(stopsWith(reason)), {}).open!;
   assert.match(open("no-show-window"), /找不到它的視窗/);
   assert.match(open("powerpoint-open"), /PowerPoint 還開著/);
-  assert.match(open("stuck"), /可能還開著，請自己關掉/);
+  assert.match(open("stuck"), /一直沒有回應/);
   assert.match(judgePageTurns(GOOD.slice(0, 15), {}).open!, /原因不明/);
   const detail = judgePageTurns([{ event: "stopped", reason: "no-powerpoint", detail: "80040154 class not registered" }], {});
   assert.ok(detail.lines.includes("錯誤訊息：80040154 class not registered"));
@@ -99,12 +116,14 @@ test("試跑：PowerPoint 沒有給視窗的編號，還是找得到投影片，
 });
 
 test("試跑：真的環境少了東西時，說出準確的原因，而且不做下一步", async () => {
-  const [noWindow, ended, stuck, one, late, slow] = await Promise.all([
+  const [noWindow, ended, stuck, one, late, notMain, covered, slow] = await Promise.all([
     dryRun("-FakeCase", "no-window"),
     dryRun("-FakeCase", "show-ends"),
     dryRun("-FakeCase", "stuck"),
     dryRun("-FakeCase", "one-display"),
     dryRun("-FakeCase", "late"),
+    dryRun("-FakeCase", "not-main", "-FakeDisplay", "1"),
+    dryRun("-FakeCase", "covered"),
     dryRun("-LimitSeconds", "3"),
   ]);
   const last = (events: PageTurnEvent[]) => events.filter((e) => e.event === "stopped").map((e) => e.reason);
@@ -114,6 +133,10 @@ test("試跑：真的環境少了東西時，說出準確的原因，而且不�
   assert.match(judgePageTurns(stuck, STAGE_TEXT).why!, /有 26 次沒有換到對的頁/);
   assert.equal(judgePageTurns(one, STAGE_TEXT).pass, true);
   assert.match(judgePageTurns(late, STAGE_TEXT).open!, /剩下的時間不夠/);
+  assert.match(judgePageTurns(covered, STAGE_TEXT).why!, /別的視窗跳到前面/);
+  // With one display, display 1 is the main display.
+  const opens = notMain.filter((e) => e.event === "show-open");
+  if (!opens[0].main) assert.match(judgePageTurns(notMain, STAGE_TEXT).open!, /沒有移到主螢幕/);
   assert.deepEqual(last(slow), ["too-long"]);
 });
 

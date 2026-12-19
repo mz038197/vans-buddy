@@ -12,6 +12,7 @@
 # -DryRun: the same steps with no PowerPoint and no typing. The fake slide show is an invisible window on display
 # -FakeDisplay. Like the real one, it gives no window handle. It asks for the click: the line "click" on stdin.
 # -FakeCase no-window: no window exists. one-display: only one display. show-ends: the show closes in the stage full.
+# not-main: the show does not go to the main display. covered: another window is in front when the typing starts.
 # stuck: the pages do not move. late: no time is left for the other display.
 #
 # Output, one JSON object per line:
@@ -26,6 +27,7 @@
 #   {"event":"stopped","reason":"...","detail":""}         it could not go on. src/trial/page-turns.ts lists the reasons
 #   {"event":"done"}
 #   {"event":"presenter","was":0,"now":0,"registryWas":"0","registryNow":"0"}   the Presenter View setting before and after
+#   {"event":"still-open"}                      PowerPoint did not end
 # It stops when stdin closes.
 param(
   [string]$Plan = "",
@@ -36,7 +38,7 @@ param(
   [string]$OtherBase64 = "",
   [int]$LimitSeconds = 80,
   [int]$FakeDisplay = 1,
-  [ValidateSet("", "no-window", "one-display", "show-ends", "stuck", "late")][string]$FakeCase = "",
+  [ValidateSet("", "no-window", "one-display", "show-ends", "stuck", "late", "not-main", "covered")][string]$FakeCase = "",
   [switch]$FrontOnly,
   [switch]$CompileOnly,
   [switch]$DryRun
@@ -335,13 +337,15 @@ function Wait-Show([bool]$open) {
 
 function Start-Show([int]$first) {
   $script:showWindow = [long]0
+  $script:doing = "show-not-open"
   if ($DryRun) {
     [PageTurnDesk]::CloseFakeShow()
     if ($FakeCase -ne "no-window") { [PageTurnDesk]::OpenFakeShow($FakeDisplay) }
     $script:page = $first
   } else {
     if ($script:show) {
-      Invoke-Office { $script:show.View.Exit() } | Out-Null
+      # An error is no problem: the teacher can have closed the show. Wait-Show checks that its window is gone.
+      try { $script:show.View.Exit() | Out-Null } catch { [Console]::Error.WriteLine($_.Exception.Message) }
       # Else the window of the old show could be taken for the new one.
       [void](Wait-Show $false)
     }
@@ -350,9 +354,10 @@ function Start-Show([int]$first) {
       # The show is open, so an error here must not end it. Close-Show tries again.
       try { Set-Presenter $script:presenterWas } catch { [Console]::Error.WriteLine($_.Exception.Message) }
     }
-    Invoke-Office { $script:show.View.GotoSlide($first) } | Out-Null
   }
   $script:showWindow = Wait-Show $true
+  $script:doing = "turning"
+  if (-not $DryRun) { Invoke-Office { $script:show.View.GotoSlide($first) } | Out-Null }
 }
 function Get-Page { if ($DryRun) { return $script:page }; return [int](Invoke-Office { $script:show.View.CurrentShowPosition }) }
 
@@ -379,14 +384,15 @@ function Close-Show {
   $now = "unknown"
   try { if ($null -ne $script:presenterWas) { Set-Presenter $script:presenterWas; $now = [int](Invoke-Office { $script:settings.ShowPresenterView }) } } catch { [Console]::Error.WriteLine($_.Exception.Message) }
   # Only the trial deck. The script refuses to start when PowerPoint already runs, so Quit closes nothing else.
-  try { if ($script:deck) { $script:deck.Saved = -1; $script:deck.Close() } } catch { }
-  try { if ($script:app.Presentations.Count -eq 0) { $script:app.Quit() } } catch { }
+  try { if ($script:deck) { Invoke-Office { $script:deck.Saved = -1 }; Invoke-Office { $script:deck.Close() } } } catch { [Console]::Error.WriteLine($_.Exception.Message) }
+  try { Invoke-Office { if ($script:app.Presentations.Count -eq 0) { $script:app.Quit() } } } catch { [Console]::Error.WriteLine($_.Exception.Message) }
   # PowerPoint can write its settings when it ends. It ends when nothing here holds it.
   $script:show = $null; $script:settings = $null; $script:deck = $null; $script:app = $null
   [GC]::Collect(); [GC]::WaitForPendingFinalizers()
-  $limit = (Get-Date).AddSeconds(4)
+  $limit = (Get-Date).AddSeconds(6)
   while ((Get-Process POWERPNT -ErrorAction SilentlyContinue) -and (Get-Date) -lt $limit) { Start-Sleep -Milliseconds 100 }
   Send-Event @{ event = "presenter"; was = $script:presenterWas; now = $now; registryWas = $script:registryWas; registryNow = (Read-PresenterRegistry) }
+  if (Get-Process POWERPNT -ErrorAction SilentlyContinue) { Send-Event @{ event = "still-open" } }
 }
 
 # The trial window reads its box and shows the next screen. Then it says "go".
@@ -428,11 +434,13 @@ function Wait-Front {
 function Invoke-Stage([string]$stage, [string]$plan, [string]$base64, [int]$waitMs) {
   $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($base64))
   Test-Stop
+  # Watch before the trial window gets ready. A window that came in front earlier than this gives no event of its own.
+  if (-not $DryRun) { [PageTurnDesk]::StartWatching() }
+  if ($FakeCase -eq "covered" -or (-not $DryRun -and -not [PageTurnDesk]::HasForeground())) { Send-Event @{ event = "foreground"; process = [PageTurnDesk]::Thief() } }
   Send-Event @{ event = "stage"; name = $stage }
   Wait-Go
   Test-Stop
   if (-not $DryRun) {
-    [PageTurnDesk]::StartWatching()
     # The text takes as long as the page turns, so every turn happens while keys arrive.
     [PageTurnDesk]::StartTyping($text, [int]($plan.Length * $waitMs / [Math]::Max(1, $text.Length)))
   }
@@ -481,11 +489,9 @@ try {
   # One spare page on each side, so a wrong extra turn shows up as a wrong page.
   $first = 2 - $low
   Open-Deck ($first + $high + 1)
-  $script:doing = "show-not-open"
   Start-Show $first
-  $script:doing = "turning"
   # When the show does not go to the main display, the run goes on where it is. The result says where that was.
-  [void][PageTurnDesk]::MoveShow($script:showWindow, $true, 0, 0)
+  if ($FakeCase -ne "not-main") { [void][PageTurnDesk]::MoveShow($script:showWindow, $true, 0, 0) }
   if (-not $DryRun) { [PageTurnDesk]::UseWindow($Window) }
   Wait-Front
   Invoke-Stage "full" $Plan $TextBase64 $TurnEveryMs
@@ -497,9 +503,7 @@ try {
     # An error here does not change what the main display showed.
     try {
       $old = [PageTurnDesk]::Place($script:showWindow)
-      $script:doing = "show-not-open"
       Start-Show $first
-      $script:doing = "turning"
       if (-not [PageTurnDesk]::MoveShow($script:showWindow, $false, $old[0], $old[1])) { throw "not-moved" }
       Wait-Front
       Invoke-Stage "other" $OtherPlan $OtherBase64 $otherMs

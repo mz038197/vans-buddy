@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { HelperProcess } from "../main/helper-process";
-import type { TrialResult } from "./result";
+import { quote, type TrialResult } from "./result";
 
 /** N = next page, P = previous page. 14 forward and 6 back, so a page that does not move cannot look right. */
 export const PAGE_PLAN = "NNNPNNNPNNPNNNPNNPNP";
@@ -45,7 +45,7 @@ const REASONS = {
   "not-moved": "投影片沒有移到另一個螢幕",
   "show-ended": "投影片中途被關掉了",
   error: "PowerPoint 在換頁時回報錯誤",
-  stuck: "PowerPoint 一直沒有回應，所以停掉了。PowerPoint 可能還開著，請自己關掉",
+  stuck: "PowerPoint 一直沒有回應，所以停掉了",
   exited: "換頁的程式自己停了，原因不明",
 } as const;
 export type Reason = keyof typeof REASONS;
@@ -55,7 +55,8 @@ export type PageTurnEvent =
   | { event: "presenter"; was: number | null; now: number | "unknown"; registryWas: string; registryNow: string }
   /** `x`, `y`: the middle of the slide show in screen pixels. `main`: it is on the main display. */
   | { event: "show-open"; x: number; y: number; size: string; main: boolean }
-  | { event: "focus-needed" | "done" }
+  /** `still-open`: PowerPoint did not end. */
+  | { event: "focus-needed" | "done" | "still-open" }
   | { event: "stage" | "stage-end"; name: Stage }
   /** Only in a dry run: the title of each slide. */
   | { event: "slides"; titles: string[] }
@@ -99,6 +100,10 @@ export function judgePageTurns(events: PageTurnEvent[], typed: Partial<Record<St
   // The helper can end without a word, for example when Windows ends it.
   const stopped = events.find((e) => e.event === "stopped") ?? (done ? undefined : { reason: "exited" as Reason, detail: "" });
   const badText = (stage: Stage) => typed[stage] !== undefined && typed[stage] !== STAGE_TEXT[stage];
+  // The stage "full" belongs on the main display. When the show stayed elsewhere, the names change places.
+  const moved = shows[0]?.main === false;
+  const [first, second] = moved ? ["另一個螢幕", "主螢幕"] : ["主螢幕", "另一個螢幕"];
+  const leftOpen = events.some((e) => e.event === "still-open" || (e.event === "stopped" && e.reason === "stuck"));
   const unread = typed.full === undefined || (!skipped && typed.other === undefined);
   const why = wrong.length
     ? `有 ${wrong.length} 次沒有換到對的頁`
@@ -110,28 +115,31 @@ export function judgePageTurns(events: PageTurnEvent[], typed: Partial<Record<St
   const open = stopped
     ? REASONS[stopped.reason]
     : skipped && skipped.reason !== "one-display"
-      ? `主螢幕做完了。另一個螢幕沒有做完：${REASONS[skipped.reason]}`
+      ? `${first}做完了。${second}沒有做完：${REASONS[skipped.reason]}`
       : unread
         ? "沒有讀到打進去的字"
-        : undefined;
+        : moved
+          ? "20 次都在另一個螢幕做，因為投影片沒有移到主螢幕"
+          : undefined;
   const failed = !stopped && !!why;
-  const details = [...new Set([stopped?.detail, skipped?.detail])].filter(Boolean).map((d) => `錯誤訊息：${d}`);
+  const details = [...new Set([stopped?.detail, skipped?.detail])].filter(Boolean).map((d) => `錯誤訊息：${quote(d!)}`);
   const where = (n: number, name: string) => (shows[n] ? [`${name}在${shows[n].main ? "主螢幕" : "另一個螢幕"}（${shows[n].size}）`] : []);
   const pages = [
     `換頁：${full.filter(isRight).length}/${PAGE_PLAN.length} 次正確${full.length < PAGE_PLAN.length ? `，只做了 ${full.length} 次` : ""}`,
-    ...(skipped ? [`另一個螢幕：沒有做完。${REASONS[skipped.reason]}`] : []),
-    ...(other.length ? [`另一個螢幕換頁：${other.filter(isRight).length}/${OTHER_PLAN.length} 次正確`] : []),
+    ...(skipped ? [`${second}：沒有做完。${REASONS[skipped.reason]}`] : []),
+    ...(other.length ? [`${second}換頁：${other.filter(isRight).length}/${OTHER_PLAN.length} 次正確`] : []),
   ];
   const front = thieves.length ? `前景視窗被搶走 ${thieves.length} 次：${thieves.join("、")}` : "前景視窗被搶走 0 次";
   const text = typingLines("打字", TYPING_TEXT, typed.full);
   const presenter = events.find((e) => e.event === "presenter");
-  const at = (t: { stage: Stage; n: number }) => `${t.stage === "other" ? "另一個螢幕" : ""}第 ${t.n} 次`;
+  const at = (t: { stage: Stage; n: number }) => `${t.stage === "other" ? second : ""}第 ${t.n} 次`;
   return {
     item: "A",
     title: "放映投影片時換頁 20 次",
     pass: failed ? false : open ? null : true,
     ...(failed ? { why } : open ? { open } : {}),
     short: [...pages, front, text[0]],
+    ...(leftOpen ? { todo: "PowerPoint 可能還開著。請自己關掉它，不用存檔。" } : {}),
     lines: [
       ...details,
       "換頁的方法：PowerPoint 自己的命令",
@@ -139,10 +147,10 @@ export function judgePageTurns(events: PageTurnEvent[], typed: Partial<Record<St
       ...where(1, "第二次放映"),
       ...pages,
       ...wrong.map((t) => `${at(t)}錯：要${t.key === "N" ? "下一頁" : "上一頁"}，從第 ${t.from} 頁到第 ${t.to} 頁`),
-      ...turns.filter((t) => t.error).map((t) => `${at(t)}換頁有回報錯誤：${t.error}`),
+      ...turns.filter((t) => t.error).map((t) => `${at(t)}換頁有回報錯誤：${quote(t.error)}`),
       front,
       ...text,
-      ...(other.length ? typingLines("另一個螢幕打字", OTHER_TEXT, typed.other) : []),
+      ...(other.length ? typingLines(`${second}打字`, OTHER_TEXT, typed.other) : []),
       ...(presenter
         ? [`PowerPoint 的「使用簡報者檢視畫面」：${presenter.now === presenter.was && presenter.registryNow === presenter.registryWas ? "和測試前一樣" : "和測試前不一樣，請檢查"}`]
         : []),
