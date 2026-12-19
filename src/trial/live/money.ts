@@ -15,7 +15,7 @@ export interface LiveState {
   routerMinutes: number;
   /** What ended after that number, when the router did not say the new one. */
   sinceRouter: number;
-  /** The part of it that is only an estimate. The next number of the router corrects it. */
+  /** The part of it that is only an estimate. The number of the router corrects it when the call has surely ended. */
   estimates: { item: ItemId; minutes: number; /** Until then the router can still count more for it. */ until: number }[];
   smallCalls: number;
   locked: string | null;
@@ -111,8 +111,8 @@ export class Money {
   }
 
   /**
-   * The call ended. `usage`: what the router says now. null: it did not answer, so use an estimate that is too high,
-   * not too low. Returns the minutes of this call.
+   * The call ended. `usage`: what the router says now. When it did not answer, or its number is not
+   * final, use an estimate that is too high, not too low. Returns the minutes of this call.
    */
   closed(callId: string, usage: Usage | null, now: number): number {
     const call = this.state.openCalls.find((c) => c.callId === callId);
@@ -138,9 +138,11 @@ export class Money {
     return used;
   }
 
-  /** An estimate was too high, and now the router says the real number. `estimate`: what closed() returned. */
-  correct(id: ItemId, estimate: number, usage: Usage): number {
-    if (this.state.openCalls.length || !this.sameMonth(usage)) return estimate;
+  /** The last call has surely ended now, and the router says the real number. `estimate`: what closed() returned. */
+  correct(id: ItemId, estimate: number, usage: Usage, now: number): number {
+    const last = this.state.estimates.at(-1);
+    if (last) last.until = now;
+    if (this.state.openCalls.length || this.waits(now) || !this.sameMonth(usage)) return estimate;
     const before = this.item(id).minutes;
     this.settleEstimates(usage);
     this.take(usage);
@@ -163,7 +165,7 @@ export class Money {
     return this.state.estimates.some((e) => e.until > now);
   }
 
-  /** The router is the authority, so it replaces the estimates. A lower number than before is the key of another person. `other`: the minutes of a call that is not an estimate. */
+  /** The router is the authority, so it replaces the estimates. A lower number than before is the key of another person. `other`: the minutes of the call that ends now. It is not an estimate. */
   private settleEstimates(usage: Usage, other = 0): void {
     const { estimates, routerMinutes, sinceRouter } = this.state;
     const guessed = estimates.reduce((sum, e) => sum + e.minutes, 0);

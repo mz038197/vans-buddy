@@ -232,3 +232,15 @@ test("有估計時結束下一個通話：分鐘不會多算，也不會少算�
   other.closed("e", usage(10), 600_000);
   assert.ok(Math.abs(other.minutes(0) - 30) < 0.001);
 });
+
+test("前一個通話還可能繼續算時，後一個通話的更正要等", () => {
+  const { m } = money();
+  m.opened(call("a"));
+  m.closed("a", null, 1000);
+  m.opened(call("b", 2000));
+  const guess = m.closed("b", null, 17_000);
+  assert.equal(m.correct("E", guess, usage(0.6), 20_000), guess);
+  assert.ok(m.minutes(0) > 1.9);
+  m.seen(usage(1.2), 60_000);
+  assert.ok(Math.abs(m.minutes(0) - 1.2) < 0.001);
+});

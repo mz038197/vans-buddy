@@ -315,7 +315,7 @@ export class LiveCall {
     try {
       await router.close(this.callId);
       guard.disarm(this.callId);
-      this.minutes = money.correct(this.o.item, this.minutes, await router.usage());
+      this.minutes = money.correct(this.o.item, this.minutes, await router.usage(), this.now);
       this.estimated = false;
     } catch {
       // The estimate stays. It is too high, not too low.

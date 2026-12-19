@@ -369,8 +369,8 @@ export class LiveFlow {
     this.leaveIfStopped();
     const refused = this.money.refusal(id, cost.minutes, this.p.clock.now());
     if (refused) {
-      // It used its money and cannot go on. It must not block the trials after it.
-      if (state.minutes > 0) {
+      // It used its money and cannot go on. It must not block the trials after it. After E nothing starts without a pass.
+      if (state.minutes > 0 && id !== "E") {
         state.tried = true;
         this.money.save();
       }
