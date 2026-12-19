@@ -169,7 +169,7 @@ function Add-Slides($deck, [int]$slides) {
   }
 }
 
-# The part of a deck that Add-Slides uses. Like PowerPoint, Add refuses an index outside 1..count+1.
+# The part of a deck that Add-Slides uses. Add accepts only the next index, so a wrong index shows.
 function New-FakeDeck {
   $script:fakeRanges = New-Object System.Collections.ArrayList
   $all = New-Object PSObject

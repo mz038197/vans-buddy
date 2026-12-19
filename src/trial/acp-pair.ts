@@ -8,7 +8,7 @@ export interface PromptResult { reply: string; disconnects: string[]; toolErrors
 
 const CHROME_TOOL = /^mcp__claude-in-chrome__/;
 /** Texts of Claude Code 2 for a lost Chrome connection. They can come in a result that is not marked as failed. */
-const DISCONNECTED = /extension is not connected|browser tools are not available|tab group no longer exists|extension disconnected|displaced by a newer call|multiple chrome browsers are connected|disconnected before responding|did not respond within|MCP server \S+ (is )?not connected/i;
+const DISCONNECTED = /extension is not connected|browser tools are not available|tab group no longer exists|extension disconnected|displaced by a newer call|none has been selected for this session|connection was lost|never delivered to the chrome extension|disconnected before responding|did not respond within|MCP server \S+ (is )?not connected/i;
 
 interface Turn extends PromptResult { tools: Map<string, string> }
 
