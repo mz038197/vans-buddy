@@ -1,11 +1,12 @@
 // VC-329 trial D. ffmpeg makes its own test sound, so no microphone opens.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { CUES, judgeLecture, LECTURE_SECONDS, measure, microphoneNames, record } from "../trial/lecture";
+import { convert, CUES, LECTURE_SECONDS, lectureProblem, measure, microphoneNames, record } from "../trial/lecture";
+import { fakeSentence, fakeVoice, loudness, mix, readWav, type Mixed } from "../trial/live/lecture-mix";
 import { saveResult, toMarkdown, trialFolder } from "../trial/result";
 
 const dir = () => mkdtempSync(path.join(tmpdir(), "vans-buddy-trial-"));
@@ -22,22 +23,34 @@ test("從 ffmpeg 的清單讀出麥克風名稱，不含鏡頭", () => {
   assert.deepEqual(microphoneNames(text), ["麥克風 (Realtek(R) Audio)"]);
 });
 
-test("錄到指定的秒數就停；提示照錄音的時間依序出現，並存在錄音檔旁邊", { skip }, async () => {
+test("錄到指定的秒數就停，一邊錄一邊說錄到哪裡", { skip }, async () => {
   const file = path.join(dir(), "a.wav");
-  const cues = [{ atSeconds: 1, text: "一" }, { atSeconds: 2, text: "二" }];
-  const shown: string[] = [];
-  await record(sine(), file, 4, cues, (s, cue) => cue && shown.push(`${cue.text} ${s >= cue.atSeconds}`)).done;
-  assert.deepEqual(shown, ["一 true", "二 true"]);
-  assert.deepEqual(JSON.parse(readFileSync(file.replace(".wav", ".json"), "utf8")), cues);
+  const seen: number[] = [];
+  await record(sine(), file, 4, (s) => seen.push(s)).done;
+  assert.ok(seen.at(-1)! >= 3.9);
   const m = await measure(file);
   assert.ok(Math.abs(m.seconds - 4) < 0.1, String(m.seconds));
   assert.ok(m.peakDb > -30);
+  // The mixer reads the same file.
+  const s = readWav(file);
+  assert.equal(s.rate, 48000);
+  assert.ok(Math.abs(s.samples.length / s.rate - 4) < 0.1);
+});
+
+test("現成的錄音檔轉成一樣的格式；不是聲音的檔案說不能用", { skip }, async () => {
+  const folder = dir();
+  const mp3 = path.join(folder, "a.mp3");
+  spawnSync("ffmpeg", [...sine(), "-t", "2", "-ac", "2", mp3], { windowsHide: true });
+  await convert(mp3, path.join(folder, "b.wav"));
+  assert.equal(readWav(path.join(folder, "b.wav")).rate, 48000);
+  writeFileSync(path.join(folder, "c.mp3"), "not a sound");
+  await assert.rejects(convert(path.join(folder, "c.mp3"), path.join(folder, "d.wav")), /這個檔案不能用/);
 });
 
 test("中途停止時，留下可以讀的錄音檔", { skip }, async () => {
   const file = path.join(dir(), "b.wav");
   let stopped = false;
-  const r = record(sine(["-re"]), file, 60, [], () => {
+  const r = record(sine(["-re"]), file, 60, () => {
     if (!stopped) r.stop();
     stopped = true;
   });
@@ -48,22 +61,45 @@ test("中途停止時，留下可以讀的錄音檔", { skip }, async () => {
 
 test("麥克風打不開時，說出原因", { skip }, async () => {
   const file = path.join(dir(), "c.wav");
-  await assert.rejects(record(["-i", "no-such-input.wav"], file, 1, [], () => {}).done, /no-such-input/);
+  await assert.rejects(record(["-i", "no-such-input.wav"], file, 1, () => {}).done, /no-such-input/);
   assert.equal(existsSync(file), false);
 });
 
 test("程式只檢查長度和音量；有沒有別人的聲音要人聽", () => {
-  const ok = judgeLecture(2, "x.wav", { seconds: LECTURE_SECONDS, peakDb: -6 }, 10);
-  assert.equal(ok.pass, null);
-  assert.match(ok.open!, /沒有別人的聲音/);
-  assert.match(judgeLecture(1, "x.wav", { seconds: 100, peakDb: -6 }, 0).open!, /長度不夠/);
-  assert.match(judgeLecture(1, "x.wav", { seconds: LECTURE_SECONDS, peakDb: -Infinity }, 0).open!, /聲音太小/);
+  assert.equal(lectureProblem({ seconds: LECTURE_SECONDS, peakDb: -6 }), null);
+  assert.match(lectureProblem({ seconds: 100, peakDb: -6 })!, /只有 1 分 40 秒/);
+  assert.match(lectureProblem({ seconds: LECTURE_SECONDS, peakDb: -Infinity })!, /聲音太小/);
 });
 
-test("10 句提示都在 10 分鐘內，也沒有會結束通話的話", () => {
+test("10 句放進講課的停頓：講課的聲音一點都沒少，音量接近，時間也對", () => {
   assert.equal(CUES.length, 10);
-  assert.ok(CUES.at(-1)!.atSeconds <= LECTURE_SECONDS - 30);
-  assert.ok(CUES.every((c) => !/掛斷|先這樣/.test(c.text)));
+  assert.ok(CUES.every((c) => !/掛斷|先這樣/.test(c)));
+  const lecture = fakeVoice(LECTURE_SECONDS);
+  const m = mix(lecture, CUES.map((text) => ({ text, sound: fakeSentence(1500) }))) as Mixed;
+  assert.equal(typeof m, "object", String(m));
+  assert.ok(m.spots.at(-1)!.end + 8 < 560, String(m.spots.at(-1)!.end));
+  const { rate } = lecture;
+  // Take the sentences out again. The lecture must be there, sample by sample.
+  const left: number[] = [];
+  let at = 0;
+  for (const q of m.spots) {
+    for (const x of m.whole.samples.subarray(at, Math.round((q.start - 0.5) * rate))) left.push(x);
+    at = Math.round((q.end + 2.5) * rate);
+  }
+  for (const x of m.whole.samples.subarray(at)) left.push(x);
+  assert.equal(left.length, lecture.samples.length);
+  assert.ok(left.every((x, i) => x === lecture.samples[i]));
+  const l = loudness(m, lecture);
+  assert.ok(Math.abs(l.lectureDb - l.cueDb) < 3, JSON.stringify(l));
+  // Each sentence starts in a pause.
+  for (const q of m.spots) assert.ok(Math.max(...m.whole.samples.subarray(Math.round((q.start - 0.3) * rate), Math.round((q.start - 0.05) * rate))) < 100);
+});
+
+test("沒有停頓、沒有錄到句子時，說得出哪裡不行", () => {
+  const cues = CUES.map((text) => ({ text, sound: fakeSentence() }));
+  assert.match(mix(fakeVoice(600, { talk: 700 }), cues) as string, /停頓/);
+  cues[3] = { text: CUES[3], sound: fakeVoice(5, { volume: 0 }) };
+  assert.match(mix(fakeVoice(600), cues) as string, /第 4 句沒有錄到聲音/);
 });
 
 test("結果存在試用程式自己的資料夾，不覆蓋舊的結果", () => {

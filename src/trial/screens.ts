@@ -27,6 +27,12 @@ export interface Screen {
   /** A very large number or word, for the countdown and for trial C. */
   huge?: string;
   progress?: { done: number; total: number };
+  /** The money of phase 2. It is on each of its screens. */
+  money?: string;
+  /** A list with one line for each trial of phase 2. */
+  table?: { name: string; note: string; words: string; status: Status | "next" }[];
+  /** A box for the key. What Vans pastes is hidden, goes to the program one time, and is in no file. */
+  secret?: string;
   /** Shows the box that trial A types into. The input method (輸入法) is off for it. */
   typing?: boolean;
   buttons: Button[];

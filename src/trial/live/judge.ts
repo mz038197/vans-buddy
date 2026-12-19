@@ -11,7 +11,7 @@ const HALF_SECONDS = 1.5;
 const MOST_SECONDS = 2.5;
 export const GOOD_SCORE = 4;
 const EXTRA_SECONDS = 60;
-const PLAYED_SECONDS = 560;
+const PLAYED_SECONDS = 550;
 
 const sec = (n: number | null) => (n === null ? "沒有量到" : `${n.toFixed(1)} 秒`);
 const within = (n: number | null, limit: number) => n !== null && n <= limit;
@@ -168,6 +168,9 @@ function lectures(title: string, list: { name: string; d: LectureData & { strict
   );
 }
 
+/** The first call of trial E can already decide it. Then the second one would only cost money. */
+export const cannotPass = (d: TalkData): boolean => !endedWell(d) || d.lines.filter((l) => !l.ok && !l.slip).length > E_SLIPS || d.lines.some((l) => !l.ok && !l.slip && RULE_SENTENCE.test(l.say));
+
 /** All parts must be done. Otherwise there is no verdict yet. */
 export function judge(id: Exclude<ItemId, "D">, state: ItemState): TrialResult {
   const item = itemOf(id);
@@ -176,7 +179,8 @@ export function judge(id: Exclude<ItemId, "D">, state: ItemState): TrialResult {
   if (id === "FG") for (const [k, v] of Object.entries(state.parts)) done.set(k, v.data);
   const planned = itemMinutes(item);
   const minutes = `router 算了 ${state.minutes.toFixed(2)} 分鐘（計畫 ${planned.toFixed(1)} 分鐘）`;
-  if (id !== "FG" && done.size < item.parts.length) return { item: id, title: item.name, pass: null, open: "還沒有做完", lines: [`做完 ${done.size}/${item.parts.length} 次`, minutes] };
+  const over = id === "E" && [...done.values()].some((d) => cannotPass(d as TalkData));
+  if (id !== "FG" && !over && done.size < item.parts.length) return { item: id, title: item.name, pass: null, open: "還沒有做完", lines: [`做完 ${done.size}/${item.parts.length} 次`, minutes] };
   const v = JUDGES[id](done);
   return { item: id, ...v, lines: [...v.lines, ...(planned ? [minutes] : [])] };
 }

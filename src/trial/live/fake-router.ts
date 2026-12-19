@@ -124,7 +124,11 @@ export class FakeRouter {
       usage: () => send("GET", "/v1/live/usage"),
       start: (model, request) => send<StartReply>("POST", "/v1/live/sessions", { model, ...request }),
       heartbeat: (id) => send("POST", `/v1/live/sessions/${id}/heartbeat`),
-      close: (id) => send("POST", `/v1/live/sessions/${id}/close`),
+      close: async (id) => {
+        await send("POST", `/v1/live/sessions/${id}/close`).catch((err: LiveError) => {
+          if (err.problem !== "ended") throw err;
+        });
+      },
       alive: async () => !this.down,
       ask: async (system, user) => (await send<{ choices: { message: { content: string } }[] }>("POST", "/v1/chat/completions", { messages: [{ role: "system", content: system }, { role: "user", content: user }] })).choices[0].message.content,
     };

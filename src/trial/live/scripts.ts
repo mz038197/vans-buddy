@@ -47,7 +47,18 @@ export type StartStopData = CallFacts & { startSeconds: number | null; sees: Ans
 export type SwitchData = SlidesData & { switchSeconds: number | null };
 export type LectureData = CallFacts & { playedSeconds: number; wrongJobs: number[]; wrongAnswers: number[]; cues: { text: string; answered: boolean }[] };
 
+/** What the computer says in each trial. The sound files are ready before a call starts, so no paid second goes by. */
+export const SPOKEN: Partial<Record<ItemId, string[]>> = {
+  JK: [HELLO, DICTATION, HANG_UP],
+  L: [HELLO],
+  V1: SLIDES.map((q) => q.ask),
+  V2: [REMEMBER, HELLO, LOOK.ask, RECALL.ask, STOP_LOOKING, STILL_SEE],
+  V4: SWITCH.map((q) => q.ask),
+};
+
 const ANSWER_LIMIT_MS = 8000;
+/** No sound at all counts as a slow answer. */
+const NO_ANSWER_SECONDS = 10;
 /** In trial L, the call runs well before something goes wrong. Then the router gets more than its 50 seconds. */
 const FAULT_AT_MS = 18_000;
 const WAIT_FOR_ROUTER_MS = 62_000;
@@ -141,16 +152,18 @@ export class Scripts {
         if (!began) return none;
         await c.until(() => c.talk.quiet("teacher", this.now, 700), 10_000);
         ask(s, n, "wait", left());
-        const job = () => w.jobs.find((j) => j.at >= from);
+        const job = () => w.jobs.find((j) => j.at >= began.start);
         // The small model needs a moment. A rule is ready at once.
         await c.until(() => job()?.rule || job()?.task, 5000);
-        const sound = c.talk.firstSound("front", began.start);
+        // The work can come before the sound. After 「停」 the 前台 may say nothing.
+        const sound = await c.until(() => c.talk.firstSound("front", began.start), s.rule === "stop" ? 1500 : 4000);
+        if (!sound && s.rule !== "stop") waits.push(NO_ANSWER_SECONDS);
         if (sound) {
           const said = c.talk.sounds.teacher.filter((t) => t.start >= from && t.end !== null && t.end <= sound.start).at(-1);
           waits.push(Math.max(0, said ? sound.start - said.end! : 0) / 1000);
           await c.until(() => c.talk.quiet("front", this.now, 600), 5000);
         }
-        return judgeSentence(s, c.talk.wordsSince("teacher", from), w.jobs.filter((j) => j.at >= from));
+        return judgeSentence(s, c.talk.wordsSince("teacher", from), w.jobs.filter((j) => j.at >= began.start));
       };
       for (const [i, s] of list.entries()) lines.push(await one(s, i + 1));
       // Nobody said it the first time, and there is time left.
@@ -345,7 +358,7 @@ export class Scripts {
 export function judgeSentence(s: Sentence, heard: string, jobs: Job[]): SentenceResult {
   const did = jobs.map((j) => (j.rule ? RULE_WORDS[j.rule] : j.task || j.heard)).join("；");
   const base = { say: s.say, heard, did };
-  if (s.rule) return jobs.length === 1 && jobs[0].rule === s.rule ? { ...base, ok: true } : { ...base, ok: null, wrong: true };
+  if (s.rule) return jobs.length && jobs.every((j) => j.rule === s.rule) ? { ...base, ok: true } : { ...base, ok: null, wrong: true };
   if (!jobs.length || jobs.some((j) => j.rule)) return { ...base, ok: null, wrong: true };
   return { ...base, ok: has(did, s.want) ? true : null };
 }

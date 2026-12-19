@@ -139,7 +139,7 @@ test("E 的 40 句：20 句夾英文，5 次停，5 次換頁，自己的話一�
     assert.ok(has(s.say, s.want), s.say);
     assert.equal(!!s.english, /[a-z]/i.test(s.say), s.say);
   }
-  for (const c of CUES) assert.notEqual(ruleOf(c.text), "hang-up");
+  for (const c of CUES) assert.notEqual(ruleOf(c), "hang-up");
 });
 
 test("判斷一句：對的直接算對；程式不確定的問 Vans；停做成別的事是錯的", () => {
