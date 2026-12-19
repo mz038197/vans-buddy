@@ -2,6 +2,7 @@
 // It opens no window and touches no desktop. The data is made up.
 import type { PromptResult } from "./acp-pair";
 import { TrialFlow, type Desk, type FlowPorts } from "./flow";
+import { WAIT_MS } from "./earphone-presses";
 import { PAGE_PLAN, TYPING_TEXT, type PageTurnEvent } from "./page-turns";
 import type { TrialResult } from "./result";
 import type { Screen } from "./screens";
@@ -18,13 +19,26 @@ export interface Rehearsal {
   probes?: (Partial<PromptResult> | Error)[];
   /** false: the two sessions do nothing in a round. */
   chromeWorks?: boolean;
+  /** false: the result cannot be saved. */
+  saved?: boolean;
   /** What the earphone reports for a request. */
   press?: (want: "single" | "double", request: number) => ("single" | "double")[];
 }
 
 const READY: Desk = { powerPointOpen: false, chromeOpen: true, playing: [], output: "耳機 (AirPods Pro)", microphone: [] };
-/** Time runs 200 times faster. */
-const FAST = 200;
+/** Short waits end at once. Only the wait for a press that never comes takes real time. */
+const clock: FlowPorts["clock"] = {
+  now: () => Date.now(),
+  setTimeout: (fn, ms) => {
+    if (ms >= WAIT_MS) return { late: setTimeout(fn, 40) };
+    return { soon: setImmediate(fn) };
+  },
+  clearTimeout: (h) => {
+    const { late, soon } = h as { late?: NodeJS.Timeout; soon?: NodeJS.Immediate };
+    clearTimeout(late);
+    if (soon) clearImmediate(soon);
+  },
+};
 
 /** A good slide show: all pages turn. */
 export function goodPages(seen: (e: PageTurnEvent) => void): void {
@@ -49,7 +63,7 @@ export async function rehearse(r: Rehearsal): Promise<{ screens: Screen[]; resul
   let requests = 0;
 
   const ports: FlowPorts = {
-    clock: { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms / FAST), clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout) },
+    clock,
     show: (screen) => {
       shown.push(screen);
       const n = (times.get(screen.id) ?? 0) + 1;
@@ -110,7 +124,7 @@ export async function rehearse(r: Rehearsal): Promise<{ screens: Screen[]; resul
       calls.push("earphone on");
       return { stop: () => void calls.push("earphone off") };
     },
-    save: (result) => void results.push(result),
+    save: (result) => (results.push(result), r.saved ?? true),
   };
   const flow = new TrialFlow(ports);
   await flow.run();
@@ -135,6 +149,7 @@ export const EVERY_SCREEN: Rehearsal[] = [
     chromeWorks: false,
   }),
   only("A", { typed: "第0行" }),
+  only("A", { saved: false }),
   only("A", { desks: [new Error("made-up failure")] }),
   only("B", { click: (s) => (s.id === "B-running" ? "stop" : undefined) }),
   only("C", {

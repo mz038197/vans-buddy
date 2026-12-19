@@ -115,6 +115,35 @@ test("C 結束時，只有 Vans 真的關過夥伴的耳機鍵，才請他開回
   assert.match(await end([true, false]), /耳機鍵，現在可以開回來/);
 });
 
+test("按鍵一到就叫 Vans 先不要按；同一次收到兩個按鍵時只換一次畫面", async () => {
+  const { screens } = await rehearse(only("C", { press: (want, n) => (n === 1 ? ["single", "single"] : [want]) }));
+  const order = ids(screens);
+  assert.deepEqual(order.slice(order.indexOf("C-press-single"), order.indexOf("C-press-single") + 3), ["C-press-single", "C-heard", "C-wrong"]);
+  assert.match(screens.find((s) => s.id === "C-heard")!.strip, /先不要按/);
+});
+
+test("C 的檢查看錯時，Vans 可以直接繼續，同一件事不再問", async () => {
+  const { screens, results } = await rehearse(
+    only("C", { buddyKey: [true], desks: [{ playing: ["recorder"], microphone: ["Teams"], output: "" }], click: (s) => ["skip", "mine"].find((id) => s.buttons.some((b) => b.id === id)) }),
+  );
+  assert.deepEqual(ids(screens).filter((id) => id !== "C-checking").slice(1, 7), ["C-intro", "C-buddy-key", "C-playing", "C-microphone", "C-output", "C-wear"]);
+  assert.equal(results[0].pass, true);
+});
+
+test("結果沒有存好時照實說，不說已經存好", async () => {
+  const { screens } = await rehearse(only("A", { saved: false }));
+  const words = screens.find((s) => s.id === "A-good")!.lines!.join("");
+  assert.match(words, /沒有存好/);
+  assert.doesNotMatch(words, /已經自動存好/);
+});
+
+test("檢查 Chrome 時，只有看不懂的錯誤就不算能用；還沒有分頁的錯誤算能用", async () => {
+  const problem = async (toolErrors: string[]) =>
+    ids((await rehearse(only("B", { probes: [{ chromeAnswers: 1, toolErrors }, {}] }))).screens).find((id) => /^B-(unknown|countdown)$/.test(id));
+  assert.equal(await problem(["tabs_context_mcp：strange"]), "B-unknown");
+  assert.equal(await problem(["tabs_context_mcp：No MCP tab group exists"]), "B-countdown");
+});
+
 test("程式出錯時也有一個看得懂的結尾", async () => {
   const { screens, results } = await rehearse(only("A", { desks: [new Error("boom")] }));
   assert.match(screens.find((s) => s.id === "A-bad")!.lines![0], /程式出錯了，不是你的錯/);

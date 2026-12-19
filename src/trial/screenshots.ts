@@ -1,6 +1,6 @@
 // Draws every screen of the trial window as a PNG. The windows are offscreen: nothing shows on the desktop.
 // Run: npm run build, then node_modules\electron\dist\electron.exe dist\trial\screenshots.js
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, ipcMain } from "electron";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,6 +18,23 @@ const offscreen = (width: number, height: number, preload?: string) =>
   new BrowserWindow({ show: false, useContentSize: true, width, height, webPreferences: { offscreen: true, ...(preload ? { preload } : {}) } });
 const settle = () => new Promise((r) => setTimeout(r, 180));
 
+/** The second click of a double click lands on the next screen. It must do nothing, and a later click must work. */
+async function checkDoubleClick(win: BrowserWindow, first: Screen, second: Screen) {
+  const presses: string[] = [];
+  ipcMain.on("trial:press", (_e, id: string, button: string) => presses.push(`${id} ${button}`));
+  const click = () => win.webContents.executeJavaScript(`document.querySelector("#buttons button").click()`);
+  win.webContents.send("trial:screen", first);
+  await new Promise((r) => setTimeout(r, 700));
+  await click();
+  win.webContents.send("trial:screen", second);
+  await click();
+  await new Promise((r) => setTimeout(r, 700));
+  await click();
+  await settle();
+  const want = `${first.id} go, ${second.id} stop`;
+  console.log(presses.join(", ") === want ? "double click: ok" : `double click: WRONG ${presses.join(", ")}`);
+}
+
 async function main() {
   mkdirSync(OUT, { recursive: true });
   const runs = await Promise.all(EVERY_SCREEN.map(rehearse));
@@ -26,12 +43,13 @@ async function main() {
   for (const s of runs.flatMap((r) => r.screens)) {
     const count = (status: string) => s.buttons.filter((b) => b.status === status).length;
     // A bad end has one picture for each reason, and one with the plain name.
-    const key = s.id === "menu" ? `menu-${count("good")}good-${count("bad")}bad` : /-bad$/.test(s.id) ? `${s.id}-${s.lines![0].replace(/^原因：|[。；「」（），\s].*$/g, "")}` : s.id;
+    const key = s.id === "menu" ? `menu-${count("good")}good-${count("bad")}bad` : /-bad$/.test(s.id) && s.lines!.some((l) => /沒有存好/.test(l)) ? `${s.id}-沒有存好` : s.id === "A-good" && s.lines![0].includes("沒有存好") ? "A-good-沒有存好" : /-bad$/.test(s.id) ? `${s.id}-${s.lines![0].replace(/^原因：|[。；「」（），\s].*$/g, "")}` : s.id;
     for (const k of new Set([key, ...(/-bad$/.test(s.id) ? [s.id] : [])])) groups.set(k, [...(groups.get(k) ?? []), s]);
   }
   const problems: string[] = [];
   const win = offscreen(980, 720, path.join(__dirname, "app-preload.js"));
   await win.loadFile(path.join(ROOT, "renderer", "trial.html"));
+  await checkDoubleClick(win, groups.get("A-intro")![0], groups.get("A-checking")![0]);
   const pictures = new Map<string, string>();
   for (const [name, all] of groups) {
     const screen = all[Math.floor(all.length / 2)];

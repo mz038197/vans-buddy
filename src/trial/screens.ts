@@ -33,7 +33,7 @@ export interface Screen {
 }
 
 const NAMES: Record<Item, string> = { A: "投影片自動換頁", B: "兩個 Claude 一起用 Chrome", C: "AirPods 按鍵" };
-const MINUTES: Record<Item, string> = { A: "大約 1 分鐘", B: "大約 5 分鐘", C: "大約 4 分鐘" };
+const MINUTES: Record<Item, string> = { A: "大約 1 分鐘", B: "5 到 15 分鐘", C: "大約 4 分鐘" };
 const STATUS_WORDS: Record<Status, string> = { todo: "還沒做", good: "成功", bad: "沒成功，要重做" };
 const YOU = "現在換你動手";
 const AUTO = "現在不用動手";
@@ -85,8 +85,9 @@ export const checkingScreen = (item: Item): Screen => ({
 });
 
 /** Something that Vans must do before the item can start. The window stays small, so other windows are easy to reach. */
-function todoScreen(id: string, big: string, lines: string[], done = "做好了，再檢查一次"): Screen {
-  return { id, layout: "corner", hand: "you", strip: YOU, big, lines, buttons: [{ id: "again", label: done, enter: true }, BACK] };
+function todoScreen(id: string, big: string, lines: string[], skip?: string): Screen {
+  const onward: Button[] = skip ? [{ id: "skip", label: skip }] : [];
+  return { id, layout: "corner", hand: "you", strip: YOU, big, lines, buttons: [{ id: "again", label: "做好了，再檢查一次", enter: true }, ...onward, BACK] };
 }
 
 export const powerPointOpenScreen = () =>
@@ -108,11 +109,11 @@ export function chromeProblemScreen(problem: ChromeProblem): Screen {
 }
 
 export const buddyKeyScreen = () =>
-  todoScreen("C-buddy-key", "請先關掉夥伴的耳機鍵", ["夥伴會把你的按鍵搶走，所以要先關。", "1. 在夥伴的圖案上按右鍵，點「設定」。", "2. 把「用耳機鍵喚醒夥伴」的勾勾拿掉。", "3. 回來按下面的按鈕。"]);
+  todoScreen("C-buddy-key", "請先關掉夥伴的耳機鍵", ["夥伴會把你的按鍵搶走，所以要先關。", "1. 在夥伴的圖案上按右鍵，點「設定」。", "2. 把「用耳機鍵喚醒夥伴」的勾勾拿掉。", "3. 回來按下面的按鈕。"], "夥伴沒有開著，直接繼續");
 export const playingScreen = (apps: string[]) =>
-  todoScreen("C-playing", "請先停掉正在播的聲音", [`正在播放的是：${apps.join("、")}`, "1. 把它暫停或關掉。", "2. 回來按下面的按鈕。"]);
+  todoScreen("C-playing", "請先停掉正在播的聲音", [`正在播放的是：${apps.join("、")}`, "1. 把它暫停或關掉。", "2. 回來按下面的按鈕。"], "我確定沒有聲音，直接繼續");
 export const microphoneScreen = (apps: string[]) =>
-  todoScreen("C-microphone", "有程式正在用麥克風", [`正在用的是：${apps.join("、")}`, "麥克風開著時，電腦收不到耳機的按鍵。", "1. 關掉那個程式，或結束會議。", "2. 回來按下面的按鈕。"]);
+  todoScreen("C-microphone", "有程式正在用麥克風", [`正在用的是：${apps.join("、")}`, "麥克風開著時，電腦收不到耳機的按鍵。", "1. 關掉那個程式，或結束會議。", "2. 回來按下面的按鈕。"], "我確定沒有在用，直接繼續");
 export const outputScreen = (name: string): Screen => ({
   id: "C-output",
   layout: "corner",
@@ -200,7 +201,7 @@ export const roundScreen = (round: number, total: number): Screen => ({
   layout: "corner",
   hand: "auto",
   strip: "不要用 Chrome",
-  time: `還要大約 ${total - round + 1} 分鐘`,
+  time: `還要大約 ${total - round + 1} 分鐘，最多 ${(total - round + 1) * 3} 分鐘`,
   big: `兩個 Claude 正在用 Chrome：第 ${round} 輪，共 ${total} 輪`,
   lines: ["你可以用別的程式。做完這裡會告訴你。"],
   progress: { done: round - 1, total },
@@ -222,6 +223,17 @@ export const pressScreen = (want: Press, n: number): Screen => ({
   huge: PRESS_NAMES[want],
   big: `第 ${n} 次，共 ${PRESSES_EACH} 次`,
   lines: ["按完就等，這裡會告訴你收到了沒。"],
+  progress: pressProgress(want, n - 1),
+  buttons: [STOP],
+});
+export const pressHeardScreen = (want: Press, n: number): Screen => ({
+  id: "C-heard",
+  layout: "full",
+  hand: "auto",
+  strip: "先不要按",
+  time: pressTime(want, n),
+  huge: "等一下",
+  big: "電腦收到按鍵了，正在看對不對",
   progress: pressProgress(want, n - 1),
   buttons: [STOP],
 });
@@ -267,9 +279,9 @@ export const stoppingScreen = (item: Item): Screen => ({
 });
 
 /** The end of one item, and the question about the next one. `buddyKeyWasOn`: Vans turned a setting of the 夥伴 off for it. */
-export function endScreen(item: Item, result: TrialResult, next: Item | null, buddyKeyWasOn = false): Screen {
+export function endScreen(item: Item, result: TrialResult, next: Item | null, notes: { saved: boolean; buddyKeyWasOn: boolean }): Screen {
   const good = result.pass === true;
-  const after = item === "B" ? ["測試分頁的標題是「試用 甲」和「試用 乙」，你可以關掉它們。"] : buddyKeyWasOn ? ["你剛才關掉的夥伴耳機鍵，現在可以開回來：夥伴圖案按右鍵 → 設定。"] : [];
+  const after = item === "B" ? ["測試分頁的標題是「試用 甲」和「試用 乙」，你可以關掉它們。"] : notes.buddyKeyWasOn ? ["你剛才關掉的夥伴耳機鍵，現在可以開回來：夥伴圖案按右鍵 → 設定。"] : [];
   const forward: Button[] = next ? [{ id: "next", label: `做下一項：${next}　${NAMES[next]}`, note: MINUTES[next], enter: good }] : [];
   return {
     id: `${item}-${good ? "good" : "bad"}`,
@@ -279,7 +291,7 @@ export function endScreen(item: Item, result: TrialResult, next: Item | null, bu
     tone: good ? "good" : "bad",
     huge: good ? "成功" : "沒成功，要重做",
     big: good ? (next ? "要接著做下一項嗎？" : "三項都成功了，謝謝你！") : "要現在重做嗎？",
-    lines: [...(good ? [] : [`原因：${result.why ?? result.open ?? "沒有做完"}。`]), "結果已經自動存好，你不用抄。", ...after],
+    lines: [...(good ? [] : [`原因：${result.why ?? result.open ?? "沒有做完"}。`]), ...(notes.saved ? ["結果已經自動存好，你不用抄。"] : ["結果沒有存好。請把這些字拍下來，傳給凡思：", ...result.lines.slice(0, 3)]), ...after],
     buttons: good ? [...forward, { id: "back", label: next ? "先休息，回到選單" : "回到選單", enter: !next }] : [{ id: "redo", label: `重做 ${item}`, enter: true }, ...forward, { id: "back", label: "先休息，回到選單" }],
   };
 }

@@ -6,6 +6,7 @@ import { judgePresses, PressTrial, SETTLE_MS, WAIT_MS, type Press } from "../tri
 /** A teacher who answers each request with `answer(request number)`. Time passes by itself. */
 async function play(answer: (n: number, want: Press) => Press[], slips: boolean[] = [], stopAt = Infinity) {
   let requests = 0;
+  let heard = 0;
   let timer: { fn: () => void; ms: number } | null = null;
   const waits: number[] = [];
   const trial = new PressTrial({
@@ -20,14 +21,16 @@ async function play(answer: (n: number, want: Press) => Press[], slips: boolean[
         due.fn();
       });
     },
+    heard: () => void heard++,
     received: async () => {},
     teacherSlipped: async () => slips.shift() ?? false,
   });
-  return { tries: await trial.run(), waits };
+  return { tries: await trial.run(), waits, heard };
 }
 
 test("40 次都對時合格；有收到按鍵時多等 1.5 秒看有沒有第二個", async () => {
-  const { tries, waits } = await play((_, want) => [want]);
+  const { tries, waits, heard } = await play((_, want) => [want]);
+  assert.equal(heard, 40);
   assert.equal(tries.length, 40);
   assert.equal(judgePresses(tries).pass, true);
   assert.ok(waits.every((ms) => ms === SETTLE_MS));

@@ -2,10 +2,14 @@
 const $ = (id) => document.getElementById(id);
 const typing = $("typing");
 let screen = null;
+// The second click of a double click must not press a button of the next screen, for example 「停止」.
+const SETTLE_MS = 500;
+let changedAt = 0;
 
 function draw(s) {
   const changed = screen?.id !== s.id;
   if (s.typing && !screen?.typing) typing.value = "";
+  if (changed) changedAt = performance.now();
   screen = s;
   Object.assign(document.body.dataset, { screen: s.id, hand: s.hand, tone: s.tone ?? "", layout: s.layout });
   document.body.classList.toggle("has-huge", !!s.huge);
@@ -23,13 +27,15 @@ function draw(s) {
   if (changed) $("buttons").replaceChildren(...s.buttons.map(makeButton));
 }
 
+const settled = () => performance.now() - changedAt > SETTLE_MS;
+
 function makeButton(b) {
   const el = document.createElement("button");
   el.textContent = b.label;
   if (b.note) el.append(Object.assign(document.createElement("small"), { textContent: b.note }));
   if (b.enter) el.classList.add("main");
   if (b.status) el.classList.add(b.status);
-  el.onclick = () => window.trial.press(screen.id, b.id);
+  el.onclick = () => settled() && window.trial.press(screen.id, b.id);
   return el;
 }
 
@@ -38,7 +44,7 @@ window.addEventListener("keydown", (e) => {
   const id = e.key === "Enter" ? screen?.buttons.find((b) => b.enter)?.id : e.key === "Escape" ? "stop" : null;
   if (!id || (e.key === "Enter" && e.target instanceof HTMLButtonElement)) return;
   e.preventDefault();
-  if (!e.repeat) window.trial.press(screen.id, id);
+  if (!e.repeat && (id === "stop" || settled())) window.trial.press(screen.id, id);
 });
 // The keys of trial A must reach the box, also after a click on another part of the window.
 const focusTyping = () => screen?.typing && typing.focus();

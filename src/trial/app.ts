@@ -1,6 +1,6 @@
 // The trial window of VC-329, for trials A, B and C. 「開始試用.vbs」 starts it. THROWAWAY code.
 // It runs apart from the 夥伴: its own process, its own folder (~/.vansbuddy-trial), and it only reads one setting.
-// --check: load everything, open no window, and end. A test of the launcher uses it.
+// --check: load everything, open no window, and end. It checks the launcher by hand without touching the desktop.
 import { app, BrowserWindow, ipcMain, screen as displays } from "electron";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -63,6 +63,10 @@ async function start() {
   await win.loadFile(path.join(ROOT, "renderer", "trial.html"));
 
   let layout = "";
+  /** Where the window was before it moved onto the slide show. */
+  let home = win.getBounds();
+  /** The slide show that runs now. */
+  let slides: Promise<unknown> | null = null;
   const flow = new TrialFlow({
     clock: {
       now: () => Date.now(),
@@ -72,7 +76,12 @@ async function start() {
     show: (s: Screen) => {
       if (win.isDestroyed()) return;
       // Move only when the layout changes, so Vans can drag the window away.
-      if (s.layout !== layout) win.setBounds(placeWindow((layout = s.layout) as Screen["layout"], displays.getDisplayMatching(win.getBounds()).workArea));
+      if (s.layout !== layout) {
+        if (s.layout === "slides") home = win.getBounds();
+        const near = layout === "slides" ? home : win.getBounds();
+        layout = s.layout;
+        win.setBounds(placeWindow(s.layout, displays.getDisplayMatching(near).workArea));
+      }
       win.webContents.send("trial:screen", s);
       if (!win.isVisible()) win.show();
       // Vans must act here: come to the front. During trial A the helper decides that.
@@ -82,9 +91,13 @@ async function start() {
     buddyEarphoneKey: () => readBuddyEarphoneKey(buddyFolderPaths(homedir()).root),
     startPages: (seen) => {
       const proc = launchPageTurns(helper("trial-page-turn.ps1"), ["-Window", String(win.getNativeWindowHandle().readBigInt64LE())]);
-      return { done: runPageTurns(proc, seen), stop: () => void proc.stdin.end() };
+      const done = runPageTurns(proc, seen);
+      slides = done;
+      return { done, stop: () => void proc.stdin.end() };
     },
-    takeForeground: () => {
+    takeForeground: (at) => {
+      // The slide show can be on another display, for example the projector.
+      if (at) win.setBounds(placeWindow("slides", displays.getDisplayNearestPoint(displays.screenToDipPoint(at)).workArea));
       win.moveTop();
       win.focus();
     },
@@ -103,14 +116,24 @@ async function start() {
       const at = new Date();
       try {
         saveResult(DATA, result, at);
+        return true;
       } catch (err) {
         appendFileSync(path.join(DATA, "trial.log"), `${at.toISOString()} result not saved: ${(err as Error).message}\n`);
+        return false;
       }
     },
   });
   ipcMain.on("trial:press", (_e, screenId: string, button: string) => flow.press(screenId, button));
-  // The helper of trial A closes PowerPoint when its stdin closes, also when this process ends.
-  win.on("close", () => flow.stop());
+  // Windows ends the helper of trial A together with this process. So wait until it closed PowerPoint.
+  let closing = false;
+  win.on("close", (e) => {
+    e.preventDefault();
+    if (closing) return;
+    closing = true;
+    flow.stop();
+    const limit = new Promise((r) => setTimeout(r, 15_000));
+    void Promise.race([slides, limit]).finally(() => setTimeout(() => win.destroy(), 300));
+  });
   win.on("closed", () => app.quit());
   await flow.run();
   if (!win.isDestroyed()) win.close();

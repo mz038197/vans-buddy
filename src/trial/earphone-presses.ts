@@ -22,6 +22,8 @@ export interface PressPorts {
   clock: Clock;
   /** Ask for press `n` now. `first`: the first one of its kind. The try starts when this resolves. */
   ask(want: Press, n: number, first: boolean): Promise<void>;
+  /** The first press of a try arrived. The try stays open for SETTLE_MS, so the teacher must not press again. */
+  heard(want: Press, n: number): void;
   /** The press was right. The next request comes when this resolves. */
   received(want: Press, n: number): Promise<void>;
   /** After a wrong try: true when the teacher pressed wrong, so the try does not count. */
@@ -58,7 +60,7 @@ export class PressTrial {
         await this.ports.ask(want, n, first);
         first = false;
         if (this.stopped) return this.tries;
-        const t: PressTry = { want, got: await this.collect(), voided: false };
+        const t: PressTry = { want, got: await this.collect(() => this.ports.heard(want, n)), voided: false };
         if (this.stopped) return this.tries;
         this.tries.push(t);
         if (correct(t)) await this.ports.received(want, n);
@@ -69,7 +71,7 @@ export class PressTrial {
     return this.tries;
   }
 
-  private collect(): Promise<Press[]> {
+  private collect(heard: () => void): Promise<Press[]> {
     this.got = [];
     const { clock } = this.ports;
     return new Promise((resolve) => {
@@ -82,6 +84,7 @@ export class PressTrial {
       let timer = clock.setTimeout(end, WAIT_MS);
       this.endTry = end;
       this.onPress = () => {
+        if (this.got.length === 1) heard();
         clock.clearTimeout(timer);
         timer = clock.setTimeout(end, SETTLE_MS);
       };

@@ -1,4 +1,4 @@
-// 「開始試用.vbs」 with --check: it builds, loads the trial program, and opens no window.
+// 「開始試用.vbs」: a static check. To run it without a window: cscript 開始試用.vbs --check
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

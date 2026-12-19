@@ -10,11 +10,13 @@ export const PAGE_PLAN = "NNNPNNNPNNPNNNPNNPNP";
 /** What the helper types while the pages turn. The row number differs, so a lost part shows. */
 export const TYPING_TEXT = Array.from({ length: 10 }, (_, i) => `第${i}行換頁測試abcdefg${i}XYZ，`).join("");
 
-/** One page turn takes about this long ($turnEveryMs in the helper). */
+/** The time for one page turn. */
 export const TURN_SECONDS = 1.5;
 
 export type PageTurnEvent =
-  | { event: "show-open" | "focus-needed" | "ready" | "typing-done" | "done" }
+  /** `x`, `y`: the middle of the slide show in screen pixels. */
+  | { event: "show-open"; x?: number; y?: number }
+  | { event: "focus-needed" | "ready" | "typing-done" | "done" }
   /** Only in a dry run: the title of each slide. */
   | { event: "slides"; titles: string[] }
   | { event: "turn"; n: number; key: string; from: number; to: number }
@@ -25,6 +27,7 @@ const STOP_REASONS: Record<string, string> = {
   "powerpoint-open": "PowerPoint 還開著",
   teacher: "你按了停止",
   "no-focus": "等了 3 分鐘，沒有點到試用視窗",
+  "show-ended": "投影片中途被關掉了",
   error: "投影片打不開，不是你的錯",
   exited: "換頁的程式提早停了，不是你的錯",
 };
@@ -57,7 +60,7 @@ export function launchPageTurns(script: string, extra: string[]): HelperProcess 
   const text = Buffer.from(TYPING_TEXT, "utf8").toString("base64");
   return spawn(
     "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Plan", PAGE_PLAN, "-TextBase64", text, ...extra],
+    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Plan", PAGE_PLAN, "-TextBase64", text, "-TurnEveryMs", String(TURN_SECONDS * 1000), ...extra],
     { stdio: ["pipe", "pipe", "inherit"], windowsHide: true },
   );
 }

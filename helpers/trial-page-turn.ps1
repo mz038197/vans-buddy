@@ -8,7 +8,8 @@
 # so a test touches no window, no key and no PowerPoint.
 #
 # Output, one JSON object per line:
-#   {"event":"show-open"}                       the slide show runs; the trial window takes the foreground now
+#   {"event":"show-open","x":960,"y":540}       the slide show runs, with its middle there; the trial window
+#                                               takes the foreground now
 #   {"event":"focus-needed"}                    that failed, so the teacher must click the trial window once
 #   {"event":"ready"}                           the trial window has the foreground
 #   {"event":"turn","n":1,"key":"N","from":3,"to":4}
@@ -21,6 +22,7 @@ param(
   [string]$Plan = "",
   [string]$TextBase64 = "",
   [long]$Window = 0,
+  [int]$TurnEveryMs = 1500,
   [switch]$CompileOnly,
   [switch]$DryRun
 )
@@ -80,6 +82,14 @@ public static class PageTurnDesk {
     t.SetApartmentState(ApartmentState.STA);
     t.Start();
     hooked.WaitOne();
+  }
+
+  [StructLayout(LayoutKind.Sequential)] struct RECT { public int left; public int top; public int right; public int bottom; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  public static int[] Middle(long hwnd) {
+    RECT r;
+    if (!GetWindowRect((IntPtr)hwnd, out r)) return null;
+    return new int[] { (r.left + r.right) / 2, (r.top + r.bottom) / 2 };
   }
 
   // Windows lets a thread change the foreground when it shares the input of the foreground thread.
@@ -202,7 +212,7 @@ function Close-Show {
 }
 
 $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($TextBase64))
-$turnEveryMs = 1500
+$running = $false
 [PageTurnDesk]::WatchStdin()
 if (-not $DryRun -and (Get-Process POWERPNT -ErrorAction SilentlyContinue)) {
   Send-Event @{ event = "stopped"; reason = "powerpoint-open" }
@@ -219,7 +229,12 @@ try {
   Open-Show ($first + $high + 1) $first
   $noFocus = $false
   if (-not $DryRun) { [PageTurnDesk]::UseWindow($Window) }
-  Send-Event @{ event = "show-open" }
+  $opened = @{ event = "show-open" }
+  if (-not $DryRun) {
+    $middle = [PageTurnDesk]::Middle([long]$script:show.HWND)
+    if ($middle) { $opened.x = $middle[0]; $opened.y = $middle[1] }
+  }
+  Send-Event $opened
   if (-not $DryRun) {
     # First the trial window takes the foreground by itself. Then this helper tries. Then the teacher clicks.
     Start-Sleep -Milliseconds 1500
@@ -238,6 +253,7 @@ try {
   }
   if (-not [PageTurnDesk]::Stop -and -not $noFocus) {
     Send-Event @{ event = "ready" }
+    $running = $true
     if ($DryRun) { $turnEveryMs = 0 } else {
       [PageTurnDesk]::StartWatching()
       # The text takes as long as all page turns, so every turn happens while keys arrive.
@@ -265,7 +281,7 @@ try {
   else { Send-Event @{ event = "done" } }
 } catch {
   [Console]::Error.WriteLine($_.Exception.Message)
-  Send-Event @{ event = "stopped"; reason = "error" }
+  Send-Event @{ event = "stopped"; reason = $(if ($running) { "show-ended" } else { "error" }) }
 } finally {
   [PageTurnDesk]::StopWatching()
   Close-Show

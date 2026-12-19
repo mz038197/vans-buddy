@@ -55,11 +55,16 @@ function Get-Microphone {
   }
 }
 
+# A sound check that fails must not stop trial A or B. Trial C then asks the teacher.
+$playing = @(); $microphone = @(); $output = ""
+try { $playing = @(Get-Playing) } catch { [Console]::Error.WriteLine($_.Exception.Message) }
+try { $microphone = @(Get-Microphone) } catch { [Console]::Error.WriteLine($_.Exception.Message) }
+try { $output = [SoundOutput]::Name() } catch { [Console]::Error.WriteLine($_.Exception.Message) }
 $out = @{
   powerPointOpen = [bool](Get-Process POWERPNT -ErrorAction SilentlyContinue)
   chromeOpen = [bool](Get-Process chrome -ErrorAction SilentlyContinue)
-  playing = @(Get-Playing)
-  microphone = @(Get-Microphone)
-  output = [SoundOutput]::Name()
+  playing = $playing
+  microphone = $microphone
+  output = $output
 }
 $out | ConvertTo-Json -Compress

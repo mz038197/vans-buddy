@@ -40,7 +40,10 @@ export async function findChromeProblem(sessions: SessionsPort & { start(): Prom
     const result = await Promise.race([check(), late]);
     const trouble = result.disconnects.join(" ");
     if (/none has been selected/i.test(trouble)) return "several-browsers";
-    return trouble || !result.chromeAnswers ? "extension" : null;
+    if (trouble || !result.chromeAnswers) return "extension";
+    // With no tab open yet, the answer can be an error about the tab group. The connection works then.
+    const failed = result.toolErrors.filter((e) => !/tab group/i.test(e)).length;
+    return result.chromeAnswers > failed ? null : "unknown";
   } catch (err) {
     return /auth|log ?in/i.test((err as Error).message) ? "login" : "unknown";
   } finally {

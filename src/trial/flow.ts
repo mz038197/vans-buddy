@@ -28,13 +28,14 @@ export interface FlowPorts {
   buddyEarphoneKey(): boolean;
   /** Start the slide show. `done` resolves when PowerPoint is closed again. */
   startPages(seen: (e: PageTurnEvent) => void): { done: Promise<PageTurnEvent[]>; stop(): void };
-  /** Bring the trial window to the front. */
-  takeForeground(): void;
+  /** Bring the trial window to the front. `at`: a point of the slide show, in screen pixels. The window moves to that display. */
+  takeForeground(at?: { x: number; y: number }): void;
   /** What arrived in the typing box. */
   typed(): Promise<string>;
   newSessions(): SessionsPort & { start(): Promise<void>; close(): void };
   startEarphone(handlers: { pressed(p: Press): void; lost(): void }): { stop(): void };
-  save(result: TrialResult): void;
+  /** false: the result could not be saved. */
+  save(result: TrialResult): boolean;
 }
 
 const COUNTDOWN_SECONDS = 5;
@@ -98,10 +99,10 @@ export class TrialFlow {
       this.onStop = null;
     }
     if (this.stopped) result = { ...result, pass: null, open: "你按了停止", why: undefined };
-    this.ports.save(result);
+    const saved = this.ports.save(result);
     this.status[item] = result.pass ? "good" : "bad";
     const next = ITEMS.find((i) => i !== item && this.status[i] !== "good") ?? null;
-    switch (await this.choose(screens.endScreen(item, result, next, item === "C" && this.buddyKeyWasOn))) {
+    switch (await this.choose(screens.endScreen(item, result, next, { saved, buddyKeyWasOn: item === "C" && this.buddyKeyWasOn }))) {
       case "redo":
         return item;
       case "next":
@@ -160,7 +161,7 @@ export class TrialFlow {
     const turning = (n: number) => this.show(screens.turningScreen(n, total, Math.ceil((total - n) * TURN_SECONDS) + 2));
     const run = this.ports.startPages((e) => {
       if (this.stopped) return;
-      if (e.event === "show-open") this.ports.takeForeground();
+      if (e.event === "show-open") this.ports.takeForeground(e.x === undefined || e.y === undefined ? undefined : { x: e.x, y: e.y });
       if (e.event === "focus-needed") this.show(screens.clickHereScreen());
       if (e.event === "ready") turning(0);
       if (e.event === "turn") turning(e.n);
@@ -223,6 +224,7 @@ export class TrialFlow {
         if (first) await this.countdown(want === "single" ? "C" : "C-double");
         if (!this.stopped) this.show(screens.pressScreen(want, n));
       },
+      heard: (want, n) => this.show(screens.pressHeardScreen(want, n)),
       received: async (want, n) => {
         this.show(screens.pressGoodScreen(want, n));
         await this.sleep(RECEIVED_MS);
@@ -246,18 +248,31 @@ export class TrialFlow {
   }
 
   private async readyEarphone(): Promise<void> {
-    let mine = "";
+    let confirmedOutput = "";
+    /** Checks that Vans overruled: a check can be wrong, and then there must be a way on. */
+    const skipped = new Set<string>();
+    const ask = async (screen: Screen) => {
+      const button = await this.ask(screen);
+      if (button === "skip") skipped.add(screen.id);
+      return button;
+    };
+    const open = (screen: Screen) => !skipped.has(screen.id);
     for (;;) {
       this.show(screens.checkingScreen("C"));
       const desk = await this.ports.desk();
       this.leaveIfStopped();
-      if (this.ports.buddyEarphoneKey()) {
-        this.buddyKeyWasOn = true;
-        await this.ask(screens.buddyKeyScreen());
-      } else if (desk.playing.length) await this.ask(screens.playingScreen(desk.playing));
-      else if (desk.microphone.length) await this.ask(screens.microphoneScreen(desk.microphone));
-      else if (!/airpods/i.test(desk.output) && desk.output !== mine) {
-        if ((await this.ask(screens.outputScreen(desk.output))) === "mine") mine = desk.output;
+      const todo = [
+        ...(this.ports.buddyEarphoneKey() ? [screens.buddyKeyScreen()] : []),
+        ...(desk.playing.length ? [screens.playingScreen(desk.playing)] : []),
+        ...(desk.microphone.length ? [screens.microphoneScreen(desk.microphone)] : []),
+      ].find(open);
+      if (todo) {
+        if ((await ask(todo)) === "again" && todo.id === "C-buddy-key") this.buddyKeyWasOn = true;
+      } else if (!/airpods/i.test(desk.output) && (!desk.output || desk.output !== confirmedOutput)) {
+        if ((await ask(screens.outputScreen(desk.output))) === "mine") {
+          if (!desk.output) break;
+          confirmedOutput = desk.output;
+        }
       } else break;
     }
     await this.ask(screens.wearScreen());
