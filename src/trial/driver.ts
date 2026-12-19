@@ -21,6 +21,8 @@ const LAUNCHER = path.join(ROOT, "開始試用.vbs");
 const PASSED = path.join(trialFolder(), "rehearsal", "passed.json");
 /** From the open window to the end. The rest of the 3 minutes is for closing. */
 const LIMIT_MS = 110_000;
+/** For the window to open. With LIMIT_MS it stays below CLEAN_AFTER_SECONDS, so a slow good run is never cut. */
+const OPEN_MS = 15_000;
 /** When this program hangs, the cleanup starts by itself. It needs up to 40 seconds. */
 const CLEAN_AFTER_SECONDS = 130;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -252,7 +254,7 @@ class Run {
     const results = path.join(trialFolder(), ...(this.rehearse ? ["rehearsal"] : []), "results");
     const old = new Set(readdirSync(results, { withFileTypes: true }).map((f) => f.name));
     spawn("wscript.exe", [LAUNCHER, ...(this.rehearse ? [`--rehearse=${this.rehearse}`] : [])], { env: { ...process.env, TRIAL_PORT: String(this.port) }, stdio: "ignore" });
-    this.page = await Page.open(this.port, Date.now() + 30_000);
+    this.page = await Page.open(this.port, Date.now() + OPEN_MS);
     this.deadline = Date.now() + LIMIT_MS;
     await this.until("「正在打開」的畫面出現", ["opening"], 2);
     await this.place("正在打開");

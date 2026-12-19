@@ -6,7 +6,7 @@
 #   {"do":"clean"}                     close what the trial left open (needs -Real)
 #   {"do":"left"}                      how many processes of PowerPoint and of the trial run
 #   {"do":"arm"}                       the run starts now. From here on, with -Real, it closes the trial when stdin
-#                                      ends without "clean". After 160 seconds it asks the window to close,
+#                                      ends without "clean". After 145 seconds it asks the window to close,
 #                                      also when this program is stuck in a call.
 # Without -Real it only reads, and it also finds invisible windows.
 param([Parameter(Mandatory)][string]$Exe, [switch]$Real)
@@ -173,7 +173,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       "click" { @{ ok = [TrialDesk]::Click($c.x, $c.y) } | ConvertTo-Json -Compress }
       "shot" { @{ ok = [TrialDesk]::Shot($c.path) } | ConvertTo-Json -Compress }
       "clean" { if ($armed) { Close-Rest }; $armed = $false; @{ ok = $true } | ConvertTo-Json -Compress }
-      "arm" { if ($Real) { $armed = $true; [TrialDesk]::CloseAfter(160) }; @{ ok = $true } | ConvertTo-Json -Compress }
+      "arm" { if ($Real) { $armed = $true; [TrialDesk]::CloseAfter(145) }; @{ ok = $true } | ConvertTo-Json -Compress }
       "left" { @{ powerPoint = @(Get-Process POWERPNT -ErrorAction SilentlyContinue).Count; trial = (Get-Trial).Count } | ConvertTo-Json -Compress }
     }
   } catch { @{ error = $_.Exception.Message } | ConvertTo-Json -Compress }

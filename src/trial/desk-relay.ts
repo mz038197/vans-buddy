@@ -9,7 +9,10 @@ const helper = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Execu
 process.stdin.pipe(helper.stdin);
 // A driver that hangs keeps the input open. The helper must still get its time to clean up.
 process.stdin.on("data", (d) => {
-  if (String(d).includes('"arm"')) setTimeout(() => helper.stdin.end(), Number(seconds) * 1000);
+  if (!String(d).includes('"arm"')) return;
+  setTimeout(() => helper.stdin.end(), Number(seconds) * 1000);
+  // Stuck in a call: it can clean up nothing more, and it must not stay behind.
+  setTimeout(() => helper.kill(), (Number(seconds) + 45) * 1000);
 });
 helper.stdin.on("error", () => {});
 // When the driver is gone, nobody reads the answers.
