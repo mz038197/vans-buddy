@@ -100,7 +100,7 @@ const JUDGES: Record<Exclude<ItemId, "D">, (parts: Map<string, unknown>) => Verd
   },
   LR: (p) => {
     const d = [...p.values()][0] as RestartData;
-    const v = verdict("router 重新啟動", [[d.downSeconds !== null, "router 沒有重新啟動"], [d.downSeconds === null || !d.own || d.own === "router 已經自己結束通話", "重新啟動後，router 沒有繼續看守"], [d.recorded !== null && d.recorded > 0, "router 沒有記錄秒數"]], [`router 停了 ${sec(d.downSeconds)}`, `重新啟動後：${d.own || "沒有看到結果"}，多算 ${sec(d.extraSeconds)}`, `router 記錄的秒數：${d.recorded ?? "沒有"}`, ...d.notes]);
+    const v = verdict("router 重新啟動", [[d.downSeconds !== null, "router 沒有重新啟動"], [d.downSeconds === null || !d.own || d.own === "router 已經自己結束通話", "重新啟動後，router 沒有繼續看守"], [(d.downSeconds !== null && !d.own) || (d.recorded !== null && d.recorded > 0), "router 沒有記錄秒數"]], [`router 停了 ${sec(d.downSeconds)}`, `重新啟動後：${d.own || "沒有看到結果"}，多算 ${sec(d.extraSeconds)}`, `router 記錄的秒數：${d.recorded ?? "沒有"}`, ...d.notes]);
     // The call has a limit, so a slow restart leaves no time to see what the router does.
     return v.pass && !d.own ? { ...v, pass: null, open: "router 太晚回來，來不及看它會不會結束通話" } : v;
   },

@@ -16,7 +16,7 @@ export interface LiveState {
   /** What ended after that number, when the router did not say the new one. */
   sinceRouter: number;
   /** The part of it that is only an estimate. The next number of the router corrects it. */
-  estimates: { item: ItemId; minutes: number }[];
+  estimates: { item: ItemId; minutes: number; /** Until then the router can still count more for it. */ until: number }[];
   smallCalls: number;
   locked: string | null;
   openCalls: OpenCall[];
@@ -33,7 +33,7 @@ export class StateFile implements StateStore {
     if (!existsSync(this.file)) return newState();
     const state = JSON.parse(readFileSync(this.file, "utf8")) as LiveState;
     if (state.version !== 1 || !Array.isArray(state.openCalls) || typeof state.items !== "object") throw new Error("the state file is not valid");
-    return state;
+    return { ...state, estimates: state.estimates ?? [] };
   }
   save(state: LiveState): void {
     mkdirSync(path.dirname(this.file), { recursive: true });
@@ -118,15 +118,20 @@ export class Money {
     const call = this.state.openCalls.find((c) => c.callId === callId);
     if (!call) return 0;
     this.state.openCalls = this.state.openCalls.filter((c) => c !== call);
-    let used: number;
+    let used = 0;
+    const guess = (more: number, until: number) => {
+      this.state.sinceRouter += used = running(call, now, more);
+      this.state.estimates.push({ item: call.item, minutes: used, until });
+    };
     // While another call runs, the number of the router has both. The last call to end gets the rest.
     if (this.state.openCalls.length) this.state.sinceRouter += used = running(call, now);
-    else if (usage && this.sameMonth(usage)) {
+    else if (!usage || !this.sameMonth(usage)) guess(UNKNOWN_END_SECONDS, now + UNKNOWN_END_SECONDS * 1000);
+    // This call has ended, but the number is not final, or it is the number of another person.
+    else if (this.waits(now) || usage.converted_minutes < this.state.routerMinutes) guess(0, now);
+    else {
+      if (this.state.estimates.length) this.settleEstimates(usage, running(call, now));
       used = Math.max(0, usage.converted_minutes - this.state.routerMinutes - this.state.sinceRouter);
       this.take(usage);
-    } else {
-      this.state.sinceRouter += used = running(call, now, UNKNOWN_END_SECONDS);
-      this.state.estimates.push({ item: call.item, minutes: used });
     }
     this.item(call.item).minutes += used;
     this.save();
@@ -144,9 +149,9 @@ export class Money {
   }
 
   /** Take the number of the router when no call runs. false: the month changed, and the trials must stop. */
-  seen(usage: Usage): boolean {
+  seen(usage: Usage, now: number): boolean {
     if (!this.sameMonth(usage)) return false;
-    if (!this.state.openCalls.length) {
+    if (!this.state.openCalls.length && !this.waits(now)) {
       this.settleEstimates(usage);
       this.take(usage);
     }
@@ -154,13 +159,18 @@ export class Money {
     return true;
   }
 
-  /** The router is the authority, so it replaces the estimates. A lower number than before is the key of another person. */
-  private settleEstimates(usage: Usage): void {
+  private waits(now: number): boolean {
+    return this.state.estimates.some((e) => e.until > now);
+  }
+
+  /** The router is the authority, so it replaces the estimates. A lower number than before is the key of another person. `other`: the minutes of a call that is not an estimate. */
+  private settleEstimates(usage: Usage, other = 0): void {
     const { estimates, routerMinutes, sinceRouter } = this.state;
     const guessed = estimates.reduce((sum, e) => sum + e.minutes, 0);
     if (!guessed || usage.converted_minutes < routerMinutes) return;
-    const real = Math.max(0, usage.converted_minutes - routerMinutes - (sinceRouter - guessed));
+    const real = Math.max(0, usage.converted_minutes - routerMinutes - (sinceRouter - guessed) - other);
     for (const e of estimates) this.item(e.item).minutes += e.minutes * (real / guessed - 1);
+    this.state.sinceRouter += real - guessed;
   }
 
   private take(usage: Usage): void {

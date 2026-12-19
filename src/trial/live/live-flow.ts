@@ -264,7 +264,7 @@ export class LiveFlow {
       try {
         const { model, usage } = await router.check();
         this.model = model;
-        if (!this.money.seen(usage)) {
+        if (!this.money.seen(usage, this.p.clock.now())) {
           await this.ask(screens.refusedScreen(this.money.state.locked!));
         }
         return;
@@ -348,8 +348,11 @@ export class LiveFlow {
     /** A lecture is shorter when only the reserve can pay for it. */
     const short = (p: Part) => {
       const planLeft = ITEMS.find((i) => i.id === id)!.parts.reduce((sum, x) => sum + partMinutes(x), 0) - state.minutes;
-      return !!p.againSeconds && planLeft < partMinutes(p) - 0.01;
+      return !!p.againSeconds && (allShort || planLeft < partMinutes(p) - 0.01);
     };
+    const full = parts.reduce((sum, p) => sum + partMinutes(p), 0);
+    // Vans stopped a lecture before. All lectures get shorter when that makes the rest possible.
+    const allShort = this.money.refusal(id, full, this.p.clock.now()) !== null;
     const cost: screens.Cost = { parts, minutes: parts.reduce((sum, p) => sum + partMinutes(p, short(p)), 0), again: only !== null };
     if (id !== "FG") {
       if ((await this.ask(screens.introScreen(id, cost))) === "later") {
@@ -365,7 +368,14 @@ export class LiveFlow {
     }
     this.leaveIfStopped();
     const refused = this.money.refusal(id, cost.minutes, this.p.clock.now());
-    if (refused) await this.ask(screens.refusedScreen(refused));
+    if (refused) {
+      // It used its money and cannot go on. It must not block the trials after it.
+      if (state.minutes > 0) {
+        state.tried = true;
+        this.money.save();
+      }
+      await this.ask(screens.refusedScreen(refused));
+    }
     for (const [n, part] of parts.entries()) {
       const again = short(part);
       const why = this.money.refusal(id, partMinutes(part, again), this.p.clock.now());
@@ -428,8 +438,12 @@ export class LiveFlow {
             return await scripts.connect(id, seconds[0], voice);
           case "L":
             return await scripts.lost(id, seconds[0], voice, part.id as "crash");
-          case "LR":
-            return await scripts.restart(id, seconds[0], voice, () => this.show(screens.pressRestartScreen()));
+          case "LR": {
+            const d = await scripts.restart(id, seconds[0], voice, () => this.show(screens.pressRestartScreen()));
+            // A network failure of some seconds looks the same from here. Only Vans knows.
+            if (this.stopped || d.downSeconds === null || (await this.choose(screens.didRestartScreen())) === "yes") return d;
+            return { ...d, downSeconds: null };
+          }
           case "V1": {
             const d = await scripts.slides(id, seconds[0], voice);
             return { ...d, answers: await this.review(d.answers) } satisfies SlidesData;

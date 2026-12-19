@@ -120,7 +120,7 @@ export function introScreen(id: Exclude<ItemId, "D" | "FG">, cost: Cost): Screen
     buttons: [{ id: "go", label: "開始", note: `最多${price(cost.minutes).slice(2)}`, enter: true }, ...(id === "LR" ? [{ id: "later", label: "晚一點再做", note: "先做後面的項目" }] : []), BACK],
   };
 }
-export const refusedScreen = (why: string): Screen => ({ id: "T-refused", layout: "full", hand: "you", strip: YOU, tone: "bad", big: "這一項現在不能開始", lines: [`原因：${why}。`, "沒有花錢。請把這個畫面告訴凡思，再決定要不要繼續。"], buttons: [{ id: "back", label: "回到清單", enter: true }] });
+export const refusedScreen = (why: string): Screen => ({ id: "T-refused", layout: "full", hand: "you", strip: YOU, tone: "bad", big: "這一項現在不能開始", lines: [`原因：${why}。`, "現在沒有通話，也沒有在花錢。請把這個畫面告訴凡思，再決定要不要繼續。"], buttons: [{ id: "back", label: "回到清單", enter: true }] });
 
 export const preparingScreen = (id: ItemId): Screen => ({ id: "T-preparing", layout: "full", hand: "auto", strip: AUTO, time: "幾秒鐘", big: "正在準備", lines: [`等一下開始：${itemOf(id).name}`, "這一步不用錢。"], buttons: [STOP] });
 
@@ -145,6 +145,16 @@ export const pressRestartScreen = (): Screen => ({
   big: "現在到 Fly 按重新啟動",
   lines: ["1. 按 Fly 網頁上的 Restart。", "2. 網頁再問一次時，按確定。", "按完就等，這裡會自己繼續。"],
   buttons: [STOP],
+});
+
+export const didRestartScreen = (): Screen => ({
+  id: "T-LR-did",
+  layout: "full",
+  hand: "you",
+  strip: YOU,
+  big: "剛剛有在 Fly 按重新啟動嗎？",
+  lines: ["程式看到 router 停了一下。網路斷掉時也會這樣，所以要問你。", "通話已經結束，不會再花錢。"],
+  buttons: [{ id: "yes", label: "有，我按了" }, { id: "no", label: "沒有按" }],
 });
 
 export const micScreen = (): Screen => ({ id: "T-E-mic", layout: "full", hand: "you", strip: YOU, time: "最多 20 秒", big: "先試麥克風，請說：「夥伴，你好」", lines: ["電腦用的是 Windows 現在選的麥克風。", "這一步不用錢。聽到了就會自己繼續。"], buttons: [STOP] });

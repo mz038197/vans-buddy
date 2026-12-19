@@ -127,3 +127,23 @@ test("D：要聽完並按「只有我的聲音」才算好；錄壞一句只重�
   assert.equal(r.state.items.D!.pass, true);
   assert.equal(r.world.router.calls.length, 0);
 });
+
+test("LR：router 停了一下，但是 Vans 沒有按：不算成功", async () => {
+  const r = await rehearseLive(one({ state: doneBefore("LR"), click: (s) => (s.id === "T-LR-did" ? "no" : undefined) }));
+  assert.equal(r.state.items.LR!.pass, false);
+  assert.match(r.results.at(-1)!.why!, /沒有重新啟動/);
+});
+
+test("H 停掉以後：還夠錢就用短一點的講課做完；不夠時不擋住 V3", async () => {
+  const stopped = (minutes: number) => {
+    const state = doneBefore("H");
+    state.items.H = { minutes, pass: null, tried: false, parts: {} };
+    return state;
+  };
+  const rest = await rehearseLive(one({ state: stopped(9.9) }));
+  assert.equal(rest.state.items.H!.pass, true);
+  assert.ok(rest.state.items.H!.minutes < 39.5);
+  const none = await rehearseLive(one({ state: stopped(15) }));
+  assert.equal(none.world.router.calls.length, 0);
+  assert.match(none.screens.at(-1)!.big, /一邊傳螢幕/);
+});

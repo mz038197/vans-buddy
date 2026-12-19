@@ -30,7 +30,7 @@ test("計畫加上預備不超過 83 換算分鐘；每一項的分鐘照票上�
 
 test("通話中的錢馬上算進去；結束後用 router 的數字", () => {
   const { m, saved } = money();
-  m.seen(usage(0));
+  m.seen(usage(0), 0);
   m.opened(call("a"));
   assert.equal(saved().openCalls.length, 1);
   assert.equal(m.minutes(120_000), 2);
@@ -42,17 +42,19 @@ test("通話中的錢馬上算進去；結束後用 router 的數字", () => {
 
 test("router 沒有回答時，用偏多的估計；下一次回答時改用 router 的數字", () => {
   const { m } = money();
-  m.seen(usage(1));
+  m.seen(usage(1), 0);
   m.opened(call("a"));
   m.closed("a", null, 60_000);
   assert.ok(m.minutes(0) > 2.8 && m.minutes(0) < 3);
-  m.seen(usage(2));
+  m.seen(usage(1), 70_000);
+  assert.ok(m.minutes(0) > 2.8, "router 還可能繼續算");
+  m.seen(usage(2), 111_000);
   assert.equal(m.minutes(0), 2);
 });
 
 test("兩個通話接著換時，分鐘不會算兩次", () => {
   const { m } = money();
-  m.seen(usage(0));
+  m.seen(usage(0), 0);
   m.opened(call("a", 0));
   m.opened(call("b", 60_000, 1.4));
   m.closed("a", usage(1.1), 62_000);
@@ -82,10 +84,10 @@ test("重做用預備；預備用完就不能再重做，別的項目還可以�
 
 test("換月份時鎖住，因為 router 的上限重新計算", () => {
   const { m } = money();
-  m.seen(usage(0, "2026-12"));
+  m.seen(usage(0, "2026-12"), 0);
   m.item("JK").minutes = 2;
   m.state.routerMinutes = 2;
-  assert.equal(m.seen(usage(0, "2027-01")), false);
+  assert.equal(m.seen(usage(0, "2027-01"), 0), false);
   assert.match(m.refusal("E", 5, 0)!, /換月份/);
 });
 
@@ -202,9 +204,31 @@ test("電腦睡了幾個小時：只算到通話的上限；router 的數字會�
   assert.ok(money.closed("a", null, hours) < 11);
   assert.equal(money.atLimit(hours), false);
   const usage = (converted_minutes: number) => ({ month: "2026-12", actual_seconds: 0, converted_minutes, monthly_limit_minutes: 83 });
-  assert.equal(money.seen(usage(4)), true);
+  assert.equal(money.seen(usage(4), hours + 60_000), true);
   assert.equal(money.minutes(hours).toFixed(2), "4.00");
   // The key of another person has used less. It must not forget the money that is gone.
-  assert.equal(money.seen(usage(0)), true);
+  assert.equal(money.seen(usage(0), hours + 60_000), true);
   assert.equal(money.minutes(hours).toFixed(2), "4.00");
+});
+
+test("有估計時結束下一個通話：分鐘不會多算，也不會少算；別人的 Key 不會讓這次變成 0", () => {
+  const { m } = money();
+  m.seen(usage(0), 0);
+  m.opened(call("a"));
+  m.closed("a", null, 30_000);
+  m.opened(call("b", 100_000));
+  m.closed("b", usage(1), 130_000);
+  assert.ok(Math.abs(m.minutes(0) - 1) < 0.001, String(m.minutes(0)));
+  // The router can still count the lost call, so its number is not final.
+  m.opened(call("c", 200_000));
+  m.closed("c", null, 215_000);
+  m.opened(call("d", 216_000));
+  m.closed("d", usage(1.5), 231_000);
+  assert.ok(m.minutes(0) > 2.2);
+  m.seen(usage(2.2), 300_000);
+  assert.ok(Math.abs(m.minutes(0) - 2.2) < 0.001, String(m.minutes(0)));
+  const { m: other } = money({ routerMinutes: 20 });
+  other.opened(call("e"));
+  other.closed("e", usage(10), 600_000);
+  assert.ok(Math.abs(other.minutes(0) - 30) < 0.001);
 });
