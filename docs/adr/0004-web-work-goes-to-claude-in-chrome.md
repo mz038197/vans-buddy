@@ -1,3 +1,6 @@
+---
+status: accepted, amended by ADR-0010
+---
 # 網頁的操作一律交給 Claude in Chrome
 
 夥伴所有網頁的操作（打開網址、搜尋、點擊、填表、讀網頁）都在夥伴分頁裡用 Claude in Chrome 做；agent-desktop 只做 Windows 程式和瀏覽器以外的視窗（老師在 2026-12-03 決定）。這一條取代 ADR-0003 裡「網頁的操作可以用 Claude in Chrome」：從「可以」改成「一律」。原因是速度和穩定：同一個維基百科指令，Edge 加 agent-desktop 平均 54.5 秒（47.9–61.2），Chrome 加 Claude in Chrome 平均 25.7 秒（24.8–26.4），步數從 17–19 步降到 9 步。

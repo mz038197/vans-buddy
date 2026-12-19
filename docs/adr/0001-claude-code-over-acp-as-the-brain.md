@@ -1,3 +1,6 @@
+---
+status: accepted, amended by ADR-0008 and ADR-0010
+---
 # 用 ACP 接 Claude Code 當夥伴的大腦
 
 夥伴不自己寫 agent 迴圈，也不用 LangChain、Vercel AI SDK 或 Orca bot。它用 ACP（Agent Client Protocol，`@agentclientprotocol/claude-agent-acp`）連接一個一直開著的 Claude Code，使用老師自己的 Claude 帳號。實測同一個 session 內一次回答只要 1.1–1.6 秒，跟自己寫的迴圈差不多。Claude Code 已經有 context 壓縮、對話延續、進度事件（`session/update`）和權限請求（`session/request_permission`），夥伴只要負責外觀、喚醒鍵、轉錄和顯示。

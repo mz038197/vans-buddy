@@ -1,3 +1,6 @@
+---
+status: accepted, amended by ADR-0008 and ADR-0010
+---
 # Claude Code 判斷確認點的回答，夥伴不用詞表
 
 確認點的回答由會讀懂原文的一方判斷，不用固定詞表（VC-91，2026-12-07）。
