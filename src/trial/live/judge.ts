@@ -6,7 +6,7 @@ import { endedWell, type AnswerResult, type CallFacts, type JkData, type Lecture
 
 const CONNECT_SECONDS = 5;
 const E_RIGHT = 0.9; // 36 of 40
-const E_SLIPS = 4;
+const E_WRONG = 4; // of 40, the most that can still pass
 const HALF_SECONDS = 1.5;
 const MOST_SECONDS = 2.5;
 export const GOOD_SCORE = 4;
@@ -54,18 +54,20 @@ const JUDGES: Record<Exclude<ItemId, "D">, (parts: Map<string, unknown>) => Verd
     const counted = all.filter((l) => !l.slip);
     const isRule = (l: SentenceResult) => RULE_SENTENCE.test(l.say);
     const right = counted.filter((l) => l.ok).length;
+    const slips = all.length - counted.length;
+    const need = Math.ceil(all.length * E_RIGHT);
     const rules = all.filter(isRule);
-    const lines = [`正確 ${right}/${counted.length} 句`, `「停」和換頁：${rules.filter((l) => l.ok).length}/${rules.length} 次正確`, `沒有算的：${all.length - counted.length} 句（沒有說，或 Vans 說錯）`, ...calls.flatMap((c, i) => ends(`第 ${i + 1} 次`, c)), ...all.filter((l) => !l.ok).map(sentenceLine), life(calls)];
+    const lines = [`正確 ${right}/${counted.length} 句`, `「停」和換頁：${rules.filter((l) => l.ok).length}/${rules.length} 次正確`, `沒有算的：${slips} 句（沒有說，或 Vans 說錯）`, ...calls.flatMap((c, i) => ends(`第 ${i + 1} 次`, c)), ...all.filter((l) => !l.ok).map(sentenceLine), life(calls)];
     const v = verdict(
       "聽懂中文、派對工作",
       [
-        [right >= Math.ceil(counted.length * E_RIGHT), `正確的太少（要九成，現在 ${right}/${counted.length}）`],
+        [right + slips >= need, `正確的太少（要 ${need} 句，現在 ${right} 句）`],
         [rules.every((l) => l.ok || l.slip), "「停」或換頁有錯"],
         [calls.every(endedWell), "通話中途斷了"],
       ],
       lines,
     );
-    if (v.pass && (all.length - counted.length > E_SLIPS || rules.some((l) => l.slip))) return { ...v, pass: null, open: "有幾句沒有說到，所以還不能決定" };
+    if (v.pass && (right < need || rules.some((l) => l.slip))) return { ...v, pass: null, open: "有幾句沒有說到，所以還不能決定" };
     return v;
   },
   FG: (p) => {
@@ -98,7 +100,9 @@ const JUDGES: Record<Exclude<ItemId, "D">, (parts: Map<string, unknown>) => Verd
   },
   LR: (p) => {
     const d = [...p.values()][0] as RestartData;
-    return verdict("router 重新啟動", [[d.downSeconds !== null, "router 沒有重新啟動"], [d.downSeconds === null || d.own === "router 已經自己結束通話", "重新啟動後，router 沒有繼續看守"], [d.recorded !== null && d.recorded > 0, "router 沒有記錄秒數"]], [`router 停了 ${sec(d.downSeconds)}`, `重新啟動後：${d.own || "沒有看到結果"}，多算 ${sec(d.extraSeconds)}`, `router 記錄的秒數：${d.recorded ?? "沒有"}`, ...d.notes]);
+    const v = verdict("router 重新啟動", [[d.downSeconds !== null, "router 沒有重新啟動"], [d.downSeconds === null || !d.own || d.own === "router 已經自己結束通話", "重新啟動後，router 沒有繼續看守"], [d.recorded !== null && d.recorded > 0, "router 沒有記錄秒數"]], [`router 停了 ${sec(d.downSeconds)}`, `重新啟動後：${d.own || "沒有看到結果"}，多算 ${sec(d.extraSeconds)}`, `router 記錄的秒數：${d.recorded ?? "沒有"}`, ...d.notes]);
+    // The call has a limit, so a slow restart leaves no time to see what the router does.
+    return v.pass && !d.own ? { ...v, pass: null, open: "router 太晚回來，來不及看它會不會結束通話" } : v;
   },
   V1: (p) => {
     const d = [...p.values()][0] as SlidesData;
@@ -115,7 +119,7 @@ const JUDGES: Record<Exclude<ItemId, "D">, (parts: Map<string, unknown>) => Verd
         [within(d.stopSeconds, 1), "沒有在 1 秒內停止送影像"],
         [!!d.blind.ok, "停止後，沒有說自己看不到"],
       ],
-      [`開始傳：${sec(d.startSeconds)}；停止傳：${sec(d.stopSeconds)}`, FAKE_PICTURE, FAKE_VOICE, ...[d.sees, d.remembers, d.blind].map(answerLine), ...ends("通話", d)],
+      [`開始傳：${sec(d.startSeconds)}；停止傳：${sec(d.stopSeconds)}`, "每一段問完就結束，不滿 1 分鐘，比較省錢", FAKE_PICTURE, FAKE_VOICE, ...[d.sees, d.remembers, d.blind].map(answerLine), ...ends("通話", d)],
     );
   },
   V4: (p) => {
@@ -169,7 +173,7 @@ function lectures(title: string, list: { name: string; d: LectureData & { strict
 }
 
 /** The first call of trial E can already decide it. Then the second one would only cost money. */
-export const cannotPass = (d: TalkData): boolean => !endedWell(d) || d.lines.filter((l) => !l.ok && !l.slip).length > E_SLIPS || d.lines.some((l) => !l.ok && !l.slip && RULE_SENTENCE.test(l.say));
+export const cannotPass = (d: TalkData): boolean => !endedWell(d) || d.lines.filter((l) => !l.ok && !l.slip).length > E_WRONG || d.lines.some((l) => !l.ok && !l.slip && RULE_SENTENCE.test(l.say));
 
 /** All parts must be done. Otherwise there is no verdict yet. */
 export function judge(id: Exclude<ItemId, "D">, state: ItemState): TrialResult {
@@ -191,7 +195,7 @@ export function partIsGood(id: ItemId, data: unknown): boolean {
     case "JK":
       return !!JUDGES.JK(new Map([["1", data]])).pass;
     case "E": {
-      const lines = (data as TalkData).lines;
+      const { lines } = data as TalkData;
       return endedWell(data as TalkData) && lines.filter((l) => l.ok).length >= lines.length * E_RIGHT && lines.every((l) => l.ok || !RULE_SENTENCE.test(l.say));
     }
     case "L":

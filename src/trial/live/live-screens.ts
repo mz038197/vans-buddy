@@ -197,7 +197,7 @@ export function resultScreen(result: TrialResult, o: { saved: boolean; next: Ite
   };
 }
 
-export const redoItemScreen = (list: { id: ItemId; note: string }[]): Screen => ({ id: "T-redo-item", layout: "full", hand: "you", strip: YOU, big: "要重做哪一項？", lines: ["重做要花「重做的預備」，用完就不能再重做。"], buttons: [...list.map((i) => ({ id: i.id, label: itemOf(i.id).name, note: i.note })), { id: "back", label: "回到清單", enter: true }] });
+export const redoItemScreen = (list: { id: ItemId; note: string }[]): Screen => ({ id: "T-redo-item", layout: "full", hand: "you", strip: YOU, big: "要重做哪一項？", lines: ["重做要花「重做的預備」，用完就不能再重做。預備不夠的項目不會列出來。", "「聽講課時不插嘴」重做一次，就會用完預備。"], buttons: [...list.map((i) => ({ id: i.id, label: itemOf(i.id).name, note: i.note })), { id: "back", label: "回到清單", enter: true }] });
 export const redoPartScreen = (id: ItemId, list: { id: string; note: string }[]): Screen => ({ id: "T-redo-part", layout: "full", hand: "you", strip: YOU, big: `「${itemOf(id).name}」要重做哪一次？`, lines: ["只重做一次，比較省錢。其他次的結果會留著。"], buttons: [...list.map((p) => ({ id: p.id, label: partName(id, p.id), note: p.note })), { id: "back", label: "回到清單", enter: true }] });
 export const brokenScreen = (): Screen => ({ id: "T-broken", layout: "full", hand: "you", strip: YOU, tone: "bad", big: "記錄花費的檔案壞了", lines: ["程式不知道已經花了多少錢，所以不會開始通話。", "沒有花錢。請把這個畫面告訴凡思。"], buttons: [{ id: "back", label: "回到選單", enter: true }] });
 export const errorScreen = (words: string): Screen => ({ id: "T-error", layout: "full", hand: "you", strip: YOU, tone: "bad", big: "程式出錯了，不是你的錯", lines: ["通話已經結束，不會再花錢。", "請把這個畫面拍下來，傳給凡思。", words], buttons: [{ id: "back", label: "回到清單", enter: true }] });

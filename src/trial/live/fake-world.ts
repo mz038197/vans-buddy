@@ -35,8 +35,8 @@ export class SimClock implements Clock {
   }
 }
 
+/** What is in a lecture file of the rehearsal. */
 export interface FakeLecture { seconds: number; cues: { text: string; end: number }[] }
-/** A sound file of the rehearsal: the words, or a lecture. */
 export interface WorldFaults extends FrontFaults {
   /** The call page never connects. */
   noConnection?: boolean;

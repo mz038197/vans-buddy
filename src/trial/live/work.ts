@@ -32,7 +32,7 @@ export class Work {
   private takenUntil = 0;
   private lastTry = 0;
 
-  /** `rules`: what to do for a rule, besides the answer. `quiet`: no words for the 前台. */
+  /** `rules`: what to do for a rule, besides the answer. */
   constructor(private readonly call: LiveCall, private readonly router: LiveRouter, private readonly money: Money, private readonly now: () => number, private readonly onRule: (rule: Rule) => void = () => {}) {}
 
   /** Runs until the call ends. */

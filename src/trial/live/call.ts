@@ -131,7 +131,14 @@ export class LiveCall {
   /** Resolves when both sides can talk, or when the call is over. It fails with a LiveError when nothing started. */
   async start(): Promise<void> {
     const { page, router, money, clock, guard } = this.parts;
-    const sdp = await page.open({ microphone: this.o.microphone ?? false, video: this.o.video, network: this.o.network }, (e) => this.took(e));
+    let sdp;
+    try {
+      sdp = await page.open({ microphone: this.o.microphone ?? false, video: this.o.video, network: this.o.network }, (e) => this.took(e));
+    } catch (err) {
+      page.close();
+      this.finish("no-connection");
+      throw err;
+    }
     if (this.ending) {
       // Stopped before the request: nothing started, so nothing costs money.
       page.close();
@@ -146,14 +153,14 @@ export class LiveCall {
       page.close();
       // Nobody knows if the router started a call before the network broke. Without reports it ends after 45 seconds.
       if (err instanceof LiveError && err.problem === "network") {
-        money.opened({ callId: `unknown-${asked}`, item: this.o.item, rate, startedAt: asked });
+        money.opened({ callId: `unknown-${asked}`, item: this.o.item, rate, startedAt: asked, limit: this.o.seconds });
         money.closed(`unknown-${asked}`, null, this.now);
       }
       this.finish("no-connection");
       throw err;
     }
     this.callId = reply.call_id;
-    money.opened({ callId: this.callId, item: this.o.item, rate, startedAt: asked });
+    money.opened({ callId: this.callId, item: this.o.item, rate, startedAt: asked, limit: this.o.seconds });
     guard.arm(this.callId);
     this.lastReport = this.lastActivity = this.now;
     // The limit is from the request, because OpenAI counts from the start of the session.

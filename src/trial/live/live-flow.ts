@@ -87,7 +87,15 @@ export class LiveFlow {
     let part: string | null = null;
     while (!this.closing) {
       try {
-        if (this.money.state.openCalls.length) await this.settle();
+        if (this.money.state.openCalls.length) {
+          try {
+            await this.settle();
+          } catch (err) {
+            // Without a key or the network Vans can still do A, B and C. The next visit asks again.
+            if (err instanceof Back) return;
+            throw err;
+          }
+        }
         if (!item) {
           const button = await this.choose(this.home());
           if (button === "back") return;
@@ -132,9 +140,6 @@ export class LiveFlow {
   async interrupt(): Promise<void> {
     this.stop();
     await this.call?.end("asked");
-  }
-  get calling(): boolean {
-    return !!this.call && !this.call.over;
   }
 
   // Screens.
@@ -196,7 +201,11 @@ export class LiveFlow {
   private againList(): { id: ItemId; note: string }[] {
     const { items } = this.money.state;
     const tested = items.H?.tried || items.V3?.tried;
-    return ITEMS.filter((i) => items[i.id]?.tried && (this.allowed(i.id) || i.id === "E") && !this.money.state.locked && !(i.id === "D" && tested)).map((i) => ({ id: i.id, note: `${items[i.id]!.pass ? "已經成功" : "沒成功"}，${this.againNote(i.id)}` }));
+    return ITEMS.filter((i) => items[i.id]?.tried && (this.allowed(i.id) || i.id === "E") && !this.money.state.locked && !(i.id === "D" && tested) && this.canPayAgain(i.id)).map((i) => ({ id: i.id, note: `${items[i.id]!.pass ? "已經成功" : "沒成功"}，${this.againNote(i.id)}` }));
+  }
+  /** For example a whole V3 costs more than the reserve, so there is no button that can only say no. */
+  private canPayAgain(id: ItemId): boolean {
+    return this.partsAgain(id).some((p) => !this.money.refusal(id, partMinutes(p, true), this.p.clock.now()));
   }
   private partsAgain = (id: ItemId): Part[] => (id === "FG" ? [VOICE_AGAIN] : itemOf(id).parts);
   private againNote(id: ItemId): string {
@@ -453,6 +462,8 @@ export class LiveFlow {
         if (this.stopped) throw new Back();
         await this.trouble(err);
         await this.ready();
+        const why = this.money.refusal(id, partMinutes(part, again), this.p.clock.now());
+        if (why) await this.ask(screens.refusedScreen(why));
       } finally {
         ticking = false;
       }

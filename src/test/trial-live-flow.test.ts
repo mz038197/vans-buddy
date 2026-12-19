@@ -81,7 +81,7 @@ test("關掉再打開：已經做完的次數不再做；沒有關好的通話�
   const again = await rehearseLive(one({ state: first.state }));
   assert.equal(again.world.router.calls.length, 3);
   assert.equal(again.state.items.JK!.pass, true);
-  const crashed = await rehearseLive(one({ state: { ...first.state, openCalls: [{ callId: "live_x", item: "JK", rate: 1, startedAt: 0 }] } }));
+  const crashed = await rehearseLive(one({ state: { ...first.state, openCalls: [{ callId: "live_x", item: "JK", rate: 1, startedAt: 0, limit: 300 }] } }));
   assert.ok(ids(crashed.screens).indexOf("T-settling") < ids(crashed.screens).indexOf("T-home"));
   ended(crashed);
 });

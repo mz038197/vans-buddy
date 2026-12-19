@@ -2,7 +2,8 @@
 // computer. All windows are hidden and silent. It costs nothing. THROWAWAY code for VC-329.
 // Run: npm run build, then node_modules\electron\dist\electron.exe dist\trial\live\loopback-test.js [JK E L LR V1 V2 V4 H guard]
 import { app, ipcMain } from "electron";
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { CUES } from "../lecture";
@@ -141,10 +142,8 @@ async function main() {
   return wrong ? 1 : 0;
 }
 void app.whenReady().then(main).then((code) => {
-  try {
-    rmSync(path.join(TEMP, "voice"), { recursive: true, force: true });
-  } catch {
-    // Windows cleans the temp folder later.
-  }
+  for (const name of readdirSync(TEMP).filter((f) => f !== "electron")) rmSync(path.join(TEMP, name), { recursive: true, force: true });
+  // Electron still uses its own folder. Node deletes it after the end.
+  spawn(process.execPath, ["-e", `setTimeout(() => require("fs").rmSync(${JSON.stringify(TEMP)}, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }), 3000)`], { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, detached: true, stdio: "ignore", windowsHide: true }).unref();
   app.exit(code);
 });

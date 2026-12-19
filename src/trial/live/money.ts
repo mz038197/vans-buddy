@@ -5,7 +5,7 @@ import path from "node:path";
 import { DOLLAR_LIMIT, dollars, ITEM_IDS, itemMinutes, itemOf, MINUTE_LIMIT, RESERVE_MINUTES, SMALL_CALL_LIMIT, type ItemId } from "./plan";
 
 /** One call that started and has no end in this file. After a crash, the next start ends it. */
-export interface OpenCall { callId: string; item: ItemId; rate: number; startedAt: number }
+export interface OpenCall { callId: string; item: ItemId; rate: number; startedAt: number; /** The time limit of this call, in seconds. */ limit: number }
 export interface PartDone { good: boolean; data: unknown }
 export interface ItemState { minutes: number; pass: boolean | null; tried: boolean; parts: Record<string, PartDone> }
 export interface LiveState {
@@ -15,12 +15,14 @@ export interface LiveState {
   routerMinutes: number;
   /** What ended after that number, when the router did not say the new one. */
   sinceRouter: number;
+  /** The part of it that is only an estimate. The next number of the router corrects it. */
+  estimates: { item: ItemId; minutes: number }[];
   smallCalls: number;
   locked: string | null;
   openCalls: OpenCall[];
   items: Partial<Record<ItemId, ItemState>>;
 }
-export const newState = (): LiveState => ({ version: 1, month: null, routerMinutes: 0, sinceRouter: 0, smallCalls: 0, locked: null, openCalls: [], items: {} });
+export const newState = (): LiveState => ({ version: 1, month: null, routerMinutes: 0, sinceRouter: 0, estimates: [], smallCalls: 0, locked: null, openCalls: [], items: {} });
 
 export interface StateStore { load(): LiveState; save(state: LiveState): void }
 
@@ -122,7 +124,10 @@ export class Money {
     else if (usage && this.sameMonth(usage)) {
       used = Math.max(0, usage.converted_minutes - this.state.routerMinutes - this.state.sinceRouter);
       this.take(usage);
-    } else this.state.sinceRouter += used = running(call, now) + (UNKNOWN_END_SECONDS / 60) * call.rate;
+    } else {
+      this.state.sinceRouter += used = running(call, now, UNKNOWN_END_SECONDS);
+      this.state.estimates.push({ item: call.item, minutes: used });
+    }
     this.item(call.item).minutes += used;
     this.save();
     return used;
@@ -131,25 +136,38 @@ export class Money {
   /** An estimate was too high, and now the router says the real number. `estimate`: what closed() returned. */
   correct(id: ItemId, estimate: number, usage: Usage): number {
     if (this.state.openCalls.length || !this.sameMonth(usage)) return estimate;
-    const real = Math.max(0, usage.converted_minutes - this.state.routerMinutes - (this.state.sinceRouter - estimate));
-    this.item(id).minutes += real - estimate;
+    const before = this.item(id).minutes;
+    this.settleEstimates(usage);
     this.take(usage);
     this.save();
-    return real;
+    return Math.max(0, estimate + this.item(id).minutes - before);
   }
 
   /** Take the number of the router when no call runs. false: the month changed, and the trials must stop. */
   seen(usage: Usage): boolean {
     if (!this.sameMonth(usage)) return false;
-    if (!this.state.openCalls.length) this.take(usage);
+    if (!this.state.openCalls.length) {
+      this.settleEstimates(usage);
+      this.take(usage);
+    }
     this.save();
     return true;
+  }
+
+  /** The router is the authority, so it replaces the estimates. A lower number than before is the key of another person. */
+  private settleEstimates(usage: Usage): void {
+    const { estimates, routerMinutes, sinceRouter } = this.state;
+    const guessed = estimates.reduce((sum, e) => sum + e.minutes, 0);
+    if (!guessed || usage.converted_minutes < routerMinutes) return;
+    const real = Math.max(0, usage.converted_minutes - routerMinutes - (sinceRouter - guessed));
+    for (const e of estimates) this.item(e.item).minutes += e.minutes * (real / guessed - 1);
   }
 
   private take(usage: Usage): void {
     this.state.month = usage.month;
     this.state.routerMinutes = usage.converted_minutes;
     this.state.sinceRouter = 0;
+    this.state.estimates = [];
   }
 
   private sameMonth(usage: Usage): boolean {
@@ -167,4 +185,8 @@ export class Money {
   }
 }
 
-const running = (c: OpenCall, now: number): number => (Math.max(MINIMUM_SECONDS, (now - c.startedAt) / 1000) / 60) * c.rate;
+/**
+ * Each call ends at its limit. When nobody is there to end it, for example because the computer sleeps, the router ends it
+ * some seconds later. So hours of sleep do not count. `more`: seconds that can still come.
+ */
+const running = (c: OpenCall, now: number, more = 0): number => (Math.min(c.limit + UNKNOWN_END_SECONDS, Math.max(MINIMUM_SECONDS, (now - c.startedAt) / 1000) + more) / 60) * c.rate;

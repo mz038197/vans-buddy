@@ -23,7 +23,7 @@ export interface Part {
   /** A second try must fit in the reserve, so a lecture is a little shorter then. */
   againSeconds?: number;
 }
-export interface Item { id: ItemId; name: string; parts: Part[]; /** What Vans does himself, in minutes. 0: nothing. */ vans: string }
+export interface Item { id: ItemId; name: string; parts: Part[]; }
 
 const audio = (seconds: number) => ({ seconds, video: false });
 const video = (seconds: number) => ({ seconds, video: true });
@@ -33,17 +33,17 @@ const LECTURE_AGAIN_SECONDS = 564;
 const lecture = (id: string): Part => ({ ...part(id, audio(600)), againSeconds: LECTURE_AGAIN_SECONDS });
 
 export const ITEMS: Item[] = [
-  { id: "JK", name: "接通、掛斷、聽寫", parts: ["1", "2", "3", "4", "5"].map((n) => part(n, audio(30))), vans: "0 分鐘" },
-  { id: "E", name: "聽懂中文、派對工作", parts: [part("1", audio(300)), part("2", audio(300))], vans: "大約 15 分鐘" },
-  { id: "FG", name: "回答快不快、聲音好不好聽", parts: [part("voice")], vans: "1 分鐘" },
-  { id: "L", name: "沒有人用的通話會自己結束", parts: ["crash", "offline", "sleep"].map((n) => part(n, audio(85))), vans: "0 分鐘" },
-  { id: "LR", name: "router 重新啟動", parts: [part("restart", audio(105))], vans: "大約 5 分鐘" },
-  { id: "V1", name: "看懂投影片", parts: [part("slides", video(180))], vans: "0 分鐘" },
-  { id: "V2", name: "開始和停止傳螢幕", parts: [part("start-stop", audio(60), video(120))], vans: "0 分鐘" },
-  { id: "V4", name: "從螢幕換到鏡頭", parts: [part("switch", video(120))], vans: "0 分鐘" },
-  { id: "D", name: "錄你的講課", parts: [part("lecture")], vans: "大約 30 分鐘" },
-  { id: "H", name: "聽講課時不插嘴", parts: [lecture("1a"), lecture("1b"), lecture("2")], vans: "0 分鐘" },
-  { id: "V3", name: "一邊傳螢幕，一邊聽講課", parts: [part("video", video(600))], vans: "0 分鐘" },
+  { id: "JK", name: "接通、掛斷、聽寫", parts: ["1", "2", "3", "4", "5"].map((n) => part(n, audio(30))) },
+  { id: "E", name: "聽懂中文、派對工作", parts: [part("1", audio(300)), part("2", audio(300))] },
+  { id: "FG", name: "回答快不快、聲音好不好聽", parts: [part("voice")] },
+  { id: "L", name: "沒有人用的通話會自己結束", parts: ["crash", "offline", "sleep"].map((n) => part(n, audio(85))) },
+  { id: "LR", name: "router 重新啟動", parts: [part("restart", audio(105))] },
+  { id: "V1", name: "看懂投影片", parts: [part("slides", video(180))] },
+  { id: "V2", name: "開始和停止傳螢幕", parts: [part("start-stop", audio(60), video(120))] },
+  { id: "V4", name: "從螢幕換到鏡頭", parts: [part("switch", video(120))] },
+  { id: "D", name: "錄你的講課", parts: [part("lecture")] },
+  { id: "H", name: "聽講課時不插嘴", parts: [lecture("1a"), lecture("1b"), lecture("2")] },
+  { id: "V3", name: "一邊傳螢幕，一邊聽講課", parts: [part("video", video(600))] },
 ];
 export const itemOf = (id: ItemId): Item => ITEMS.find((i) => i.id === id)!;
 

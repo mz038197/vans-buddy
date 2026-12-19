@@ -18,7 +18,7 @@ function money(state: Partial<LiveState> = {}) {
   const m = new Money({ load: () => ({ ...newState(), ...state }), save: (s) => void (saved = JSON.stringify(s)) });
   return { m, saved: () => JSON.parse(saved) as LiveState };
 }
-const call = (callId: string, startedAt = 0, rate = 1) => ({ callId, item: "E" as const, rate, startedAt });
+const call = (callId: string, startedAt = 0, rate = 1) => ({ callId, item: "E" as const, rate, startedAt, limit: 600 });
 
 test("計畫加上預備不超過 83 換算分鐘；每一項的分鐘照票上的表", () => {
   const total = ITEMS.reduce((sum, i) => sum + itemMinutes(i), 0);
@@ -191,4 +191,20 @@ test("講課：10 句裡的回應不算誤認，其他的派工和回答都算�
   assert.deepEqual(r.wrongJobs, [300]);
   assert.deepEqual(r.wrongAnswers, [200]);
   assert.deepEqual(r.cues.map((c) => c.answered), [true, false]);
+});
+
+test("電腦睡了幾個小時：只算到通話的上限；router 的數字會更正估計", () => {
+  const state = newState();
+  const money = new Money({ load: () => state, save: () => {} });
+  money.opened({ callId: "a", item: "H", rate: 1, startedAt: 0, limit: 600 });
+  const hours = 5 * 3600 * 1000;
+  assert.ok(money.minutes(hours) < 11);
+  assert.ok(money.closed("a", null, hours) < 11);
+  assert.equal(money.atLimit(hours), false);
+  const usage = (converted_minutes: number) => ({ month: "2026-12", actual_seconds: 0, converted_minutes, monthly_limit_minutes: 83 });
+  assert.equal(money.seen(usage(4)), true);
+  assert.equal(money.minutes(hours).toFixed(2), "4.00");
+  // The key of another person has used less. It must not forget the money that is gone.
+  assert.equal(money.seen(usage(0)), true);
+  assert.equal(money.minutes(hours).toFixed(2), "4.00");
 });

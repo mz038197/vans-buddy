@@ -61,6 +61,9 @@ const ANSWER_LIMIT_MS = 8000;
 const NO_ANSWER_SECONDS = 10;
 /** In trial L, the call runs well before something goes wrong. Then the router gets more than its 50 seconds. */
 const FAULT_AT_MS = 18_000;
+/** When the router counts as stopped: so many requests in a row failed, for at least this time. */
+const DOWN_TRIES = 3;
+const DOWN_MS = 3000;
 const WAIT_FOR_ROUTER_MS = 62_000;
 const facts = (c: LiveCall): CallFacts => ({ connectSeconds: c.connectSeconds, lifeSeconds: c.lifeSeconds, reason: c.reason ?? "", minutes: c.minutes, notes: c.notes });
 
@@ -235,21 +238,26 @@ export class Scripts {
     const { facts: f, startedAt } = await this.call({ item, seconds, video: false, voice }, "LR", async (c) => {
       now();
       let downAt = 0;
+      let failed = 0;
+      let failedAt = 0;
       while (!c.over && !upAt) {
         const alive = await this.p.router.alive();
-        if (!alive && !downAt) {
-          downAt = this.now;
+        // One request that fails can be the network of the classroom. A restart takes longer.
+        failed = alive ? 0 : failed + 1;
+        if (failed === 1) failedAt = this.now;
+        if (failed >= DOWN_TRIES && this.now - failedAt >= DOWN_MS && !downAt) {
+          downAt = failedAt;
           // From here on nobody reports, so only the restarted router can end the call.
           c.leaveAlone();
           this.p.step("router 停了。等它回來…");
         }
         if (alive && downAt) upAt = this.now;
         // Vans did not press it.
-        if (!downAt && this.now - c.startedAt > 30_000) return;
+        if (!downAt && !failed && this.now - c.startedAt > 30_000) return;
         await c.sleep(500);
       }
+      if (downAt) downSeconds = ((upAt || this.now) - downAt) / 1000;
       if (!upAt) return;
-      downSeconds = (upAt - downAt) / 1000;
       this.p.step("router 回來了。看它會不會自己結束這個沒有人用的通話…");
       await c.until(() => false, 52_000);
       own = await this.routerEnded(c);
@@ -301,7 +309,7 @@ export class Scripts {
         const sees = await this.question(b, LOOK);
         const remembers = await this.question(b, RECALL);
         const said = await this.say(b, STOP_LOOKING);
-        const off = await b.until(() => b.video.find((v) => !v.source && v.at >= on!.at), 5000);
+        const off = on && (await b.until(() => b.video.find((v) => !v.source && v.at >= on.at), 5000));
         if (off) stopSeconds = Math.max(0, off.at - said) / 1000;
         await b.sleep(2000);
         const still = await this.answer(b, await this.say(b, STILL_SEE));

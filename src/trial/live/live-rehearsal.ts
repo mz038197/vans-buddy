@@ -1,6 +1,6 @@
 // Phase 2 and trial D with fakes: a fake Vans, router, 前台 and recordings. The tests and the screenshots use it.
 // Nothing here opens a window, a microphone or a connection.
-import { CUE_SECONDS, CUES, LECTURE_SECONDS } from "../lecture";
+import { CUES, LECTURE_SECONDS } from "../lecture";
 import type { TrialResult } from "../result";
 import type { Screen } from "../screens";
 import { FAKE_KEY, FakeRouter } from "./fake-router";
@@ -180,7 +180,7 @@ export const EVERY_LIVE_SCREEN: LiveRehearsal[] = [
   one({ broken: true }),
   one({ state: { ...doneBefore("V3"), routerMinutes: 82.95 } }),
   one({ state: { ...doneBefore("V1"), routerMinutes: 80 } }),
-  one({ state: { ...doneBefore("V1"), openCalls: [{ callId: "live_old", item: "L", rate: 1, startedAt: Date.UTC(2026, 11, 19, 11, 59) }] } }),
+  one({ state: { ...doneBefore("V1"), openCalls: [{ callId: "live_old", item: "L", rate: 1, startedAt: Date.UTC(2026, 11, 19, 11, 59), limit: 85 }] } }),
   redo("H", { state: ((s) => ((s.items.H!.pass = false), s))(doneBefore("V3")), click: (s) => (s.id === "T-redo-part" ? "1a" : undefined) }),
   one({ state: doneBefore("V1"), faults: { noConnection: true } }),
   // Trial D with everything that can go wrong.
@@ -194,4 +194,3 @@ export const EVERY_LIVE_SCREEN: LiveRehearsal[] = [
   }),
   one({ state: doneBefore("D"), click: (s) => (s.id === "D-intro" ? "file" : undefined) }),
 ];
-export { CUE_SECONDS };

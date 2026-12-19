@@ -233,3 +233,59 @@ test("通話中按停止，或在接通以前按停止，都會結束通話", as
   assert.equal(t.world.router.calls.filter((c) => c.to === null).length, 0);
   t.clean();
 });
+
+test("通話頁打不開時馬上說錯，不等 60 秒，也沒有錢", async () => {
+  const s = setup();
+  const page = s.world.newPage();
+  page.open = () => Promise.reject(new Error("no page"));
+  const from = s.world.clock.now();
+  await assert.rejects(new Scripts({ ...s.ports, newPage: () => page }).connect("JK", 30, "bailin"), /no page/);
+  assert.ok(s.world.clock.now() - from < 5000);
+  assert.equal(s.money.minutes(0), 0);
+  s.clean();
+});
+
+test("E：40 句至少要 36 句正確；沒有算的句子不能讓標準變低", () => {
+  const talk = (good: number, wrong: number, slips: number) => {
+    const line = (ok: boolean, slip = false) => ({ say: "夥伴，現在幾點？", heard: "", did: "", ok, slip });
+    const lines = [...Array(good).fill(line(true)), ...Array(wrong).fill(line(false)), ...Array(slips).fill(line(false, true))];
+    const s = setup();
+    const data = (part: unknown[]) => ({ lines: part, waits: [], voice: "bailin", reason: "asked", minutes: 1, notes: [], connectSeconds: 1, lifeSeconds: 3600 });
+    return s.verdict("E", { "1": data(lines.slice(0, 20)), "2": data(lines.slice(20)) }).pass;
+  };
+  assert.equal(talk(36, 4, 0), true);
+  assert.equal(talk(36, 0, 4), true);
+  assert.equal(talk(33, 3, 4), null);
+  assert.equal(talk(32, 3, 5), null);
+  assert.equal(talk(35, 5, 0), false);
+});
+
+test("router 重新啟動：網路短短斷一下不算重新啟動；太晚回來時還沒有結果", async () => {
+  const blip = setup();
+  const alive = blip.ports.router.alive;
+  const from = blip.world.clock.now();
+  const router = { ...blip.ports.router, alive: async () => { const t = blip.world.clock.now() - from; return t > 5000 && t < 6500 ? false : alive(); } };
+  const d = await new Scripts({ ...blip.ports, router }).restart("LR", 105, "bailin", () => {});
+  assert.equal(d.downSeconds, null);
+  assert.equal(blip.verdict("LR", { restart: d }).pass, false);
+  blip.clean();
+  const slow = setup();
+  const start = slow.world.clock.now();
+  const late = { ...slow.ports.router, alive: async () => { const t = slow.world.clock.now() - start; return t < 20_000 || t > 80_000; } };
+  const r = slow.verdict("LR", { restart: await new Scripts({ ...slow.ports, router: late }).restart("LR", 105, "bailin", () => {}) });
+  assert.equal(r.pass, null, lineOf(r));
+  assert.match(r.open!, /太晚回來/);
+});
+
+test("V2：影像一直沒有送出去時，有結果，不會當掉", async () => {
+  const s = setup();
+  const newPage = () => {
+    const page = s.world.newPage();
+    page.show = () => {};
+    return page;
+  };
+  const v = s.verdict("V2", { "start-stop": await new Scripts({ ...s.ports, newPage }).startStop("V2", [60, 120], "bailin") });
+  assert.equal(v.pass, false);
+  assert.match(v.why!, /5 秒內開始傳/);
+  s.clean();
+});
