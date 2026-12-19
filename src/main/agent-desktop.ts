@@ -14,9 +14,11 @@ export interface AgentDesktopOptions {
   /** Absolute path of the agent-desktop program, or null when it is not installed. */
   exe: string | null;
   /**
-   * The folder where agent-desktop keeps its state (AGENT_DESKTOP_HOME). Not its default, ~/.agent-desktop: Codex's sandbox
-   * gives its own group read access to each folder directly under the user home, and agent-desktop then refuses the folder.
-   * Do not make this folder. agent-desktop makes it, private to the user, SYSTEM and Administrators, with no inherited access.
+   * The folder where agent-desktop keeps its state (AGENT_DESKTOP_HOME). Do not use the default, ~/.agent-desktop.
+   * Codex's sandbox gives its own group read access to most folders directly under the user home.
+   * agent-desktop refuses a state folder that another group can read (VC-303).
+   * Do not make this folder. agent-desktop creates it with access only for the user, SYSTEM and Administrators.
+   * It does not repair an existing folder.
    */
   home: string;
   /** Cursor overlay setting. Read at every prepare(). */

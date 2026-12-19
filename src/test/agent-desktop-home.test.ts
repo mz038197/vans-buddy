@@ -1,5 +1,6 @@
-// VC-303: the real agent-desktop program, in a temp user home. Codex's sandbox gives its own Windows group read access
-// to each folder directly under the user home. agent-desktop then refuses its state folder.
+// VC-303: the real agent-desktop program, in a temp user home.
+// Codex's sandbox gives its own Windows group read access to most folders directly under the user home.
+// agent-desktop then refuses its default state folder.
 // HOME and USERPROFILE point at the temp home, so no test here can touch the real ~/.agent-desktop.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
