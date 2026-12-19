@@ -14,6 +14,8 @@ export interface TrialResult {
   /** Why it did not pass, in words for the teacher. */
   why?: string;
   lines: string[];
+  /** The short lines for the end screen when the result could not be saved. Without it: `lines`. */
+  short?: string[];
 }
 
 /**

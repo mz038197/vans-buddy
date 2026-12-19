@@ -15,7 +15,8 @@ test("三項都成功：從選單開始，一項做完就問下一項，最後�
   const { screens, results } = await rehearse(EVERY_SCREEN[0]);
   assert.deepEqual(results.map((r) => [r.item, r.pass]), [["A", true], ["B", true], ["C", true]]);
   const path = ids(screens);
-  assert.deepEqual(path.slice(0, 9), ["menu", "A-intro", "A-checking", "A-countdown", "A-opening", "A-running", "A-closing", "A-good", "B-intro"]);
+  assert.deepEqual(path.slice(9, 12), ["A-closing", "A-good", "B-intro"]);
+  assert.deepEqual(path.slice(0, 9), ["menu", "A-intro", "A-checking", "A-countdown", "A-opening", "A-comparing", "A-running", "A-changing", "A-other"]);
   assert.match(screens.find((s) => s.id === "A-good")!.buttons[0].label, /做下一項：B/);
   assert.match(screens.at(-1)!.big, /三項都成功/);
 });
@@ -42,13 +43,14 @@ test("開始前從 5 倒數到 1；換成按兩下以前再倒數一次", async 
 
 test("A 先自己拿前景；拿不到時，投影片上的視窗才說點這裡，點了就繼續", async () => {
   const good = await rehearse(only("A"));
-  assert.deepEqual(good.calls, ["foreground"]);
+  // Once for each display.
+  assert.deepEqual(good.calls, ["foreground", "foreground"]);
   assert.ok(!ids(good.screens).includes("A-click-here"));
   const { screens, results } = await rehearse(
     only("A", {
       pages: (seen) =>
         goodPages((e) => {
-          if (e.event === "ready") seen({ event: "focus-needed" });
+          if (e.event === "stage") seen({ event: "focus-needed" });
           seen(e);
         }),
     }),
@@ -60,7 +62,7 @@ test("A 先自己拿前景；拿不到時，投影片上的視窗才說點這裡
 });
 
 test("A 在 PowerPoint 開著時先請 Vans 關掉，關了才開始；打字漏字時說沒成功", async () => {
-  const { screens, results } = await rehearse(only("A", { desks: [{ powerPointOpen: true }, { powerPointOpen: true }, {}], typed: "第0行" }));
+  const { screens, results } = await rehearse(only("A", { desks: [{ powerPointOpen: true }, { powerPointOpen: true }, {}], typed: { full: "第0行" } }));
   assert.equal(screens.filter((s) => s.id === "A-powerpoint-open").length, 2);
   assert.equal(results[0].pass, false);
   const end = screens.find((s) => s.id === "A-bad")!;

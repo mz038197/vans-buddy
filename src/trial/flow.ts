@@ -3,7 +3,7 @@
 import type { Clock } from "../core/ports";
 import { findChromeProblem, judgeChromeRounds, ROUNDS, runChromeRounds, TestSite, type ChromeProblem, type SessionsPort } from "./chrome-sessions";
 import { judgePresses, PressTrial, type Press } from "./earphone-presses";
-import { judgePageTurns, PAGE_PLAN, TURN_SECONDS, type PageTurnEvent } from "./page-turns";
+import { judgePageTurns, OTHER_PLAN, PAGE_PLAN, TURN_SECONDS, type PageTurnEvent, type Stage, type Typed } from "./page-turns";
 import type { TrialResult } from "./result";
 import * as screens from "./screens";
 import { ITEMS, type Item, type Screen, type Status } from "./screens";
@@ -26,12 +26,12 @@ export interface FlowPorts {
   desk(): Promise<Desk>;
   /** The 耳機鍵 setting of the 夥伴. Read only. */
   buddyEarphoneKey(): boolean;
-  /** Start the slide show. `done` resolves when PowerPoint is closed again. */
-  startPages(seen: (e: PageTurnEvent) => void): { done: Promise<PageTurnEvent[]>; stop(): void };
+  /** Start the slide show. `go`: the trial window is ready for the next stage. `done` resolves when PowerPoint is closed again. */
+  startPages(seen: (e: PageTurnEvent) => void): { done: Promise<PageTurnEvent[]>; go(): void; stop(): void };
   /** Bring the trial window to the front. `at`: a point of the slide show, in screen pixels. The window moves to that display. */
   takeForeground(at?: { x: number; y: number }): void;
-  /** What arrived in the typing box. */
-  typed(): Promise<string>;
+  /** What arrived in the typing box in this stage. It empties the box. */
+  takeTyped(stage: Stage): Promise<Typed>;
   newSessions(): SessionsPort & { start(): Promise<void>; close(): void };
   startEarphone(handlers: { pressed(p: Press): void; lost(): void }): { stop(): void };
   /** false: the result could not be saved. */
@@ -157,24 +157,36 @@ export class TrialFlow {
     await this.countdown("A");
     this.leaveIfStopped();
     this.show(screens.openingSlidesScreen());
-    const total = PAGE_PLAN.length;
-    const turning = (n: number) => this.show(screens.turningScreen(n, total, Math.ceil((total - n) * TURN_SECONDS) + 2));
+    const turning = (n: number) => this.show(screens.turningScreen(n, PAGE_PLAN.length, Math.ceil((PAGE_PLAN.length - n) * TURN_SECONDS) + 15));
+    const onOther = (n: number) => this.show(screens.otherDisplayScreen(n, OTHER_PLAN.length));
+    const typed: Partial<Record<Stage, Typed>> = {};
+    const reads: Promise<void>[] = [];
     const run = this.ports.startPages((e) => {
       if (this.stopped) return;
       if (e.event === "show-open") this.ports.takeForeground(e.x === undefined || e.y === undefined ? undefined : { x: e.x, y: e.y });
       if (e.event === "focus-needed") this.show(screens.clickHereScreen());
-      if (e.event === "ready") turning(0);
-      if (e.event === "turn") turning(e.n);
-      if (e.event === "typing-done") typed = this.ports.typed().then((text) => (this.show(screens.closingSlidesScreen()), text));
+      if (e.event === "stage") {
+        ({ compare: () => this.show(screens.comparingScreen()), full: () => turning(0), other: () => onOther(0) })[e.name]();
+        run.go();
+      }
+      if (e.event === "turn") (e.stage === "full" ? turning : onOther)(e.n);
+      if (e.event === "stage-end")
+        reads.push(
+          this.ports.takeTyped(e.name).then((text) => {
+            typed[e.name] = text;
+            run.go();
+          }),
+        );
+      if (e.event === "stage-end" && e.name === "full") this.show(screens.changingDisplayScreen());
+      if (e.event === "other-skipped" || (e.event === "stage-end" && e.name === "other")) this.show(screens.closingSlidesScreen());
     });
-    let typed: Promise<string> | null = null;
     this.onStop = () => {
       this.show(screens.stoppingScreen("A"));
       run.stop();
     };
     const events = await run.done;
-    const text = typed ? await typed : null;
-    return judgePageTurns(events, text);
+    await Promise.all(reads);
+    return judgePageTurns(events, typed);
   }
 
   private async chrome(): Promise<TrialResult> {

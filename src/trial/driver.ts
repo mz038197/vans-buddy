@@ -8,11 +8,10 @@
 // 「real」 refuses to start when the last rehearsal had an error, or when a file of the trial changed after it.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { displayOf, mostlyOn, toDesktop, toPage, type Area, type Point } from "./geometry";
-import { PAGE_PLAN, TYPING_TEXT } from "./page-turns";
 import { trialFolder } from "./result";
 
 const ROOT = path.join(__dirname, "..", "..");
@@ -40,7 +39,7 @@ interface Rehearsed { fingerprint: string; displays: Area[] }
 export const mayRunReal = (passed: Partial<Rehearsed>, now: Rehearsed): boolean =>
   passed.fingerprint === now.fingerprint && JSON.stringify(passed.displays) === JSON.stringify(now.displays);
 
-interface Look { displays: Area[]; trial: Area | null; client: Area | null; show: Area | null; trialAboveShow: boolean | null; foreground: string }
+interface Look { displays: Area[]; trial: Area | null; client: Area | null; show: Area | null; trialAboveShow: boolean | null; covered: number; foreground: string }
 
 /** helpers/trial-desk.ps1, behind a relay (desk-relay.ts) that lives on when this program is killed. So the cleanup always runs. */
 class Desk {
@@ -73,7 +72,7 @@ class Desk {
   end = () => void this.proc.stdin.end();
 }
 
-interface PageState { id: string; hand: string; strip: string; time: string; big: string; lines: string[]; buttons: { name: string; x: number; y: number }[]; middle: Point; scale: number; width: number; height: number; typed: string }
+interface PageState { id: string; hand: string; strip: string; time: string; big: string; lines: string[]; buttons: { name: string; x: number; y: number }[]; middle: Point; scale: number; width: number; height: number }
 
 /** The page of the trial window, through the DevTools port. Names and places come from the page, not from colours. */
 class Page {
@@ -138,7 +137,7 @@ class Page {
       return { id: document.body.dataset.screen ?? "", hand: document.body.dataset.hand ?? "", strip: text("#hand"), time: text("#time"), big: text("#big"),
         lines: [...document.querySelectorAll("#lines p")].map((p) => p.textContent),
         buttons: [...document.querySelectorAll("#buttons button")].map((b) => ({ name: b.firstChild.textContent, ...middle(b) })),
-        middle: middle(document.querySelector("#big")), scale: devicePixelRatio, width: innerWidth, height: innerHeight, typed: document.querySelector("#typing").value };
+        middle: middle(document.querySelector("#big")), scale: devicePixelRatio, width: innerWidth, height: innerHeight };
     })()`);
 
   close = () => this.socket.close();
@@ -241,6 +240,23 @@ class Run {
     return this.until(`按了「${button!.name}」，畫面換了`, next, 4);
   }
 
+  /** The slide show is open. Click 「請用滑鼠點這裡」 when it shows, and wait for `next`. `ends`: the stage did not start. */
+  private async slidesReady(next: string, seconds: number, ends: string[]): Promise<{ now: PageState; display: number }> {
+    // The fake slide show always asks for the click. The real one asks only when the window did not get the foreground.
+    let now = await this.until(`拿到前景（${next}），或黃底提示出現`, ["A-click-here", ...(this.rehearse ? [] : [next]), ...ends], seconds);
+    if (ends.includes(now.id)) return { now, display: -1 };
+    if (now.id === "A-click-here") {
+      this.check(/點這裡/.test(now.big) && now.hand === "you", "黃底提示說要點哪裡", now.big);
+      await this.place("黃底提示", true);
+      await this.shot("A-click-here");
+      await sleep(700);
+      await this.click(now.middle, null);
+      now = await this.until("點了黃底提示，就開始", [next], 6);
+    } else this.note(true, "不用點，小視窗自己拿到前景");
+    const look = await this.place("進行中", true);
+    return { now, display: mostlyOn(look.show!, look.displays) };
+  }
+
   private async closed(seconds: number): Promise<{ powerPoint: number; trial: number }> {
     const end = Date.now() + seconds * 1000;
     for (;;) {
@@ -261,12 +277,16 @@ class Run {
     await this.shot("opening");
     await this.until("選單出現", ["menu"], 40);
     let menu = await this.place("選單");
-    // The second way to take the foreground needs a moment.
-    for (let i = 0; i < 30 && !this.rehearse && menu.foreground !== "trial"; i++) {
-      await sleep(100);
-      menu = await this.look();
+    if (!this.rehearse) {
+      this.check(menu.covered === 0, "選單整個看得到，沒有被別的視窗蓋住", `被蓋住的點：${menu.covered}/25`);
+      // The menu works with clicks only. So the foreground is information, not a check.
+      for (let i = 0; i < 20 && menu.foreground !== "trial"; i++) {
+        await sleep(100);
+        menu = await this.look();
+      }
+      const log = path.join(trialFolder(), "front.log");
+      console.log(`      鍵盤在：${menu.foreground}。輔助程式：${existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").at(-1) : "還沒有回答"}`);
     }
-    if (!this.rehearse) this.note(menu.foreground === "trial", "選單打開時在最前面，而且鍵盤在它上面", `前景：${menu.foreground}`);
     await this.shot("menu");
 
     await this.press("A", ["A-intro"]);
@@ -276,27 +296,31 @@ class Run {
     await this.shot("A-countdown");
     await this.until("說正在打開投影片", ["A-opening"], 10);
 
-    const first = await this.until(this.rehearse ? "黃底提示出現" : "拿到前景，或黃底提示出現", this.rehearse ? ["A-click-here"] : ["A-click-here", "A-running"], 40);
-    await this.place(first.id === "A-running" ? "進行中" : "黃底提示", true);
-    await this.shot(first.id);
-    if (first.id === "A-click-here") {
-      this.check(/點這裡/.test(first.big) && first.hand === "you", "黃底提示說要點哪裡", first.big);
-      await sleep(700);
-      await this.click(first.middle, null);
-      await this.until("點了黃底提示，就開始換頁", ["A-running"], 6);
-      await this.place("進行中", true);
-    } else this.note(true, "不用點，小視窗自己拿到前景");
-    await sleep(3000);
-    await this.shot("A-running");
-
-    const end = await this.until("A 結束", ["A-good", "A-bad"], 70);
+    const compared = await this.slidesReady("A-comparing", 40, ["A-bad"]);
+    let end = compared.now;
+    if (end.id === "A-comparing") {
+      await sleep(this.rehearse ? 300 : 2500);
+      await this.shot("A-comparing");
+      end = await this.until("比較完，開始完整的 20 次", ["A-running", "A-bad"], 25);
+    }
+    if (end.id === "A-running") {
+      await sleep(this.rehearse ? 300 : 3000);
+      await this.shot("A-running");
+      await this.until("完整的 20 次做完", ["A-changing", "A-closing", "A-good", "A-bad"], 50);
+      const other = await this.slidesReady("A-other", 25, ["A-closing", "A-good", "A-bad"]);
+      if (other.now.id === "A-other") {
+        this.check(other.display !== compared.display, "第二次的投影片在另一個螢幕", `第 ${other.display + 1} 個螢幕`);
+        await sleep(this.rehearse ? 300 : 2500);
+        await this.shot("A-other");
+      }
+      end = await this.until("A 結束", ["A-good", "A-bad"], 30);
+    }
     const pages = end.id === "A-good";
     await this.shot(end.id);
     const file = readdirSync(results).find((f) => !old.has(f));
     const saved = file ? readFileSync(path.join(results, file), "utf8") : "";
     for (const line of saved.split("\n").filter((l) => l.startsWith("- "))) console.log(`      結果檔 ${line}`);
-    this.note(saved.includes(`換頁：${PAGE_PLAN.length}/${PAGE_PLAN.length} 次正確`), `換頁 ${PAGE_PLAN.length} 次都對`);
-    this.note(end.typed === TYPING_TEXT, `${TYPING_TEXT.length} 個字都打進去`, `收到 ${end.typed.length} 個字`);
+    for (const [what, words] of [["20 次換頁都對", "換頁：20/20 次正確"], ["另一個螢幕的 6 次換頁都對", "另一個螢幕換頁：6/6 次正確"], ["190 個字都打進去", "打字（輸入法關著）：190 個字全部正確"], ["另一個螢幕的 38 個字都打進去", "打字（另一個螢幕，輸入法關著）：38 個字全部正確"]]) this.note(saved.includes(`- ${words}`), what);
     this.note(saved.includes("前景視窗被搶走 0 次"), "沒有別的視窗跳到前面");
     this.note(pages, "結果畫面說「成功」", end.lines[0]);
     await this.place("結果");

@@ -27,13 +27,13 @@ export interface Screen {
   /** A very large number or word, for the countdown and for trial C. */
   huge?: string;
   progress?: { done: number; total: number };
-  /** Shows the box that trial A types into. */
-  typing?: boolean;
+  /** Shows the box that trial A types into. 「plain」: the input method (輸入法) is off for the box. */
+  typing?: "input-method" | "plain";
   buttons: Button[];
 }
 
 const NAMES: Record<Item, string> = { A: "投影片自動換頁", B: "兩個 Claude 一起用 Chrome", C: "AirPods 按鍵" };
-const MINUTES: Record<Item, string> = { A: "大約 1 分鐘", B: "5 到 15 分鐘", C: "大約 4 分鐘" };
+const MINUTES: Record<Item, string> = { A: "大約 1 分半鐘", B: "5 到 15 分鐘", C: "大約 4 分鐘" };
 const STATUS_WORDS: Record<Status, string> = { todo: "還沒做", good: "成功", bad: "沒成功，要重做" };
 const YOU = "現在換你動手";
 const AUTO = "現在不用動手";
@@ -57,7 +57,7 @@ export function menuScreen(status: Record<Item, Status>): Screen {
 }
 
 const INTRO: Record<Item, string[]> = {
-  A: ["電腦會自己打開投影片，自己換頁 20 次，同時自己打字。", "你只要看著就好。開始後，不要碰鍵盤和滑鼠。"],
+  A: ["電腦會自己打開投影片、自己換頁、自己打字。", "有兩個螢幕時，投影片會換到另一個螢幕再做一次。", "你只要看著就好。開始後，不要碰鍵盤和滑鼠。"],
   B: ["兩個 Claude 會在你的 Chrome 各開一個測試分頁，自己填字。", "你只要等。開始後，不要用 Chrome，也不要叫夥伴做網頁的事。"],
   C: ["你要按 AirPods 的柄，跟平常暫停音樂一樣。", "先「按一下」20 次，再「按兩下」20 次。", "每一次要按的時候，這個視窗會用大字告訴你。"],
 };
@@ -159,7 +159,7 @@ export const openingSlidesScreen = (): Screen => ({
   time: "還要大約 1 分鐘",
   big: "正在打開投影片",
   lines: ["不要碰鍵盤和滑鼠。打開以後會自己開始。"],
-  typing: true,
+  typing: "input-method",
   buttons: [STOP],
 });
 export const clickHereScreen = (): Screen => ({
@@ -170,7 +170,18 @@ export const clickHereScreen = (): Screen => ({
   time: "點了就開始",
   big: "請用滑鼠點這裡一下",
   lines: ["點完，手就離開鍵盤和滑鼠。"],
-  typing: true,
+  typing: "input-method",
+  buttons: [STOP],
+});
+export const comparingScreen = (): Screen => ({
+  id: "A-comparing",
+  layout: "slides",
+  hand: "auto",
+  strip: "不要碰鍵盤和滑鼠",
+  time: "還要大約 1 分鐘",
+  big: "正在比較換頁的方法",
+  lines: ["有些方法沒有用，所以投影片可能不動。這是正常的。"],
+  typing: "input-method",
   buttons: [STOP],
 });
 export const turningScreen = (done: number, total: number, secondsLeft: number): Screen => ({
@@ -181,7 +192,29 @@ export const turningScreen = (done: number, total: number, secondsLeft: number):
   time: `還要大約 ${secondsLeft} 秒`,
   big: `正在自己換頁：${done} / ${total}`,
   progress: { done, total },
-  typing: true,
+  typing: "plain",
+  buttons: [STOP],
+});
+export const changingDisplayScreen = (): Screen => ({
+  id: "A-changing",
+  layout: "slides",
+  hand: "auto",
+  strip: "不要碰鍵盤和滑鼠",
+  time: "還要大約 15 秒",
+  big: "接下來看另一個螢幕",
+  lines: ["投影片會關掉，再打開一次。這是正常的。"],
+  typing: "plain",
+  buttons: [STOP],
+});
+export const otherDisplayScreen = (done: number, total: number): Screen => ({
+  id: "A-other",
+  layout: "slides",
+  hand: "auto",
+  strip: "不要碰鍵盤和滑鼠",
+  time: `還要大約 ${total - done + 3} 秒`,
+  big: `在另一個螢幕換頁：${done} / ${total}`,
+  progress: { done, total },
+  typing: "plain",
   buttons: [STOP],
 });
 export const closingSlidesScreen = (): Screen => ({
@@ -192,7 +225,7 @@ export const closingSlidesScreen = (): Screen => ({
   time: "幾秒鐘",
   big: "換頁結束，正在關掉投影片",
   lines: ["關好以後，這裡會告訴你結果。"],
-  typing: true,
+  typing: "plain",
   buttons: [],
 });
 
@@ -291,7 +324,7 @@ export function endScreen(item: Item, result: TrialResult, next: Item | null, no
     tone: good ? "good" : "bad",
     huge: good ? "成功" : "沒成功，要重做",
     big: good ? (next ? "要接著做下一項嗎？" : "三項都成功了，謝謝你！") : "要現在重做嗎？",
-    lines: [...(good ? [] : [`原因：${result.why ?? result.open ?? "沒有做完"}。`]), ...(notes.saved ? ["結果已經自動存好，你不用抄。"] : ["結果沒有存好。請把這些字拍下來，傳給凡思：", ...result.lines.filter((l) => !/第 \d+ [次輪]/.test(l))]), ...after],
+    lines: [...(good ? [] : [`原因：${result.why ?? result.open ?? "沒有做完"}。`]), ...(notes.saved ? ["結果已經自動存好，你不用抄。"] : ["結果沒有存好。請把這些字拍下來，傳給凡思：", ...(result.short ?? result.lines).filter((l) => !/第 \d+ [次輪]/.test(l))]), ...after],
     buttons: good ? [...forward, { id: "back", label: next ? "先休息，回到選單" : "回到選單", enter: !next }] : [{ id: "redo", label: `重做 ${item}`, enter: true }, ...forward, { id: "back", label: "先休息，回到選單" }],
   };
 }

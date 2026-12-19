@@ -3,7 +3,7 @@
 import type { PromptResult } from "./acp-pair";
 import { TrialFlow, type Desk, type FlowPorts } from "./flow";
 import { WAIT_MS } from "./earphone-presses";
-import { PAGE_PLAN, TYPING_TEXT, type PageTurnEvent } from "./page-turns";
+import { OTHER_PLAN, PAGE_PLAN, STAGE_TEXT, type Method, type PageTurnEvent, type Stage } from "./page-turns";
 import type { TrialResult } from "./result";
 import type { Screen } from "./screens";
 
@@ -14,7 +14,8 @@ export interface Rehearsal {
   desks?: (Partial<Desk> | Error)[];
   buddyKey?: boolean[];
   pages?: (seen: (e: PageTurnEvent) => void) => void;
-  typed?: string;
+  /** What arrives in the box instead of the right text. */
+  typed?: Partial<Record<Stage, string>>;
   /** What the Chrome check gives, one after the other. The last one repeats. */
   probes?: (Partial<PromptResult> | Error)[];
   /** false: the two sessions do nothing in a round. */
@@ -40,15 +41,34 @@ const clock: FlowPorts["clock"] = {
   },
 };
 
-/** A good slide show: all pages turn. */
-export function goodPages(seen: (e: PageTurnEvent) => void): void {
+/** A slide show on two displays. Only the ways in `works` turn a page. */
+export function pagesWith(works: Method[], seen: (e: PageTurnEvent) => void, skip?: string): void {
   seen({ event: "show-open" });
-  seen({ event: "ready" });
-  let page = 2;
-  [...PAGE_PLAN].forEach((key, i) => seen({ event: "turn", n: i + 1, key, from: page, to: (page += key === "N" ? 1 : -1) }));
-  seen({ event: "typing-done" });
+  seen({ event: "stage", name: "compare" });
+  for (const method of ["com", "key-post", "key-send", "wheel"] as const) {
+    const to = works.includes(method) ? 3 : 2;
+    seen({ event: "try", method, key: "N", from: 2, to, target: "made-up", error: "", stolen: "" });
+    seen({ event: "try", method, key: "P", from: to, to: 2, target: "made-up", error: "", stolen: "" });
+  }
+  seen({ event: "stage-end", name: "compare" });
+  seen({ event: "chosen", method: works[0] ?? "" });
+  if (!works.length) return seen({ event: "stopped", reason: "no-method" });
+  const play = (stage: "full" | "other", plan: string) => {
+    seen({ event: "stage", name: stage });
+    let page = 2;
+    [...plan].forEach((key, i) => seen({ event: "turn", stage, n: i + 1, key, from: page, to: (page += key === "N" ? 1 : -1) }));
+    seen({ event: "stage-end", name: stage });
+  };
+  play("full", PAGE_PLAN);
+  if (skip) seen({ event: "other-skipped", reason: skip });
+  else {
+    seen({ event: "show-open" });
+    play("other", OTHER_PLAN);
+  }
   seen({ event: "done" });
 }
+/** A good slide show: all pages turn. */
+export const goodPages = (seen: (e: PageTurnEvent) => void) => pagesWith(["com"], seen);
 
 export async function rehearse(r: Rehearsal): Promise<{ screens: Screen[]; results: TrialResult[]; calls: string[] }> {
   const shown: Screen[] = [];
@@ -91,10 +111,10 @@ export async function rehearse(r: Rehearsal): Promise<{ screens: Screen[]; resul
         if (e.event === "done" || e.event === "stopped") end(events);
       };
       setImmediate(() => (r.pages ?? goodPages)(take));
-      return { done, stop: () => take({ event: "stopped", reason: "teacher" }) };
+      return { done, go: () => {}, stop: () => take({ event: "stopped", reason: "teacher" }) };
     },
     takeForeground: () => calls.push("foreground"),
-    typed: async () => r.typed ?? TYPING_TEXT,
+    takeTyped: async (stage) => ({ text: r.typed?.[stage] ?? STAGE_TEXT[stage], compositions: [] }),
     newSessions: () => {
       calls.push("sessions open");
       let ids = 0;
@@ -142,13 +162,15 @@ export const EVERY_SCREEN: Rehearsal[] = [
   // All three items, one after the other, all good.
   { click: (s) => (s.id === "menu" && s.buttons.at(-1)!.enter ? "quit" : undefined) },
   only("A", { desks: [{ powerPointOpen: true }, {}], pages: (seen) => (seen({ event: "show-open" }), seen({ event: "focus-needed" }), seen({ event: "stopped", reason: "no-focus" })) }),
-  only("A", { pages: (seen) => (seen({ event: "show-open" }), seen({ event: "ready" })), click: (s) => (s.id === "A-running" ? "stop" : undefined) }),
+  only("A", { pages: (seen) => (seen({ event: "show-open" }), seen({ event: "stage", name: "full" })), click: (s) => (s.id === "A-running" ? "stop" : undefined) }),
   only("B", {
     desks: [{ chromeOpen: false }, {}],
     probes: [{ chromeAnswers: 0 }, { disconnects: ["none has been selected for this session"] }, new Error("Authentication required"), new Error("too slow"), {}],
     chromeWorks: false,
   }),
-  only("A", { typed: "第0行" }),
+  only("A", { typed: { full: "第0行" } }),
+  only("A", { pages: (seen) => pagesWith([], seen) }),
+  only("A", { pages: (seen) => pagesWith(["com"], seen, "time") }),
   only("A", { saved: false }),
   only("B", { saved: false, chromeWorks: false }),
   only("A", { desks: [new Error("made-up failure")] }),

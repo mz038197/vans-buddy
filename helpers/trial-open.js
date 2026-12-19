@@ -7,7 +7,7 @@
 // The variable TRIAL_PORT opens the page to src/trial/driver.ts on this computer.
 const { app, BrowserWindow, ipcMain } = require("electron");
 const { spawn } = require("node:child_process");
-const { mkdirSync } = require("node:fs");
+const { appendFileSync, mkdirSync } = require("node:fs");
 const { homedir } = require("node:os");
 const path = require("node:path");
 const words = require("../renderer/trial-opening.json");
@@ -33,15 +33,22 @@ const build = () =>
     tsc.on("close", (code) => resolve(code ? out.slice(0, 200) || `tsc ${code}` : null));
   });
 
-/** Windows lets a program take the foreground only sometimes. When it refuses, the helper tries another way. */
+/**
+ * Windows lets a program take the foreground only sometimes. isFocused() of Electron can say true when Windows refused
+ * (github.com/electron/electron/issues/47749). So the helper always asks Windows, and tries another way when it must.
+ * The trial works without the foreground: the window stays on top, and each button takes a click.
+ */
 async function comeToFront(win) {
   win.show();
   win.moveTop();
   win.focus();
   await new Promise((r) => setTimeout(r, 300));
-  if (win.isDestroyed() || win.isFocused()) return;
+  if (win.isDestroyed()) return;
   const helper = path.join(ROOT, "helpers", "trial-page-turn.ps1");
-  spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", helper, "-FrontOnly", "-Window", String(win.getNativeWindowHandle().readBigInt64LE())], { windowsHide: true, stdio: "ignore" }).on("error", () => {});
+  const front = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", helper, "-FrontOnly", "-Window", String(win.getNativeWindowHandle().readBigInt64LE())], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+  front.on("error", () => {});
+  // What Windows answered. src/trial/driver.ts prints it.
+  front.stdout.on("data", (line) => appendFileSync(path.join(DATA, "front.log"), `${new Date().toISOString()} ${line}`));
 }
 
 async function open() {

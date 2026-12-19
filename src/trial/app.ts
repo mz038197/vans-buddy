@@ -11,7 +11,7 @@ import { CHROME_OPTIONS } from "../main/permission-settings";
 import { AcpSessions } from "./acp-pair";
 import { readBuddyEarphoneKey, readDesk } from "./desk";
 import { TrialFlow } from "./flow";
-import { launchPageTurns, runPageTurns, TYPING_TEXT } from "./page-turns";
+import { launchPageTurns, runPageTurns, STAGE_TEXT, type PageTurnEvent, type Typed } from "./page-turns";
 import { placeWindow } from "./place";
 import { saveResult } from "./result";
 import type { Screen } from "./screens";
@@ -34,14 +34,15 @@ function newSessions(data: string): AcpSessions {
 }
 
 /** The fake slide show has no real keys and no real foreground. This stands for both, without a key or a mouse of the desktop. */
-async function rehearseInput(win: BrowserWindow, event: string, clicked: () => void) {
-  if (event === "focus-needed") {
+async function rehearseInput(win: BrowserWindow, e: PageTurnEvent, clicked: () => void) {
+  if (e.event === "focus-needed") {
     await win.webContents.executeJavaScript(`new Promise((done) => addEventListener("mousedown", () => done(1), { once: true }))`);
     clicked();
-  } else if (event === "ready") {
-    for (const c of TYPING_TEXT) {
+  } else if (e.event === "stage") {
+    // The whole text arrives before the pages of the stage end.
+    for (const c of STAGE_TEXT[e.name]) {
       await win.webContents.insertText(c);
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 10));
     }
   }
 }
@@ -93,10 +94,10 @@ export async function start(win: BrowserWindow, data: string, rehearse: number):
       const proc = launchPageTurns(helper("trial-page-turn.ps1"), rehearse ? ["-DryRun", "-FakeDisplay", String(rehearse)] : window);
       const done = runPageTurns(proc, (e) => {
         seen(e);
-        if (rehearse) void rehearseInput(win, e.event, () => proc.stdin.write("click\n"));
+        if (rehearse) void rehearseInput(win, e, () => proc.stdin.write("click\n"));
       });
       slides = done;
-      return { done, stop: () => void proc.stdin.end() };
+      return { done, go: () => void proc.stdin.write("go\n"), stop: () => void proc.stdin.end() };
     },
     takeForeground: (at) => {
       // The slide show can be on another display, for example the projector.
@@ -104,7 +105,7 @@ export async function start(win: BrowserWindow, data: string, rehearse: number):
       if (at) move(placeWindow("slides", displays.getDisplayNearestPoint(displays.screenToDipPoint(at)).workArea));
       toFront();
     },
-    typed: () => win.webContents.executeJavaScript(`document.querySelector("#typing").value`) as Promise<string>,
+    takeTyped: () => win.webContents.executeJavaScript("takeTyped()") as Promise<Typed>,
     newSessions: () => newSessions(data),
     startEarphone: ({ pressed, lost }) => {
       const source = new EarphoneKeySource(launchHelper(helper("earphone-key.ps1")), {

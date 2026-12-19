@@ -66,15 +66,17 @@ public static class TrialDesk {
     var displays = new List<string>();
     EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr m, IntPtr dc, ref RECT r, IntPtr d) { displays.Add(Json(Rect(r))); return true; }, IntPtr.Zero);
     IntPtr trial = Find(IsTrial), show = Find(IsShow), front = GetForegroundWindow();
-    string trialJson = "null", clientJson = "null", above = "null";
+    string trialJson = "null", clientJson = "null", above = "null"; int covered = 0;
     if (trial != IntPtr.Zero) {
       RECT c; GetClientRect(trial, out c); var p = new POINT(); ClientToScreen(trial, ref p);
       trialJson = Json(Frame(trial)); clientJson = Json(new Rectangle(p.x, p.y, c.r, c.b));
+      // 25 points of the page: how many of them show another window?
+      for (int i = 0; real && i < 25; i++) { POINT q; q.x = p.x + c.r * (2 * (i % 5) + 1) / 10; q.y = p.y + c.b * (2 * (i / 5) + 1) / 10; if (GetAncestor(WindowFromPoint(q), 2) != trial) covered++; }
       if (show != IntPtr.Zero) { var all = Windows(); above = all.IndexOf(trial) < all.IndexOf(show) ? "true" : "false"; }
     }
     var owner = Owner(front);
     string who = front == trial && trial != IntPtr.Zero ? "trial" : front == show && show != IntPtr.Zero ? "slides" : owner == null ? "none" : owner.ProcessName;
-    return "{\"displays\":[" + string.Join(",", displays.ToArray()) + "],\"trial\":" + trialJson + ",\"client\":" + clientJson + ",\"show\":" + (show == IntPtr.Zero ? "null" : Json(Frame(show))) + ",\"trialAboveShow\":" + above + ",\"foreground\":\"" + who.Replace("\\", "").Replace("\"", "") + "\"}";
+    return "{\"displays\":[" + string.Join(",", displays.ToArray()) + "],\"trial\":" + trialJson + ",\"client\":" + clientJson + ",\"show\":" + (show == IntPtr.Zero ? "null" : Json(Frame(show))) + ",\"covered\":" + covered + ",\"trialAboveShow\":" + above + ",\"foreground\":\"" + who.Replace("\\", "").Replace("\"", "") + "\"}";
   }
 
   public static bool Click(int x, int y) {

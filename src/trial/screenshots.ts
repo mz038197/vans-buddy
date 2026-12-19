@@ -59,7 +59,7 @@ async function main() {
     win.setContentSize(size.width, size.height - 32); // 32: the title bar of the real window
     win.webContents.send("trial:screen", screen);
     await settle();
-    if (screen.id === "A-running" || screen.id === "A-closing") await win.webContents.executeJavaScript(`document.querySelector("#typing").value = "第0行換頁測試abcdefg0XYZ，第1行換頁測試abc"`);
+    if (["A-running", "A-changing", "A-other", "A-closing"].includes(screen.id)) await win.webContents.executeJavaScript(`document.querySelector("#typing").value = "第0行換頁測試abcdefg0XYZ，第1行換頁測試abc"`);
     await settle();
     const cut = (await win.webContents.executeJavaScript(`(() => { const m = document.querySelector("main"), f = document.querySelector("footer"); return m.scrollHeight > m.clientHeight || f.getBoundingClientRect().bottom > innerHeight + 1 || document.body.scrollWidth > innerWidth; })()`)) as boolean;
     if (cut) problems.push(name);
@@ -69,7 +69,7 @@ async function main() {
   }
   // How the window stands on the slide show, on a made-up slide.
   const desk = offscreen(1600, 900);
-  for (const name of ["A-opening", "A-running", "A-click-here"]) {
+  for (const name of ["A-opening", "A-comparing", "A-running", "A-click-here"]) {
     const at = placeWindow("slides", { x: 0, y: 0, width: 1600, height: 860 });
     const html = `<body style="margin:0;overflow:hidden;background:#fff;font:700 120px 'Microsoft JhengHei UI'"><div style="text-align:center;padding-top:90px">第 8 頁</div><div style="position:absolute;left:${at.x}px;top:${at.y}px;width:${at.width}px;box-shadow:0 0 30px #0008"><div style="height:32px;background:#f0f0f0;font:15px/32px 'Microsoft JhengHei UI';padding-left:12px">夥伴試用</div><img src="${pictures.get(name)}" style="display:block;width:100%"></div></body>`;
     const file = path.join(app.getPath("userData"), "desk.html");
@@ -78,7 +78,7 @@ async function main() {
     await settle();
     writeFileSync(path.join(OUT, `on-slides-${name}.png`), (await desk.webContents.capturePage()).toPNG());
   }
-  console.log(`${groups.size + 3} pictures in ${OUT}`);
+  console.log(`${groups.size + 4} pictures in ${OUT}`);
   console.log(problems.length ? `words cut off: ${problems.join(", ")}` : "no words cut off");
 }
 
