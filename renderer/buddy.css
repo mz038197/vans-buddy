@@ -32,6 +32,11 @@ body { position: relative; --inset: 48px; }
 @keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
 /* 確認中: a calm blue ring while the 夥伴 waits for the teacher. */
 .buddy.confirming { box-shadow: 0 0 0 3px rgba(77, 163, 255, 0.9), 0 0 15px 6px rgba(77, 163, 255, 0.5); }
+/* 正在接通 (新版): the picture is pale, because nobody hears the teacher yet. */
+.buddy.connecting { filter: grayscale(0.6) opacity(0.7); box-shadow: 0 0 0 3px rgba(52, 199, 89, 0.5); }
+/* 通話中 (新版): a wide green ring that goes out like a sound, so the teacher sees that the voice goes out now. */
+.buddy.in-call { box-shadow: 0 0 0 5px #34c759, 0 0 22px 10px rgba(52, 199, 89, 0.75); animation: in-call 1.6s ease-out infinite; }
+@keyframes in-call { 0% { box-shadow: 0 0 0 5px #34c759, 0 0 0 6px rgba(52, 199, 89, 0.7); } 100% { box-shadow: 0 0 0 5px #34c759, 0 0 8px 32px rgba(52, 199, 89, 0); } }
 /* Blink for a custom picture without an eyes-closed copy. */
 .buddy.blink { transform: scaleY(0.94); }
 

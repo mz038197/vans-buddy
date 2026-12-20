@@ -41,6 +41,10 @@ export const TEXT = {
   /** The 確認點 question when a switched-off 權限開關 is needed. */
   permissionQuestion: (label: string) => `「${label}」被關掉了，要臨時允許一次嗎？`,
   unknownTool: "這個工具",
+  // ---- 通話 (新版) ----
+  connecting: "正在接通…",
+  inCall: (time: string) => `通話中 ${time}`,
+  noCallYet: "通話功能還沒做好，現在不能用。要下指令時，請在設定關掉「新版（通話）」，再重新開啟夥伴。",
   // ---- error messages ----
   desktopUnavailable: (error: string) => `agent-desktop 無法使用，夥伴不能操作畫面：${error}`,
   claudeCodeFailed: (reason: string) => `Claude Code 連線失敗：${reason}`,
@@ -82,6 +86,9 @@ export const TEXT = {
       loading: "讀取中…",
       keyLabel: "輸入新的金鑰（加密存在這台電腦）",
       save: "儲存",
+      newVersionTitle: "新版",
+      newVersion: " 新版（通話）",
+      newVersionHint: "打開後，點一下夥伴圖案就開始通話，再點一下就結束。改了以後，重新開啟夥伴才生效。通話功能還沒做好，現在請先關著。",
       wakeKeyTitle: "喚醒鍵",
       wakeKeyHint: "按住說話、放開結束，或短按一下、說完自動結束。以呼叫詞開頭是指令，其他的話打到游標位置。說的是另一種語言時，夥伴先翻成夥伴語言再打。",
       detect: "偵測按鍵",

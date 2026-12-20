@@ -1,12 +1,12 @@
 // Wires the 喚醒鍵來源 to the 夥伴核心, the settings JSON and the settings window.
 import { app, ipcMain, type WebContents } from "electron";
 import path from "node:path";
-import type { Buddy } from "../core/buddy";
+import type { BuddyCore } from "../core/buddy-core";
 import { launchHelper } from "./helper-process";
 import type { SettingsStore } from "./settings";
 import { WakeKeySource } from "./wake-key";
 
-export function wireWakeKey(root: string, buddy: Buddy, settings: SettingsStore): WakeKeySource {
+export function wireWakeKey(root: string, buddy: BuddyCore, settings: SettingsStore): WakeKeySource {
   let detector: WebContents | null = null;
   const source = new WakeKeySource(launchHelper(path.join(root, "helpers", "wake-key.ps1")), {
     down: () => buddy.wakeKeyDown(),

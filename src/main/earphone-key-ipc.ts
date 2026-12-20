@@ -2,12 +2,12 @@
 // One press of the 耳機鍵 is the same as a click on the 夥伴圖案. A double press does nothing (一種聽取, ADR 0006).
 import { app, ipcMain } from "electron";
 import path from "node:path";
-import type { Buddy } from "../core/buddy";
+import type { BuddyCore } from "../core/buddy-core";
 import { launchHelper } from "./helper-process";
 import { EarphoneKeySource } from "./earphone-key";
 import type { SettingsStore } from "./settings";
 
-export function wireEarphoneKey(root: string, buddy: Buddy, settings: SettingsStore): EarphoneKeySource {
+export function wireEarphoneKey(root: string, buddy: BuddyCore, settings: SettingsStore): EarphoneKeySource {
   const source = new EarphoneKeySource(launchHelper(path.join(root, "helpers", "earphone-key.ps1")), {
     pressed: () => buddy.click(),
     doublePressed: () => {},

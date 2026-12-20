@@ -32,6 +32,8 @@ export interface Settings {
   heardWords: HeardWords;
   /** The 夥伴語言. An old file without it is 繁體中文. */
   language: BuddyLanguage;
+  /** 新版（通話）. Off by default. The 夥伴 reads it only when it starts. */
+  newVersion: boolean;
 }
 
 /** The states that can have their own picture: 待命、聽取中、處理中、確認中、出錯. */
@@ -54,6 +56,7 @@ export const DEFAULT_SETTINGS: Settings = {
   permissions: { ...DEFAULT_PERMISSION_SWITCHES },
   heardWords: DEFAULT_HEARD_WORDS,
   language: DEFAULT_LANGUAGE,
+  newVersion: false,
 };
 
 /** Trimmed rows with a name and a target. A repeated name keeps only the first row. */
@@ -94,6 +97,7 @@ export class SettingsStore {
         permissions: cleanSwitches(saved.permissions),
         heardWords: cleanSavedHeardWords(saved.heardWords),
         language: cleanLanguage(saved.language),
+        newVersion: saved.newVersion === true,
       };
     } catch {
       return { ...DEFAULT_SETTINGS, permissions: { ...DEFAULT_PERMISSION_SWITCHES } };
