@@ -193,13 +193,16 @@ test("分鐘數用完時 router 先結束通話：從 router 說的剩下秒數�
   const USED_UP = "這個月的通話分鐘數用完了，下個月才能再通話。";
   for (const [remaining_seconds, afterMs, reason] of [
     [10, 12_000, USED_UP],
+    // More than 45 seconds without a report: the router ended it for that.
+    [60, 70_000, "通話中斷了。要繼續時，請再按一下。"],
     [10, 5_000, "通話中斷了。要繼續時，請再按一下。"],
     [undefined, 12_000, "通話中斷了。要繼續時，請再按一下。"],
   ] as const) {
-    const { view, replies, emit, pass } = await throughRouter();
+    const { view, clock, replies, emit, pass } = await throughRouter();
     replies[HEARTBEAT] = { status: 200, body: { remaining_seconds } };
     await pass(15_000);
-    await pass(afterMs);
+    // In one step, like a sleep: no timer of the 夥伴 ends the 通話 first.
+    afterMs > 45_000 ? clock.advance(afterMs) : await pass(afterMs);
     emit(closed);
     assert.equal(view.bubble, reason);
   }

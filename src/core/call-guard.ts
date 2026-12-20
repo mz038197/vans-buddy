@@ -5,7 +5,7 @@ import { TEXT } from "./text";
 
 const REPORT_MS = 15_000;
 /** Without a good report for this long, the 通話 ends. The router uses the same time. */
-const SILENCE_MS = 45_000;
+export const SILENCE_MS = 45_000;
 
 export class CallGuard {
   private timer: unknown = null;

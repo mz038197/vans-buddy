@@ -1,6 +1,7 @@
 // The `call` port of the 新版 (ADR 0011): the router starts and ends a 通話, and the 通話頁 carries the sound and the
 // events between the 夥伴 and OpenAI. One rule is above the others: a 通話 that started must end, because it costs money.
 import { type Call, type CallEvent, type CallPort, CallRefused, type CallSetup, type Clock, type Speaker } from "../core/ports";
+import { SILENCE_MS } from "../core/call-guard";
 import { TEXT } from "../core/text";
 import { LiveRouter } from "./live-router";
 import type { Log } from "./log";
@@ -94,6 +95,8 @@ class LiveCall implements Call {
   private connected = false;
   /** When a monthly limit is reached, as the router said last. The router looks more often than the 夥伴 reports, so it ends the 通話 first. */
   private minutesEndAt = Infinity;
+  /** When the request went out that gave minutesEndAt. */
+  private minutesAskedAt = 0;
   private said = 0;
 
   constructor(
@@ -215,12 +218,16 @@ class LiveCall implements Call {
   }
 
   private minutesLeft(sentAt: number, seconds: number | undefined) {
+    this.minutesAskedAt = sentAt;
     this.minutesEndAt = seconds === undefined ? Infinity : sentAt + seconds * 1000;
   }
 
   /** Why the other side ended the 通話: OpenAI and the router do not say it. */
   private lostProblem(): string {
-    return this.options.clock.now() >= this.minutesEndAt ? TEXT.callMinutesUsed : TEXT.callLost;
+    const now = this.options.clock.now();
+    // After SILENCE_MS without a report, for example in a sleep, the router ended the 通話 for that reason.
+    const heard = now - this.minutesAskedAt < SILENCE_MS;
+    return heard && now >= this.minutesEndAt ? TEXT.callMinutesUsed : TEXT.callLost;
   }
 
   end(): Promise<void> {
