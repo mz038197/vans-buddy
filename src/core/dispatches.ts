@@ -7,10 +7,10 @@ import type { TeacherSentence, Transcript } from "./transcript";
 export interface DispatchEvents {
   /** Is this sentence a fixed command that the 夥伴 does when it sees the words? Then its 派工 has nothing to do. */
   isFixed(sentence: TeacherSentence): boolean;
-  /** The words of a 派工 are complete. It comes one time for each sentence. */
-  onWords(id: string, said: DispatchWords): void;
+  /** The words of a 派工 are complete. It comes one time for each sentence. `fromMs`: where the first sentence in `said` starts. */
+  onWords(id: string, said: DispatchWords, fromMs: number): void;
   /** The same, when the whole sentence is 「下一頁」 or 「上一頁」. */
-  onPageTurn(id: string, to: PageTurn, said: DispatchWords): void;
+  onPageTurn(id: string, to: PageTurn, said: DispatchWords, fromMs: number): void;
   /** More words of the sentence of `id` came. Returns false when it is too late to use them. */
   onMoreWords(id: string, words: string): boolean;
   /** The 前台 must ask the teacher: there are no words, or not all of them. */
@@ -76,7 +76,7 @@ export class Dispatches {
       // Nothing is at work for 「停止」. With more words it can be a 指令: 「停止播放音樂」.
       const fixed = this.events.isFixed(more);
       this.last = { ...last, text: more.text, fromMs: more.startMs, untilMs: more.endMs, fixed };
-      if (!fixed) this.events.onWords(last.id, { words: more.text, before: [] });
+      if (!fixed) this.events.onWords(last.id, { words: more.text, before: [] }, more.startMs);
     } else if (more && !more.unclear && this.events.onMoreWords(last.id, more.text)) this.last = { ...last, text: more.text, fromMs: more.startMs, untilMs: more.endMs };
     for (const one of [...this.waiting]) this.check(one);
   }
@@ -169,8 +169,9 @@ export class Dispatches {
     const afterFixed = sentences.slice(sentences.map((s) => this.events.isFixed(s)).lastIndexOf(true) + 1);
     const before = afterFixed.filter((s) => s.text && !s.unclear && s.endMs < words.startMs && s.endMs >= words.startMs - BEFORE_MS);
     const said = { words: text, before: before.map((s) => s.text) };
-    if (to) this.events.onPageTurn(one.id, to, said);
-    else this.events.onWords(one.id, said);
+    const { startMs: fromMs } = before[0] ?? words;
+    if (to) this.events.onPageTurn(one.id, to, said, fromMs);
+    else this.events.onWords(one.id, said, fromMs);
   }
 
   private done(one: Waiting) {

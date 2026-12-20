@@ -3,6 +3,7 @@ import type { BuddyCore } from "./buddy-core";
 import { CallCommands, reasonOf, type CallCommand } from "./call-commands";
 import { CallDictation } from "./call-dictation";
 import { CallGuard } from "./call-guard";
+import { Conversation } from "./conversation";
 import type { Recording } from "./dictation";
 import { Dispatches } from "./dispatches";
 import { HANG_UP, STOP, STOP_ALL } from "./fixed-phrases";
@@ -16,6 +17,9 @@ import type { BuddyState, Call, CallBuddyPorts, CallEvent, DispatchWords, PageTu
 import type { TeacherAnswer } from "./teacher-question";
 import { TEXT } from "./text";
 import { Transcript, type TeacherSentence } from "./transcript";
+
+/** The small model gets the words of this `call` that are at most this old. */
+const RECENT_MS = 10 * 60_000;
 
 /** Where a 指令 came from: its 通話, and its 派工 in that 通話. */
 interface Source { call: Call; delegation: string }
@@ -57,6 +61,8 @@ export class CallBuddy implements BuddyCore {
   private work: string | null = null;
   private language: BuddyLanguage = DEFAULT_LANGUAGE;
   private readonly commands: CallCommands<Source>;
+  /** It goes on over many 通話. */
+  private conversation = new Conversation();
   private readonly dictation: CallDictation;
   /** The last values of the 聽寫 that the 通話 knows. */
   private recording = false;
@@ -77,6 +83,7 @@ export class CallBuddy implements BuddyCore {
         this.showWork(text);
       },
       onEnd: (command, end) => {
+        this.conversation.ended(command.goal, end, ports.clock.now());
         this.tellFront(command.source, (end.ok ? forFront.result : end.stopped ? forFront.stopped : forFront.failure)(end.text));
         this.work = null;
         this.show(end.text, !end.ok && !end.stopped);
@@ -209,10 +216,11 @@ export class CallBuddy implements BuddyCore {
     this.clearNotice();
     // A 通話 and its 指令 keep the 夥伴語言 that the 通話 started with: nothing can give the 前台 another one.
     const { language } = this;
+    const history = this.conversation.forCall(this.commands.open);
     const call = this.ports.call.start((event) => {
       // After its end, a 通話 can still send events. They must not touch the next 通話.
       if (this.call === call) this.callEvent(event);
-    }, { instructions: frontInstructions(language) });
+    }, { instructions: frontInstructions(language), ...(history.length && { history }) });
     this.call = call;
     const transcript = new Transcript(this.ports.clock, (sentence) => {
       if (sentence.says(HANG_UP)) return this.endCall();
@@ -221,15 +229,16 @@ export class CallBuddy implements BuddyCore {
     });
     this.transcript = transcript;
     const commands = new Map<string, CallCommand<Source>>();
-    const add = (delegation: string, said: DispatchWords) => {
+    const add = (delegation: string, said: DispatchWords, fromMs: number) => {
       if (this.commands.starting) call.say(TEXT.stillStarting, delegation);
-      commands.set(delegation, this.commands.add({ call, delegation }, said, language));
+      const dialogue = this.conversation.forReader(transcript.dialogue(fromMs - RECENT_MS, fromMs));
+      commands.set(delegation, this.commands.add({ call, delegation }, said, language, dialogue));
       this.render();
     };
     this.dispatches = new Dispatches(this.ports.clock, transcript, {
       isFixed,
       onWords: add,
-      onPageTurn: (delegation, to, said) => void this.turnPage({ call, delegation }, to, () => add(delegation, said)),
+      onPageTurn: (delegation, to, said, fromMs) => void this.turnPage({ call, delegation }, to, () => add(delegation, said, fromMs)),
       onMoreWords: (delegation, words) => {
         const command = commands.get(delegation);
         return command !== undefined && this.commands.moreWords(command, words);
@@ -312,7 +321,9 @@ export class CallBuddy implements BuddyCore {
     // No more words come, so a last 「停」 does not wait for them.
     const last = this.transcript?.between(0, Infinity).at(-1);
     if (last && !last.complete) this.stopWhenSaid(last);
-    const call = this.call;
+    const { call, connectedAt } = this;
+    if (connectedAt !== null)
+      this.conversation.add((this.transcript?.dialogue() ?? []).map(({ who, text, startMs }) => ({ who, text, at: connectedAt + startMs })));
     this.call = null;
     this.connectedAt = null;
     this.frontSpeaks = false;

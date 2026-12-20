@@ -3,7 +3,7 @@
 import { CommandHistory, type CommandRecord } from "./history";
 import type { BuddyLanguage } from "./language";
 import { DEFAULT_PERMISSION_SWITCHES, permissionRules, type PermissionSwitches } from "./permissions";
-import type { CallBuddyPorts, Dispatch, DispatchWords, KnownCommand } from "./ports";
+import type { CallBuddyPorts, DialogueLine, Dispatch, DispatchWords, KnownCommand } from "./ports";
 import { TEXT } from "./text";
 
 /** One piece of work for Claude Code: a 指令, or a 補充 to one. `Source`: where it came from. */
@@ -16,6 +16,8 @@ export interface CallCommand<Source> {
   readonly language: BuddyLanguage;
   record: CommandRecord;
   said: DispatchWords;
+  /** What was said before `said`, for the small model. */
+  readonly dialogue: DialogueLine[];
   /** What the teacher wants from the whole 指令, for the small model. */
   goal: string;
   /** The answer of the small model, while an earlier one is still open. */
@@ -30,6 +32,9 @@ export interface CallCommand<Source> {
 
 /** How a 指令 ended. `text`: the result, the reason that it failed, or how far it was when the teacher stopped it. Only the 大腦 decides this, not the words of the 前台. */
 export interface CommandEnd { ok: boolean; text: string; stopped?: true }
+
+/** A 指令 that did not end yet. `goal`: what the teacher wants from it. */
+export interface OpenCommand { goal: string; running: boolean }
 
 export interface CommandEvents<Source> {
   onStart(command: CallCommand<Source>): void;
@@ -78,6 +83,14 @@ export class CallCommands<Source> {
     return this.running ? this.waiting.map((command) => command.said.words) : [];
   }
 
+  /** The running 指令, then the waiting ones in their order. A 補充 belongs to its 指令. */
+  get open(): OpenCommand[] {
+    const open = new Map<number, OpenCommand>();
+    for (const command of [...(this.running ? [this.running] : []), ...this.waiting])
+      open.set(command.id, { goal: command.goal, running: command.id === this.running?.id });
+    return [...open.values()];
+  }
+
   /** Claude Code is ready. */
   begin(): void {
     this.ready = true;
@@ -91,9 +104,9 @@ export class CallCommands<Source> {
     for (const command of waiting) this.end(command, { ok: false, text: problem });
   }
 
-  add(source: Source, said: DispatchWords, language: BuddyLanguage): CallCommand<Source> {
+  add(source: Source, said: DispatchWords, language: BuddyLanguage, dialogue: DialogueLine[]): CallCommand<Source> {
     const command: CallCommand<Source> = {
-      source, language, said, id: this.nextId++, addition: false, goal: said.words, dispatch: null, text: null, from: Infinity, stoppedSince: new Set(),
+      source, language, said, dialogue, id: this.nextId++, addition: false, goal: said.words, dispatch: null, text: null, from: Infinity, stoppedSince: new Set(),
       record: this.records.begin(said.words, this.ports.clock.now()),
     };
     if (this.problem !== null) this.end(command, { ok: false, text: this.problem });
@@ -261,7 +274,7 @@ export class CallCommands<Source> {
     let timer: unknown;
     try {
       const limit = new Promise<never>((_, reject) => (timer = clock.setTimeout(() => reject(new Error(TEXT.routerTimeout(READ_LIMIT_MS / 1000))), READ_LIMIT_MS)));
-      const dispatch = await Promise.race([dispatchReader.read(commands.length ? { ...said, commands } : said), limit]);
+      const dispatch = await Promise.race([dispatchReader.read(commands.length ? { ...said, commands } : said, command.dialogue), limit]);
       return dispatch.text.trim() ? dispatch : { kind: "command", text: said.words };
     } catch (err) {
       log?.(`dispatch: the words as heard, because ${reasonOf(err)}`);

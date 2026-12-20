@@ -1,6 +1,6 @@
 // The Live endpoints of vans_coding_router (its README, 「Live Calls」, and its ADR 0115).
 // No error text and no log line here has the key, the SDP or a reply of the router.
-import { CallRefused } from "../core/ports";
+import { CallRefused, type CallSetup } from "../core/ports";
 import { TEXT } from "../core/text";
 import type { Log } from "./log";
 import { RouterClient, type RouterOptions } from "./router";
@@ -61,8 +61,13 @@ export class LiveRouter {
   }
 
   /** Start a 通話. It costs money from here on, also when nobody waits for the answer. `secondsLeft`: until a monthly limit is reached. */
-  async start(model: string, sdp: string, instructions?: string): Promise<{ callId: string; sdp: string; secondsLeft?: number }> {
-    const reply = (await this.send(this.long, "POST", "/v1/live/sessions", { model, sdp, voice: VOICE, instructions })) as { call_id?: unknown; sdp?: unknown } | null;
+  async start(model: string, sdp: string, { instructions, history = [] }: Partial<CallSetup> = {}): Promise<{ callId: string; sdp: string; secondsLeft?: number }> {
+    const input = history.map(({ who, text }) =>
+      who === "teacher"
+        ? { type: "message", role: "user", content: [{ type: "input_text", text }] }
+        : { type: "message", role: "assistant", content: [{ type: "output_text", text }] },
+    );
+    const reply = (await this.send(this.long, "POST", "/v1/live/sessions", { model, sdp, voice: VOICE, instructions, ...(input.length && { input }) })) as { call_id?: unknown; sdp?: unknown } | null;
     if (typeof reply?.call_id !== "string") throw new Error(TEXT.callNotOpened);
     return { callId: reply.call_id, sdp: String(reply.sdp), secondsLeft: secondsLeft(reply) };
   }

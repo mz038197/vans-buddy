@@ -1,7 +1,7 @@
 // The 逐字稿 of one 通話. It makes sentences of the teacher from the pieces that come, and leaves out the echo of the speaker.
 // All times inside it are the times of the events, because the pieces can arrive late and in any order.
 import { plain, type FixedPhrases } from "./fixed-phrases";
-import type { CallEvent, Clock } from "./ports";
+import type { CallEvent, Clock, DialogueLine } from "./ports";
 
 type Words = Extract<CallEvent, { type: "words" }>;
 
@@ -86,6 +86,19 @@ export class Transcript {
       if (words[0].startMs < toMs) out.unshift(this.sentence(words));
     }
     return out;
+  }
+
+  /** What both sides said from `fromMs` until `toMs`, in the order of the times, without the echo. An unclear rest of a sentence is not in it. */
+  dialogue(fromMs = -Infinity, toMs = Infinity): (DialogueLine & { startMs: number })[] {
+    const front: (DialogueLine & { startMs: number })[] = [];
+    const list = this.pieces.front;
+    for (let i = 0; i < list.length; ) {
+      const words = sentenceAround(list, list[i]);
+      i += words.length;
+      front.push({ who: "front", text: textOf(words), startMs: words[0].startMs });
+    }
+    const teacher = this.between(fromMs, toMs).filter((s) => s.text && !s.unclear).map(({ text, startMs }) => ({ who: "teacher" as const, text, startMs }));
+    return [...teacher, ...front.filter((s) => s.startMs >= fromMs && s.startMs < toMs)].sort((a, b) => a.startMs - b.startMs);
   }
 
   /** No sentence comes after this. */

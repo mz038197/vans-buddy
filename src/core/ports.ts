@@ -195,8 +195,11 @@ export type Dispatch =
   | { kind: "addition"; to: number; text: string };
 /** The small text model of the router. It reads the words of a 派工. */
 export interface DispatchReader {
-  /** Rejects when it fails. The 夥伴核心 has its own time limit. */
-  read(said: DispatchWords): Promise<Dispatch>;
+  /**
+   * Rejects when it fails. The 夥伴核心 has its own time limit.
+   * `dialogue`: the last things that the teacher and the 前台 said before `said`, oldest first, also in earlier 通話.
+   */
+  read(said: DispatchWords, dialogue?: DialogueLine[]): Promise<Dispatch>;
 }
 export type PageTurn = "next" | "previous";
 /** The slide show of PowerPoint. It gets its own commands, so a step never takes the 畫面. */

@@ -2,8 +2,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createBuddy } from "../core/buddy-core";
-import type { CallSetup } from "../core/ports";
+import type { CallSetup, DialogueLine, DispatchWords } from "../core/ports";
 import { type CallPage, LiveCalls } from "../main/live-call";
+import { RouterDispatchReader } from "../main/dispatch-reader";
 import { delegation, frontSays, frontSaysWithEcho, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
 import { FakeAgent, flush } from "./fakes";
 
@@ -85,6 +86,59 @@ test("第三次通話還記得第一次", async () => {
   await t.pass(5000);
   t.buddy.click();
   assert.deepEqual(linesOf(await t.callAgain()), ["teacher: 我們先看水果", "teacher: 再看蔬菜"]);
+});
+
+// ---- 小模型 ----
+
+test("「把剛剛那個關掉」：小模型看得到上次通話的話和指令，大腦收到清楚的名稱", async () => {
+  const t = await inCall([...asks(500, "打開水果簡報", "a"), ...frontSays(3000, "好。")]);
+  await t.pass(4000);
+  await t.agent.reply("水果簡報打開了。");
+  await t.pass(500);
+  t.buddy.click();
+  const got: { said: DispatchWords; dialogue?: DialogueLine[] }[] = [];
+  t.ports.dispatchReader = { read: async (said, dialogue) => {
+    got.push({ said, dialogue });
+    return { kind: "command", text: `關掉${/打開(.+)/.exec(said.commands!.at(-1)!.text)![1]}` };
+  } };
+  await t.callAgain([...teacherSays(500, ["今天先講水果"]), ...frontSays(3000, "嗯，我在。"), ...asks(6000, "把剛剛那個關掉", "b")]);
+  await t.pass(9000);
+  const [{ said: { words, before, commands }, dialogue }] = got;
+  assert.equal(words, "把剛剛那個關掉");
+  assert.deepEqual(before, ["今天先講水果"]);
+  // Not `words` and `before` again, and not the 指令: they are in `commands`.
+  assert.deepEqual(dialogue, [{ who: "teacher", text: "打開水果簡報" }, { who: "front", text: "好。" }]);
+  assert.deepEqual(commands, [{ id: 1, state: "done", text: "打開水果簡報", result: "水果簡報打開了。" }]);
+  assert.equal(t.agent.prompts.at(-1), "關掉水果簡報");
+});
+
+test("小模型只拿到最近的話，不是整段對話", async () => {
+  const script: TimedEvent[] = [];
+  for (let n = 0; n < 60; n++) script.push({ at: 500 + n * 100, event: { type: "words", who: "front", text: `第${n}句${"水果".repeat(20)}`, startMs: n * 100 - 100_000 + n * 1000, endMs: n * 100 - 99_900 + n * 1000 } });
+  const t = await inCall([...script, ...asks(9000, "打開小畫家", "a")]);
+  let got: DialogueLine[] = [];
+  t.ports.dispatchReader = { read: async ({ words }, dialogue) => {
+    got = dialogue!;
+    return { kind: "command", text: words };
+  } };
+  await t.pass(12_000);
+  assert.ok(got.length >= 5 && got.length <= 20, String(got.length));
+  assert.match(got.at(-1)!.text, /^第59句/);
+});
+
+test("router 的小模型收到最近的對話", async () => {
+  let body = "";
+  const fetch = (async (_url: unknown, init?: RequestInit) => {
+    body = String(init!.body);
+    return new Response(JSON.stringify({ choices: [{ message: { content: '{"kind":"command","text":"關掉水果簡報"}' } }] }));
+  }) as typeof globalThis.fetch;
+  const reader = new RouterDispatchReader({ baseUrl: "https://router.test", apiKey: () => "k", fetch });
+  const said = { words: "把剛剛那個關掉", before: [] };
+  const dialogue: DialogueLine[] = [{ who: "teacher", text: "打開水果簡報" }];
+  assert.deepEqual(await reader.read(said, dialogue), { kind: "command", text: "關掉水果簡報" });
+  const [rules, user] = JSON.parse(body).messages;
+  assert.match(rules.content, /`dialogue`/);
+  assert.deepEqual(JSON.parse(user.content), { ...said, dialogue });
 });
 
 // ---- 上限 ----
