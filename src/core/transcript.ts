@@ -11,6 +11,13 @@ export interface TeacherSentence {
   text: string;
   startMs: number;
   endMs: number;
+  /** No more words of it arrived for some time. */
+  complete: boolean;
+  /**
+   * The echo rule left out more than a short 「好」, so `text` can be only the rest of what the teacher said: 「把音量調小」
+   * during 「把音量調大」 of the 前台 leaves 「小」. Never do such a rest as a 指令.
+   */
+  unclear: boolean;
   /**
    * Is the whole sentence this command? When the 前台 did not say the command itself, the echo rule cannot hide it:
    * the teacher can always interrupt the 前台.
@@ -26,9 +33,11 @@ const SETTLE_MS = 700;
 const ECHO_MS = 1000;
 /** The microphone hears the speaker at most this much later (200 to 400 in VC-329). */
 const ECHO_DELAY_MS = 500;
+/** The short answers of the 前台. A 指令 without one of them is still the full 指令. */
+const SHORT_ANSWER = /^(好的?|收到|沒問題|嗯|ok|okay|sure)+$/;
 
 /** `order`: 1 for the first piece that arrived, 2 for the next one. */
-interface Piece { text: string; startMs: number; endMs: number; order: number }
+interface Piece { text: string; startMs: number; endMs: number; order: number; settled?: true }
 /** One word of English, or one Chinese character. `at`: its time. `from` and `to`: its place in the text. */
 interface Unit { key: string; at: number; from: number; to: number }
 
@@ -47,18 +56,32 @@ export class Transcript {
   hear({ who, text, startMs, endMs }: Words): void {
     if (!text.trim()) return;
     const list = this.pieces[who];
-    const piece = { text, startMs, endMs, order: ++this.arrived };
+    const piece: Piece = { text, startMs, endMs, order: ++this.arrived };
     let place = list.length;
     while (place > 0 && list[place - 1].startMs > startMs) place--;
     list.splice(place, 0, piece);
     if (who === "front") return;
     const timer = this.clock.setTimeout(() => {
       this.timers.delete(timer);
+      piece.settled = true;
       const words = sentenceAround(list, piece);
       // A later piece of the same sentence has its own timer.
       if (words.every((p) => p.order <= piece.order)) this.onSentence(this.sentence(words));
     }, SETTLE_MS);
     this.timers.add(timer);
+  }
+
+  /** The sentences of the teacher that started before `toMs` and ended at `fromMs` or later, oldest first. The last ones can be incomplete. */
+  between(fromMs: number, toMs: number): TeacherSentence[] {
+    const list = this.pieces.teacher;
+    const out: TeacherSentence[] = [];
+    for (let i = list.length - 1; i >= 0; ) {
+      const words = sentenceAround(list, list[i]);
+      i -= words.length;
+      if (endOf(words) < fromMs) break;
+      if (words[0].startMs < toMs) out.unshift(this.sentence(words));
+    }
+    return out;
   }
 
   /** No sentence comes after this. */
@@ -71,11 +94,13 @@ export class Transcript {
     const { startMs } = words[0];
     const endMs = endOf(words);
     const front = this.frontNear(startMs, endMs);
-    const text = withoutEcho(words, front);
+    const { text, unclear } = withoutEcho(words, front);
     return {
       text,
       startMs,
       endMs,
+      complete: words.every((p) => p.settled),
+      unclear,
       says: (command) => {
         if (command.find(text)) return true;
         const way = command.find(textOf(words));
@@ -125,23 +150,32 @@ function unitsOf(words: Piece[]): Unit[] {
  * so a word that both sides use stays in the middle of a sentence. A teacher who starts after the 前台 stopped can also
  * begin with one of its words, so then only a sentence that is all the same is echo.
  */
-function withoutEcho(words: Piece[], front: FrontSentence[]): string {
+function withoutEcho(words: Piece[], front: FrontSentence[]): { text: string; unclear: boolean } {
   const text = words.map((p) => p.text).join("");
   let units = unitsOf(words);
   const before = units.length;
+  let unclear = false;
+  const cut = (run: Unit[]) => void (unclear ||= !SHORT_ANSWER.test(run.map((u) => u.key).join("")));
   const isEcho = (run: Unit[], lateMs: number) =>
     run.length > 0 &&
     front.some((f) => run.length <= f.units.length && run[0].at >= f.startMs && run[0].at <= f.endMs + lateMs && joined(f.units).includes(joined(run)));
   for (let left = -1; left !== units.length; ) {
     left = units.length;
-    if (isEcho(units, ECHO_MS)) return "";
+    if (isEcho(units, ECHO_MS)) {
+      cut(units);
+      return { text: "", unclear };
+    }
     for (let n = units.length - 1; n > 0; n--) {
-      if (isEcho(units.slice(0, n), ECHO_DELAY_MS)) units = units.slice(n);
-      else if (isEcho(units.slice(-n), ECHO_DELAY_MS)) units = units.slice(0, -n);
-      else continue;
+      if (isEcho(units.slice(0, n), ECHO_DELAY_MS)) {
+        cut(units.slice(0, n));
+        units = units.slice(n);
+      } else if (isEcho(units.slice(-n), ECHO_DELAY_MS)) {
+        cut(units.slice(-n));
+        units = units.slice(0, -n);
+      } else continue;
       break;
     }
   }
-  return units.length === before ? text.trim() : text.slice(units[0].from, units[units.length - 1].to);
+  return { text: units.length === before ? text.trim() : text.slice(units[0].from, units[units.length - 1].to), unclear };
 }
 const joined = (units: Unit[]) => `|${units.map((u) => u.key).join("|")}|`;
