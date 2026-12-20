@@ -619,7 +619,7 @@ export class CallBuddy implements BuddyCore {
     return this.commands.history();
   }
 
-  /** The 大腦 asks the teacher. No answer in 10 minutes is 不同意. */
+  /** The 大腦 asks the teacher. No answer in CALL_ANSWER_LIMIT_MS is 不同意. */
   askTeacher(question: TeacherQuestion): Promise<TeacherAnswer> {
     return this.ask(question, "brain");
   }
