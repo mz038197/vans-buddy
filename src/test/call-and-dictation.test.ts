@@ -1,0 +1,410 @@
+// 新版（通話）: the 喚醒鍵 and the 耳機鍵 tell a 通話 from a 聽寫 (VC-341, ADR 0009).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createBuddy } from "../core/buddy-core";
+import { CallBuddy } from "../core/call-buddy";
+import { delegation, makeCallFakes } from "./fake-call";
+import { audio, flush } from "./fakes";
+
+type Options = Parameters<typeof makeCallFakes>[0];
+
+/** The 新版 at rest. */
+function atRest(opts: Options = {}) {
+  const f = makeCallFakes({ transcript: "今天教三角形。", ...opts });
+  const buddy = new CallBuddy(f.ports);
+  return {
+    ...f,
+    buddy,
+    /** Hold the 喚醒鍵 for `ms`, then release it. The audio did not come yet. */
+    hold(ms: number) {
+      buddy.wakeKeyDown();
+      f.clock.advance(ms);
+      buddy.wakeKeyUp();
+    },
+  };
+}
+/** The 新版 in a 通話 that connected now. */
+function inCall(opts: Options = {}) {
+  const f = atRest(opts);
+  f.buddy.click();
+  f.clock.advance(1700);
+  f.log.length = 0;
+  return { ...f, call: f.calls.started[0] };
+}
+
+// ---- 喚醒鍵 ----
+
+test("按一下喚醒鍵：開始通話，錄音丟掉；再按一下：結束通話", async () => {
+  const { buddy, clock, view, log, calls, hold, transcribeCalls, pasted } = atRest();
+  hold(150);
+  assert.equal(view.state, "connecting");
+  // No sound yet: the teacher must not think that somebody hears.
+  assert.deepEqual(log, ["recorder:start", "recorder:stop"]);
+  await buddy.recorded(audio());
+  clock.advance(1700);
+  assert.equal(view.state, "in-call");
+  hold(150);
+  await buddy.recorded(audio());
+  assert.equal(view.state, "idle");
+  assert.deepEqual(calls.started.map((c) => c.endCalls), [1]);
+  assert.deepEqual(log, ["recorder:start", "recorder:stop", "cue:start", "recorder:start", "recorder:stop"]);
+  assert.deepEqual([transcribeCalls.length, pasted.length], [0, 0]);
+});
+
+test("接通以前再按一下喚醒鍵就取消", () => {
+  const { clock, view, calls, hold } = atRest();
+  hold(100);
+  clock.advance(500);
+  hold(100);
+  assert.equal(view.state, "idle");
+  assert.deepEqual(calls.started.map((c) => c.endCalls), [1]);
+});
+
+test("0.4 秒的兩邊：400 ms 是按一下，401 ms 是聽寫", async () => {
+  const tap = atRest();
+  tap.hold(400);
+  assert.equal(tap.view.state, "connecting");
+  assert.equal(tap.calls.started.length, 1);
+  const held = atRest();
+  held.hold(401);
+  assert.equal(held.view.state, "processing");
+  assert.equal(held.calls.started.length, 0);
+});
+
+test("按住說話是聽寫：按下就開始錄音，所以不漏掉開頭；不需要呼叫詞", async () => {
+  const { buddy, clock, view, log, calls, transcribeCalls, pasted, agent } = atRest({ transcript: "夥伴，打開 LINE" });
+  buddy.wakeKeyDown();
+  assert.deepEqual(log, ["recorder:start"]);
+  clock.advance(401);
+  assert.equal(view.state, "listening");
+  assert.deepEqual(log, ["recorder:start", "cue:start"]);
+  for (let i = 0; i < 10; i++) buddy.wakeKeyDown(); // Windows repeats a held key
+  clock.advance(2000);
+  buddy.speechEnded(); // 按住說話 ends only on the release
+  assert.equal(view.state, "listening");
+  buddy.wakeKeyUp();
+  assert.equal(view.state, "processing");
+  assert.deepEqual(log, ["recorder:start", "cue:start", "recorder:stop", "cue:stop"]);
+  await buddy.recorded(audio());
+  assert.equal(view.state, "idle");
+  assert.deepEqual(pasted, ["夥伴，打開 LINE"]);
+  assert.equal(transcribeCalls[0].fromRest, true);
+  assert.doesNotMatch(transcribeCalls[0].prompt, /夥伴/);
+  assert.deepEqual([calls.started.length, agent.prompts.length, buddy.history().length], [0, 0, 0]);
+});
+
+test("麥克風慢慢才打開：打開後才播提示音", () => {
+  const { buddy, clock, log, microphone } = atRest({ slowMicrophone: true });
+  buddy.wakeKeyDown();
+  clock.advance(900);
+  assert.deepEqual(log, ["recorder:start"]);
+  microphone.ready();
+  assert.deepEqual(log, ["recorder:start", "cue:start"]);
+});
+
+test("麥克風打不開：按一下照樣開始通話；按住就顯示聽取失敗，然後回到待命", async () => {
+  const tap = atRest({ slowMicrophone: true });
+  tap.buddy.wakeKeyDown();
+  tap.microphone.failed();
+  assert.equal(tap.view.state, "idle");
+  tap.clock.advance(100);
+  tap.buddy.wakeKeyUp();
+  assert.equal(tap.view.state, "connecting");
+
+  const { buddy, clock, view, microphone, logLines, pasted } = atRest({ slowMicrophone: true });
+  buddy.wakeKeyDown();
+  microphone.failed();
+  clock.advance(1000);
+  await buddy.recorded(audio(0));
+  assert.equal(view.state, "listening-failed");
+  clock.advance(1500);
+  assert.equal(view.state, "idle");
+  buddy.wakeKeyUp();
+  assert.equal(view.state, "idle");
+  assert.deepEqual(pasted, []);
+  assert.deepEqual(logLines, ["listening failed: microphone failed"]);
+});
+
+test("連續按：丟掉的錄音晚到，不會變成下一次聽寫", async () => {
+  const { buddy, hold, transcribeCalls, pasted } = atRest();
+  hold(100); // start a 通話
+  hold(100); // end it
+  hold(2000);
+  await buddy.recorded(audio(5001));
+  await buddy.recorded(audio(5002));
+  assert.equal(transcribeCalls.length, 0);
+  await buddy.recorded(audio(5003));
+  assert.deepEqual(transcribeCalls.map((c) => c.audio.byteLength), [5003]);
+  assert.equal(pasted.length, 1);
+});
+
+test("前一次聽寫還在轉文字時，可以再聽寫；照順序貼上", async () => {
+  const f = atRest();
+  const answers: ((text: string) => void)[] = [];
+  f.ports.transcriber.transcribe = () => new Promise((resolve) => answers.push(resolve));
+  f.hold(1000);
+  const first = f.buddy.recorded(audio());
+  await flush();
+  f.hold(1000);
+  const second = f.buddy.recorded(audio());
+  await flush();
+  assert.equal(f.buddy.dictating, true);
+  answers[0]("第一句");
+  await first;
+  assert.equal(f.buddy.dictating, true);
+  await flush();
+  answers[1]("第二句");
+  await second;
+  assert.deepEqual(f.pasted, ["第一句", "第二句"]);
+  assert.equal(f.buddy.dictating, false);
+});
+
+// ---- 耳機鍵和夥伴圖案 ----
+
+test("按兩下耳機鍵：開始聽寫，說完自動結束", async () => {
+  const { buddy, clock, view, log, calls, pasted } = atRest();
+  buddy.dictate();
+  assert.equal(view.state, "listening");
+  assert.deepEqual(log, ["recorder:start", "cue:start"]);
+  clock.advance(3000);
+  buddy.speechEnded();
+  assert.equal(view.state, "processing");
+  await buddy.recorded(audio());
+  assert.deepEqual(pasted, ["今天教三角形。"]);
+  assert.equal(view.state, "idle");
+  assert.equal(calls.started.length, 0);
+});
+
+test("耳機鍵的聽寫在吵的地方不會自己結束：再按一下就結束聽寫，不開始通話", async () => {
+  for (const press of ["click", "wake key"]) {
+    const { buddy, clock, view, calls, hold, pasted } = atRest();
+    buddy.dictate();
+    clock.advance(3000);
+    if (press === "click") buddy.click();
+    else hold(100);
+    assert.equal(view.state, "processing", press);
+    await buddy.recorded(audio());
+    assert.equal(pasted.length, 1, press);
+    assert.equal(calls.started.length, 0, press);
+  }
+});
+
+test("點夥伴圖案是通話，不錄音", () => {
+  const { buddy, log, calls } = atRest();
+  buddy.click();
+  assert.equal(calls.started.length, 1);
+  assert.deepEqual(log, []);
+});
+
+test("舊版沒有按兩下的動作", () => {
+  assert.equal(createBuddy(false, makeCallFakes().ports).dictate, undefined);
+  assert.equal(typeof createBuddy(true, makeCallFakes().ports).dictate, "function");
+});
+
+// ---- 結果、翻譯和結尾口令 ----
+
+test("結尾口令：送出、換行、清掉；改過的說法從下一次聽寫開始用", async () => {
+  for (const [said, text, end] of [
+    ["今天交作業，送出。", ["今天交作業"], ["enter"]],
+    ["第一行，換行", ["第一行"], ["shift+enter"]],
+    ["我說錯了，清掉", [], []],
+    ["作業已經送出", ["作業已經送出"], [null]],
+  ] as const) {
+    const { buddy, hold, pasted, pasteEnds, view } = atRest({ transcript: said });
+    hold(1000);
+    await buddy.recorded(audio());
+    assert.deepEqual(pasted, text, said);
+    assert.deepEqual(pasteEnds, end, said);
+    assert.equal(view.state, "idle", said);
+  }
+  const { buddy, hold, pasted, pasteEnds } = atRest({ transcript: "今天交作業，發射" });
+  buddy.heardWordsChanged({ callWords: ["夥伴"], endPhrases: { send: ["發射"], newLine: [], clear: [] } });
+  hold(1000);
+  await buddy.recorded(audio());
+  assert.deepEqual([pasted, pasteEnds], [["今天交作業"], ["enter"]]);
+});
+
+test("不是夥伴語言時先翻譯；聽寫中改語言，從下一次開始", async () => {
+  const { buddy, clock, pasted, transcribeCalls } = atRest({ translation: "Today we learn triangles." });
+  buddy.languageChanged("en");
+  buddy.wakeKeyDown();
+  clock.advance(1000);
+  buddy.languageChanged("zh-TW");
+  buddy.wakeKeyUp();
+  await buddy.recorded(audio());
+  assert.equal(transcribeCalls[0].language, "en");
+  assert.deepEqual(pasted, ["Today we learn triangles."]);
+});
+
+test("翻譯失敗：貼上原文，用對話框說明，不用電腦語音；通話中說明完就回到通話時間", async () => {
+  const { buddy, clock, view, hold, pasted, spoken } = inCall({ failTranslate: "timeout" });
+  buddy.languageChanged("en");
+  hold(1000);
+  await buddy.recorded(audio());
+  assert.deepEqual(pasted, ["今天教三角形。"]);
+  assert.equal(view.state, "in-call");
+  assert.equal(view.bubble, "翻譯失敗，已貼上原文");
+  clock.advance(5000);
+  assert.equal(view.bubble, "通話中 0:06");
+  assert.deepEqual(spoken, []);
+});
+
+// ---- 通話中的聽寫 ----
+
+test("通話中按住喚醒鍵：一按下前台就聽不到；貼上文字以後才聽得到，通話繼續", async () => {
+  const { buddy, clock, view, call, ports } = inCall();
+  const heardAtPaste: boolean[] = [];
+  ports.paste.paste = async () => void heardAtPaste.push(call.hearing);
+  buddy.wakeKeyDown();
+  assert.equal(call.hearing, false);
+  assert.equal(buddy.dictating, true);
+  clock.advance(3000);
+  assert.equal(view.state, "listening");
+  assert.equal(view.bubble, "通話中 0:03");
+  buddy.wakeKeyUp();
+  assert.equal(call.hearing, false);
+  await buddy.recorded(audio());
+  assert.deepEqual(heardAtPaste, [false]);
+  assert.equal(call.hearing, true);
+  assert.equal(buddy.dictating, false);
+  assert.equal(view.state, "in-call");
+  assert.equal(call.endCalls, 0);
+});
+
+test("聽寫失敗時，聲音也會恢復，通話繼續", async () => {
+  for (const [name, opts, recording] of [
+    ["transcription", { failTranscribe: "router 500" }, audio()],
+    ["paste", { failPaste: "no window" }, audio()],
+    ["no words", { transcript: "" }, audio()],
+    ["no sound", {}, audio(100)],
+  ] as [string, Options, ReturnType<typeof audio>][]) {
+    const { buddy, clock, view, call, hold } = inCall(opts);
+    hold(1000);
+    await buddy.recorded(recording);
+    assert.equal(call.hearing, true, name);
+    assert.equal(view.state, "listening-failed", name);
+    clock.advance(1500);
+    assert.equal(view.state, "in-call", name);
+    assert.equal(call.endCalls, 0, name);
+  }
+});
+
+test("通話中聽寫 60 秒，通話沒有結束；放開後再過 20 秒沒有動作才結束", async () => {
+  const { buddy, clock, view, call } = inCall();
+  clock.advance(15_000);
+  buddy.wakeKeyDown();
+  clock.advance(60_000);
+  assert.equal(view.state, "processing"); // the limit of one 聽寫
+  buddy.wakeKeyUp();
+  assert.equal(call.endCalls, 0);
+  await buddy.recorded(audio());
+  clock.advance(19_999);
+  assert.equal(view.state, "in-call");
+  clock.advance(1);
+  assert.equal(call.endCalls, 1);
+  assert.equal(view.state, "idle");
+});
+
+test("20 秒從放開算起；聽寫失敗的樣子結束時不重新算", async () => {
+  const { buddy, clock, call, hold } = inCall({ failPaste: "no window" });
+  hold(5000);
+  clock.advance(3000); // the transcription takes 3 seconds
+  await buddy.recorded(audio());
+  clock.advance(16_999);
+  assert.equal(call.endCalls, 0);
+  clock.advance(1);
+  assert.equal(call.endCalls, 1);
+});
+
+test("接通以前就按住：接通後前台還是聽不到，聽寫完才聽得到", async () => {
+  const { buddy, clock, view, calls } = atRest();
+  buddy.click();
+  clock.advance(1000);
+  buddy.wakeKeyDown();
+  clock.advance(5000);
+  const [call] = calls.started;
+  assert.equal(call.hearing, false);
+  assert.equal(view.state, "listening");
+  buddy.wakeKeyUp();
+  await buddy.recorded(audio());
+  assert.equal(call.hearing, true);
+  assert.equal(view.state, "in-call");
+});
+
+test("聽寫還沒貼上就開始通話：貼上以後前台才聽得到", async () => {
+  const { buddy, calls, hold } = atRest();
+  hold(1000);
+  hold(100);
+  const [call] = calls.started;
+  assert.equal(call.hearing, false);
+  await buddy.recorded(audio());
+  assert.equal(call.hearing, true);
+});
+
+test("聽寫中通話結束：說明原因，聽寫照樣貼上", async () => {
+  const { buddy, clock, view, call, pasted } = inCall();
+  buddy.wakeKeyDown();
+  clock.advance(1000);
+  call.emit({ type: "ended", problem: "通話中斷了。" });
+  assert.equal(view.state, "listening");
+  assert.equal(view.bubble, "通話中斷了。");
+  buddy.wakeKeyUp();
+  await buddy.recorded(audio());
+  assert.equal(pasted.length, 1);
+  assert.equal(view.state, "error");
+  clock.advance(8000);
+  assert.equal(view.state, "idle");
+  assert.equal(view.bubble, null);
+});
+
+test("派工以後可以聽寫", async () => {
+  const { buddy, clock, call, hold, pasted } = inCall({ call: { script: delegation(1000) } });
+  clock.advance(2000);
+  hold(3000);
+  await buddy.recorded(audio());
+  assert.equal(pasted.length, 1);
+  assert.equal(call.endCalls, 0);
+});
+
+// ---- 按鍵的輔助程式停止 ----
+
+test("喚醒鍵和耳機鍵都停止運作：待命時馬上說明，一個一個來", () => {
+  const { buddy, clock, view } = atRest();
+  buddy.wakeKeyLost();
+  buddy.earphoneKeyLost();
+  assert.equal(view.state, "error");
+  assert.equal(view.bubble, "喚醒鍵停止運作了，請重新啟動夥伴。");
+  clock.advance(8000);
+  assert.equal(view.state, "error");
+  assert.equal(view.bubble, "耳機鍵停止運作了，請重新啟動夥伴。");
+  clock.advance(8000);
+  assert.equal(view.state, "idle");
+  assert.equal(view.bubble, null);
+});
+
+test("通話中按鍵停止運作：通話結束後才說明", () => {
+  const { buddy, clock, view } = inCall();
+  buddy.earphoneKeyLost();
+  clock.advance(1000);
+  assert.equal(view.state, "in-call");
+  buddy.click();
+  assert.equal(view.bubble, "耳機鍵停止運作了，請重新啟動夥伴。");
+});
+
+test("按住時喚醒鍵停止運作：放開的訊號不會來，所以聽寫馬上結束並貼上", async () => {
+  const { buddy, clock, call, pasted } = inCall();
+  buddy.wakeKeyDown();
+  clock.advance(2000);
+  buddy.wakeKeyLost();
+  await buddy.recorded(audio());
+  assert.equal(pasted.length, 1);
+  assert.equal(call.hearing, true);
+
+  const short = atRest();
+  short.buddy.wakeKeyDown();
+  short.clock.advance(100);
+  short.buddy.wakeKeyLost();
+  short.clock.advance(1000);
+  assert.equal(short.buddy.dictating, false);
+  assert.equal(short.calls.started.length, 0);
+});

@@ -14,6 +14,8 @@ export interface BuddyCore {
   start(): Promise<void>;
   /** The teacher clicked the 夥伴圖案 (or pressed the 耳機鍵 once). */
   click(): void;
+  /** The teacher pressed the 耳機鍵 two times: 聽寫. Only the 新版 has it; in the old core a double press does nothing. */
+  dictate?(): void;
   wakeKeyDown(): void;
   wakeKeyUp(): void;
   wakeKeyLost(): void;
