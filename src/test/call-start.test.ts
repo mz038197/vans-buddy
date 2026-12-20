@@ -7,7 +7,7 @@ import path from "node:path";
 import { createBuddy } from "../core/buddy-core";
 import type { Speaker } from "../core/ports";
 import { SettingsStore } from "../main/settings";
-import { inAnyOrder, makeCallFakes, MESSY, teacherSays, type CallPlan, type TimedEvent } from "./fake-call";
+import { frontSays, inAnyOrder, makeCallFakes, MESSY, teacherSays, type CallPlan, type TimedEvent } from "./fake-call";
 
 function tempDir(t: TestContext): string {
   const dir = mkdtempSync(path.join(tmpdir(), "vans-buddy-test-"));
@@ -70,8 +70,9 @@ test("點圖案：先「正在接通」，沒有聲音；接通後才播一聲�
   assert.deepEqual(log, ["cue:start"]);
 });
 
-test("通話時間每秒更新，從接通開始算；很長的通話也不會自己結束", () => {
-  const { buddy, clock, view, log, calls } = newBuddy();
+test("通話時間每秒更新，從接通開始算；前台一直有說話時，很長的通話也不會自己結束", () => {
+  const script = Array.from({ length: 300 }, (_, i) => frontSays(i * 15_000, "好。")).flat();
+  const { buddy, clock, view, log, calls } = newBuddy({ script });
   buddy.click();
   clock.advance(1700 + 999);
   assert.equal(view.bubble, "通話中 0:00");

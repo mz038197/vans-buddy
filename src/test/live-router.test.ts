@@ -158,6 +158,20 @@ test("通話中連線斷掉：夥伴照樣呼叫 router 的 close", async () => 
   assert.equal(w.pages[0].did.at(-1), "close");
 });
 
+test("老師說「掛斷」，或前台 20 秒沒有動作：也呼叫 router 的 close 一次", async () => {
+  const spoken = world();
+  await spoken.connect();
+  spoken.pages[0].data({ type: "session.input_transcript.delta", delta: "掛斷", start_ms: 500, end_ms: 900 });
+  await spoken.pass(5000);
+  const quiet = world();
+  await quiet.connect();
+  await quiet.pass(21_000);
+  for (const w of [spoken, quiet]) {
+    assert.equal(w.view.state, "idle");
+    assert.equal(w.router.count(CLOSE), 1);
+  }
+});
+
 test("老師在通話中換了 key：這個通話用原來的 key 結束", async () => {
   const w = world();
   await w.connect();
@@ -260,7 +274,7 @@ test("按下後 10 秒沒有接通就停止並說原因；已經建立的通話�
 test("接通以後，10 秒的限制不再有效", async () => {
   const w = world();
   await w.connect();
-  await w.pass(30_000);
+  await w.pass(15_000); // less than the 20 秒 rule
   assert.equal(w.view.state, "in-call");
   assert.equal(w.router.count(CLOSE), 0);
 });
