@@ -67,9 +67,14 @@ const TRAILING = /[\s\p{P}\p{S}]+$/u;
 export function sortHeard(text: string, words: HeardWords = DEFAULT_HEARD_WORDS): Heard {
   const command = withoutCallWord(text, words);
   if (command !== null) return command ? { kind: "command", text: command } : { kind: "nothing" };
+  return sortDictation(text, words.endPhrases);
+}
+
+/** Sort the words of a 聽寫 that needs no 呼叫詞: the 新版 knows from the press that it is one. */
+export function sortDictation(text: string, phrases: EndPhrases): Heard {
   const dictation = text.trim();
   if (!dictation.replace(TRAILING, "")) return { kind: "nothing" };
-  return withEndPhrase(dictation, words.endPhrases);
+  return withEndPhrase(dictation, phrases);
 }
 
 /**

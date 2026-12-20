@@ -1,9 +1,12 @@
 import { BUBBLE_MS, ERROR_MS } from "./buddy";
 import type { BuddyCore } from "./buddy-core";
 import { CallCommands, reasonOf, type CallCommand } from "./call-commands";
+import { CallDictation } from "./call-dictation";
+import type { Recording } from "./dictation";
 import { Dispatches } from "./dispatches";
 import { HANG_UP } from "./fixed-phrases";
 import { forFront, frontInstructions } from "./front";
+import type { HeardWords } from "./heard";
 import type { CommandRecord } from "./history";
 import { IdleRule } from "./idle-rule";
 import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
@@ -23,6 +26,7 @@ interface Notice { text: string; error: boolean; timer: unknown }
  * Like the old core, it gets events through its methods and acts only through the injected ports.
  */
 export class CallBuddy implements BuddyCore {
+  /** The state and the bubble that the 夥伴 shows now. */
   private state: BuddyState = "idle";
   private bubble: string | null = null;
   /** The 通話 that starts or goes on now, or null. */
@@ -44,6 +48,14 @@ export class CallBuddy implements BuddyCore {
   private work: string | null = null;
   private language: BuddyLanguage = DEFAULT_LANGUAGE;
   private readonly commands: CallCommands<Source>;
+  private readonly dictation: CallDictation;
+  /** The last values of the 聽寫 that the 通話 knows. */
+  private recording = false;
+  private hearing = true;
+  /** A short message of the 聽寫. It covers the bubble of the 通話 and the 大腦, until one of them has a newer notice. */
+  private dictationNotice: { text: string; timer: unknown } | null = null;
+  /** The errors of the 喚醒鍵 and the 耳機鍵 that the teacher did not see yet, oldest first. */
+  private readonly lostKeys: string[] = [];
 
   constructor(private readonly ports: CallBuddyPorts) {
     this.commands = new CallCommands<Source>(ports, {
@@ -57,6 +69,10 @@ export class CallBuddy implements BuddyCore {
         this.work = null;
         this.show(end.text, !end.ok);
       },
+    });
+    this.dictation = new CallDictation(ports, {
+      changed: () => this.dictationChanged(),
+      translationFailed: () => this.showDictationNotice(TEXT.translationFailed),
     });
   }
 
@@ -82,10 +98,79 @@ export class CallBuddy implements BuddyCore {
     else this.render();
   }
 
-  /** A click on the 夥伴圖案 starts a 通話. The next click ends it, or cancels it when it is not connected yet. */
+  /**
+   * A click on the 夥伴圖案, a tap on the 喚醒鍵, or one press of the 耳機鍵 starts a 通話. The next one ends it, or cancels
+   * it when it is not connected yet. A 聽寫 of the 耳機鍵 without a 通話 ends first: in a noisy room it does not end by itself.
+   */
   click(): void {
     if (this.call) this.endCall();
-    else this.startCall();
+    else if (!this.dictation.stop()) this.startCall();
+  }
+
+  /** The teacher pressed the 耳機鍵 two times: 聽寫. */
+  dictate(): void {
+    this.dictation.start();
+  }
+
+  wakeKeyDown(): void {
+    this.dictation.keyDown();
+  }
+
+  wakeKeyUp(): void {
+    if (this.dictation.keyUp()) this.click();
+  }
+
+  wakeKeyLost(): void {
+    this.dictation.keyLost();
+    this.keyLost(TEXT.wakeKeyLost);
+  }
+
+  earphoneKeyLost(): void {
+    this.keyLost(TEXT.earphoneKeyLost);
+  }
+
+  /** At rest, the teacher sees it now. During a 通話, a 指令 or another notice, it waits for the end of that. */
+  private keyLost(message: string) {
+    if (!this.lostKeys.includes(message)) this.lostKeys.push(message);
+    this.render();
+  }
+
+  speechEnded(): void {
+    this.dictation.speechEnded();
+  }
+
+  recorded(recording: Recording): Promise<void> {
+    return this.dictation.recorded(recording);
+  }
+
+  /** A new 夥伴語言 applies to the next 通話 and to the next 聽寫. */
+  languageChanged(language: BuddyLanguage): void {
+    this.language = language;
+    this.dictation.language = language;
+  }
+
+  heardWordsChanged(words: HeardWords): void {
+    this.dictation.endPhrases = words.endPhrases;
+  }
+
+  /** A 聽寫 goes on, from the press until its text is pasted. A step that uses the 畫面 must wait for its end. */
+  get dictating(): boolean {
+    return this.dictation.active;
+  }
+
+  /** The 前台 hears nothing until the text is pasted. The 20 秒 rule waits only until the release. */
+  private dictationChanged() {
+    const { recording, active } = this.dictation;
+    if (recording !== this.recording) {
+      this.recording = recording;
+      if (recording) this.idle?.pause("dictation");
+      else this.idle?.resume("dictation");
+    }
+    if (active === this.hearing) {
+      this.hearing = !active;
+      this.call?.setHearing(this.hearing);
+    }
+    this.render();
   }
 
   private startCall() {
@@ -117,6 +202,8 @@ export class CallBuddy implements BuddyCore {
       onNothing: (delegation) => call.say("", delegation),
     });
     this.idle = new IdleRule(this.ports.clock, () => this.endCall());
+    if (this.recording) this.idle.pause("dictation");
+    if (!this.hearing) call.setHearing(false);
     this.render();
   }
 
@@ -163,7 +250,7 @@ export class CallBuddy implements BuddyCore {
     if (this.connectedAt !== null) this.call?.say(text, call === this.call ? delegation : undefined);
   }
 
-  // ---- the look: it comes only from the 通話 and the 大腦, never from what the 前台 says ----
+  // ---- the look: it comes only from the 聽寫, the 通話 and the 大腦, never from what the 前台 says ----
 
   private showWork(text: string) {
     this.work = text;
@@ -173,6 +260,7 @@ export class CallBuddy implements BuddyCore {
   /** Show a text for some seconds. */
   private show(text: string, error: boolean) {
     this.clearNotice();
+    this.clearDictationNotice();
     const timer = this.ports.clock.setTimeout(() => {
       this.notice = null;
       this.render();
@@ -186,6 +274,21 @@ export class CallBuddy implements BuddyCore {
     this.notice = null;
   }
 
+  private showDictationNotice(text: string) {
+    this.clearDictationNotice();
+    const timer = this.ports.clock.setTimeout(() => {
+      this.dictationNotice = null;
+      this.render();
+    }, BUBBLE_MS);
+    this.dictationNotice = { text, timer };
+    this.render();
+  }
+
+  private clearDictationNotice() {
+    if (this.dictationNotice) this.ports.clock.clearTimeout(this.dictationNotice.timer);
+    this.dictationNotice = null;
+  }
+
   /** Show how long the 通話 is, and again at each full second. */
   private nextSecond() {
     if (this.connectedAt === null) return;
@@ -194,8 +297,12 @@ export class CallBuddy implements BuddyCore {
     this.secondTimer = this.ports.clock.setTimeout(() => this.nextSecond(), 1000 - (ms % 1000));
   }
 
+  /** The 聽寫 covers the state of the 通話, because the 前台 hears nothing then. The time and the 旁白 stay in the bubble. */
   private render() {
-    const { state, bubble } = this.look();
+    const look = this.look();
+    if (look.state === "idle" && look.bubble === null && this.lostKeys.length) return this.show(this.lostKeys.shift()!, true);
+    const state = this.dictation.look ?? look.state;
+    const bubble = this.dictationNotice?.text ?? look.bubble;
     if (state !== this.state) this.ports.view.setState((this.state = state));
     if (bubble === this.bubble) return;
     this.bubble = bubble;
@@ -203,6 +310,7 @@ export class CallBuddy implements BuddyCore {
     else this.ports.view.showBubble(bubble);
   }
 
+  /** What the 夥伴 shows without the 聽寫. */
   private look(): { state: BuddyState; bubble: string | null } {
     const text = this.notice?.text ?? this.work;
     if (this.connectedAt !== null) {
@@ -218,22 +326,12 @@ export class CallBuddy implements BuddyCore {
   permissionsChanged(patch: Partial<PermissionSwitches>): void {
     this.commands.permissionsChanged(patch);
   }
-  /** A new 夥伴語言 applies to the next 通話. */
-  languageChanged(language: BuddyLanguage): void {
-    this.language = language;
-  }
   history(): CommandRecord[] {
     return this.commands.history();
   }
 
-  // ---- Not in the 新版 yet. VC-341 adds the keys and the 聽寫, and VC-345 adds the questions. ----
+  // ---- Not in the 新版 yet. VC-345 adds the questions. ----
   // Until then, the answer to each question and to each permission request is the safe one (不同意).
-  wakeKeyDown(): void {}
-  wakeKeyUp(): void {}
-  wakeKeyLost(): void {}
-  earphoneKeyLost(): void {}
-  speechEnded(): void {}
-  async recorded(): Promise<void> {}
   async askTeacher(): Promise<TeacherAnswer> {
     return { kind: "disagree", reason: "cancelled" };
   }
@@ -242,7 +340,6 @@ export class CallBuddy implements BuddyCore {
   }
   async newConversation(): Promise<void> {}
   settingsChanged(): void {}
-  heardWordsChanged(): void {}
 }
 
 /** 「1:05」, or 「1:01:05」 from one hour on. */
