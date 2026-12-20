@@ -31,6 +31,8 @@ export interface QuestionEvents<Source> {
   onChange(): void;
   /** Can a 派工 that is at work now still become an answer? */
   answering(): boolean;
+  /** The 前台 must not speak now. speakAgain() tells the end of this. */
+  quiet(): boolean;
 }
 
 /** One question. `readBy`: the 大腦 reads the answers to its own questions, the model of the router those of a permission request. */
@@ -57,6 +59,8 @@ export class CallQuestions<Source> {
   private current: CallQuestion<Source> | null = null;
   private call: QuestionCall | null = null;
   private asked: Asked | null = null;
+  /** The open question waits here while the 前台 must not speak. The teacher did not hear it, so nothing answers it yet. */
+  private unsaid: (() => void) | null = null;
   /** What the 前台 starts to say before this belongs to a 派工 or to other words that it got. */
   private belongsMs = -Infinity;
   private limitTimer: unknown = null;
@@ -108,7 +112,16 @@ export class CallQuestions<Source> {
   disconnected(): void {
     this.call = null;
     this.asked = null;
+    this.unsaid = null;
     this.ports.clock.clearTimeout(this.checkTimer);
+  }
+
+  /** The 前台 may speak again. Returns true when the question waited for this. */
+  speakAgain(): boolean {
+    const { unsaid } = this;
+    this.unsaid = null;
+    unsaid?.();
+    return unsaid !== null;
   }
 
   /** The 前台 said something, or its voice stopped. */
@@ -170,6 +183,7 @@ export class CallQuestions<Source> {
   private next() {
     this.current = this.waiting.shift() ?? null;
     this.asked = null;
+    this.unsaid = null;
     this.judging = null;
     this.ports.clock.clearTimeout(this.limitTimer);
     this.ports.clock.clearTimeout(this.checkTimer);
@@ -193,6 +207,10 @@ export class CallQuestions<Source> {
 
   private pose(first = "", source = this.current?.source) {
     if (!this.call || !this.current || source === undefined) return;
+    if (this.events.quiet()) {
+      this.unsaid = () => this.pose(first, source);
+      return;
+    }
     const now = this.call.now();
     // An answer can come after the first time that the teacher heard the question, also when the 夥伴 asks again now.
     const readMs = this.readAloud();

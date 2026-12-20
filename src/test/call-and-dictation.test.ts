@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createBuddy } from "../core/buddy-core";
 import { CallBuddy } from "../core/call-buddy";
-import { delegation, makeCallFakes, MESSY } from "./fake-call";
+import { delegation, frontSays, makeCallFakes, MESSY, teacherSays, type TimedEvent } from "./fake-call";
 import { audio, FakeAgent, flush } from "./fakes";
 
 type Options = Parameters<typeof makeCallFakes>[0];
@@ -399,18 +399,186 @@ test("大腦做指令時可以聽寫：聽寫貼上，指令繼續，結果照�
   await agent.reply("水果簡報打開了。");
   assert.equal(view.state, "listening");
   assert.equal(view.bubble, "通話中 0:36｜水果簡報打開了。");
-  assert.deepEqual(call.said, [
-    { text: "還在做：正在打開水果簡報。", delegation: "work-3400" },
-    { text: "結果：水果簡報打開了。", delegation: "work-3400" },
-  ]);
+  assert.deepEqual(call.said, [{ text: "還在做：正在打開水果簡報。", delegation: "work-3400" }]);
   buddy.wakeKeyUp();
   await buddy.recorded(audio());
+  assert.deepEqual(call.said.slice(1), [{ text: "結果：水果簡報打開了。", delegation: "work-3400" }]);
   assert.equal(pasted.length, 2);
   assert.equal(buddy.history()[0].result, "水果簡報打開了。");
   clock.advance(19_999);
   assert.equal(call.endCalls, 0);
   clock.advance(1);
   assert.equal(call.endCalls, 1);
+});
+
+// ---- 聽寫時夥伴不說話 ----
+
+const asks = (startMs: number, text: string, id: string) => [...teacherSays(startMs, [text]), ...delegation(startMs + text.length * 150 + 500, id)];
+const WORK = asks(500, "打開水果簡報", "a");
+const QUESTION = "要刪除舊報告嗎？";
+const ASKED = `問題：關於「打開水果簡報」：${QUESTION}`;
+const RESULT = "結果：水果簡報打開了。";
+
+/** A 指令 is at work in a 通話, 4 seconds after it connected. */
+async function atWork(script: TimedEvent[] = [], opts: Options = {}) {
+  const agent = new FakeAgent();
+  const f = inCall({ ...opts, agent, call: { script: [...WORK, ...script] } });
+  void f.buddy.start();
+  await flush();
+  await agent.ready();
+  const pass = async (ms: number) => {
+    for (let left = ms; left > 0; left -= 100) {
+      f.clock.advance(Math.min(left, 100));
+      await flush();
+    }
+  };
+  await pass(4000);
+  assert.deepEqual(agent.prompts, ["打開水果簡報"]);
+  const release = async () => {
+    f.buddy.wakeKeyUp();
+    await f.buddy.recorded(audio());
+  };
+  const texts = () => f.call.said.map((s) => s.text);
+  return { ...f, agent, pass, release, texts };
+}
+
+test("聽寫時前台不說話；貼上以後說最新的旁白，再說別的", async () => {
+  for (const key of ["wake key", "earphone key"]) {
+    const t = await atWork(asks(2500, "把音量調小", "b"));
+    if (key === "wake key") t.buddy.wakeKeyDown();
+    else t.buddy.dictate();
+    t.agent.narrate("正在找簡報。");
+    t.agent.narrate("正在打開簡報。");
+    await t.pass(2000); // the second 指令 waits in the queue
+    assert.deepEqual(t.texts(), [], key);
+    if (key === "wake key") t.buddy.wakeKeyUp();
+    else t.buddy.speechEnded();
+    await t.pass(500);
+    assert.deepEqual(t.texts(), [], key); // the text is not pasted yet
+    await t.buddy.recorded(audio());
+    assert.deepEqual(t.call.said, [
+      { text: "還在做：正在打開簡報。", delegation: "a" },
+      { text: "排隊：這件事在等前面那件事做完，前面還有 1 件。", delegation: "b" },
+    ], key);
+  }
+});
+
+test("聽寫時做完：只說結果，不說過時的旁白和排隊", async () => {
+  const t = await atWork(asks(2500, "把音量調小", "b"));
+  t.buddy.wakeKeyDown();
+  t.agent.narrate("正在打開簡報。");
+  await t.pass(2000);
+  await t.agent.reply("水果簡報打開了。");
+  assert.deepEqual(t.agent.prompts.length, 2); // the second one works now
+  await t.release();
+  assert.deepEqual(t.texts(), [RESULT]);
+});
+
+test("聽寫時用選單全部停止：放開後說停在哪裡，不說排隊", async () => {
+  const t = await atWork(asks(2500, "把音量調小", "b"));
+  t.buddy.wakeKeyDown();
+  await t.pass(2000);
+  t.buddy.stopAll();
+  await flush();
+  await t.release();
+  assert.deepEqual(t.call.said, [{ text: "", delegation: "b" }, { text: "停掉了：已經停下來了。還沒有做任何一步。排隊的 1 件也不做了。", delegation: "a" }]);
+});
+
+test("聽寫時沒聽清楚老師前一句話：放開後才請老師再說；通話先結束時用對話框說", async () => {
+  for (const hangUp of [false, true]) {
+    const t = await atWork(delegation(7000, "b"));
+    t.buddy.wakeKeyDown();
+    await t.pass(5500);
+    assert.deepEqual(t.texts(), []);
+    if (hangUp) t.buddy.click();
+    await t.release();
+    if (hangUp) assert.equal(t.view.bubble, "我沒有聽清楚，請再說一次。");
+    else assert.deepEqual(t.texts(), ["我沒有聽清楚，請再說一次。"]);
+  }
+});
+
+test("聽寫時來的問題：放開後才問，念完以前的「好」不是回答", async () => {
+  const t = await atWork([...asks(4500, "好", "early"), ...asks(13_000, "好", "late"), ...frontSays(8000, `關於打開水果簡報，${QUESTION}`)]);
+  t.buddy.wakeKeyDown();
+  let answer: unknown;
+  t.reader.answer = async () => ({ kind: "answer" });
+  void t.buddy.askTeacher({ question: QUESTION, kind: "confirm" }).then((a) => (answer = a));
+  await t.pass(3000);
+  // An empty text makes no sound: the 前台 says nothing more about this 派工.
+  assert.deepEqual(t.call.said.splice(0), [{ text: "", delegation: "early" }]);
+  assert.match(t.view.bubble!, /要刪除舊報告嗎/);
+  assert.equal(answer, undefined);
+  await t.release();
+  assert.deepEqual(t.call.said, [{ text: `問題：我沒聽清楚。${ASKED.slice(3)}`, delegation: "early" }]);
+  await t.pass(5900);
+  assert.equal(answer, undefined);
+  await t.pass(3000);
+  assert.deepEqual(answer, { kind: "confirm_reply", text: "好" });
+});
+
+test("聽寫中通話結束：結果和問題在下次通話說，先結果再問題；過時的旁白不說", async () => {
+  const t = await atWork(asks(2500, "把音量調小", "b"));
+  t.buddy.wakeKeyDown();
+  await t.agent.reply("水果簡報打開了。");
+  await t.pass(1000);
+  t.agent.narrate("正在調小音量。");
+  void t.buddy.askTeacher({ question: QUESTION, kind: "confirm" });
+  t.call.emit({ type: "ended", problem: "通話中斷了。" });
+  await t.release();
+  assert.deepEqual(t.texts(), []);
+  t.calls.plan = {};
+  t.buddy.click();
+  await t.pass(1700);
+  assert.deepEqual(t.calls.started[1].said, [{ text: RESULT }, { text: `問題：關於「把音量調小」：${QUESTION}` }]);
+  t.buddy.click();
+  t.buddy.click();
+  await t.pass(1700);
+  assert.deepEqual(t.calls.started[2].said.map((s) => s.text), [`問題：關於「把音量調小」：${QUESTION}`]); // the result only one time
+});
+
+test("按一下掛斷時剛好做完：結果不會說給結束的通話，下次通話才說；開新對話就不說了", async () => {
+  for (const renew of [false, true]) {
+    const t = await atWork();
+    t.buddy.wakeKeyDown();
+    await t.agent.reply("水果簡報打開了。");
+    await t.pass(100);
+    t.buddy.wakeKeyUp();
+    assert.equal(t.call.endCalls, 1);
+    assert.deepEqual(t.texts(), []);
+    if (renew) await t.buddy.newConversation();
+    t.calls.plan = {};
+    t.buddy.click();
+    await t.pass(1700);
+    assert.deepEqual(t.calls.started[1].said, renew ? [] : [{ text: RESULT }]);
+  }
+});
+
+test("下次通話接通時還在聽寫：貼上以後才說", async () => {
+  const t = await atWork();
+  t.buddy.wakeKeyDown();
+  await t.agent.reply("水果簡報打開了。");
+  t.buddy.click();
+  t.calls.plan = {};
+  t.buddy.click();
+  await t.pass(1700);
+  assert.deepEqual(t.calls.started[1].said, []);
+  await t.release();
+  assert.deepEqual(t.calls.started[1].said, [{ text: RESULT }]);
+});
+
+test("放開以後很久才貼上：有話要說時，20 秒重新算", async () => {
+  const t = await atWork();
+  t.buddy.wakeKeyDown();
+  await t.agent.reply("水果簡報打開了。");
+  await t.pass(1000);
+  t.buddy.wakeKeyUp();
+  await t.pass(19_000);
+  await t.buddy.recorded(audio());
+  assert.deepEqual(t.texts(), [RESULT]);
+  await t.pass(19_900);
+  assert.equal(t.call.endCalls, 0);
+  await t.pass(100);
+  assert.equal(t.call.endCalls, 1);
 });
 
 // ---- 按鍵的輔助程式停止 ----
