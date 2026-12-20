@@ -165,7 +165,7 @@ test("隱私模式開著時做完的事，關掉後再通話時念出全部內�
 });
 
 test("通話中只說了一聲「好」：「完成」還沒有說，所以變成待回報", async () => {
-  for (const [heard, waits] of [["好。", true], ["完成。", false], ["做好了。", false]] as const) {
+  for (const [heard, waits] of [["好。", true], ["好的，我來處理。", true], ["好，完成後告訴你。", true], ["完成。", false], ["做好了。", false], ["好了，這件事完成了。", false], ["Done.", false]] as const) {
     const t = await inCall([...asks(500, OPEN, "a"), ...frontSays(5000, heard)]);
     await t.pass(4000);
     await t.agent.reply("王小明 60 分。");

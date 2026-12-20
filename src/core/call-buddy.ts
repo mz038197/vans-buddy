@@ -360,6 +360,7 @@ export class CallBuddy implements BuddyCore {
     } else if (event.type === "delegation") {
       this.idle?.restart();
       this.questions.expectWords(event.atMs, true);
+      this.reports.otherWords(event.atMs);
       this.dispatches?.add(event.id, event.atMs);
     } else this.endCall(event.problem);
   }
@@ -492,6 +493,7 @@ export class CallBuddy implements BuddyCore {
     const text = shown(output, this.privacyMode);
     if (text === null) return;
     this.lastTold = source;
+    if (this.connectedAt !== null) this.reports.otherWords(this.ports.clock.now() - this.connectedAt);
     this.call?.say(text, source.call === this.call ? source.delegation : undefined);
   }
 

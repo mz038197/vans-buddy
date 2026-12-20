@@ -4,6 +4,8 @@ import { wordsOf } from "./transcript";
 /** It needs almost all words of the text with the name of its 指令, and most words of the `core` without the name. */
 const TEXT_SHARE = 0.8;
 const CORE_SHARE = 0.7;
+/** A reading came to the end only when it has one of the last words. */
+const LAST_WORDS = 3;
 
 /** Is `said` the text? */
 export const isReading = (core: string, text: string, said: string): boolean => shareIn(text, said) >= TEXT_SHARE && shareIn(core, said) >= CORE_SHARE;
@@ -20,11 +22,15 @@ export function readingEnd(core: string, text: string, said: string[]): number |
   for (let from = 0; from < said.length; from += Math.max(1, all.length >> 2)) {
     const now = said.slice(from, from + part);
     const inMain = inOrder(main, now);
-    const end = inOrder(all, now).findIndex((n, i) => n >= all.length * TEXT_SHARE && inMain[i] >= main.length * CORE_SHARE);
+    const withoutEnd = inOrder(all.slice(0, -LAST_WORDS), now);
+    const end = inOrder(all, now).findIndex((n, i) => n >= all.length * TEXT_SHARE && inMain[i] >= main.length * CORE_SHARE && n > withoutEnd[i]);
     if (end >= 0) return from + end;
   }
   return null;
 }
+
+/** Are most words of `said` from the text? Then the 前台 reads it, and does not tell it in its own words. */
+export const isPartOf = (text: string, said: string): boolean => shareIn(said, text) >= 0.5;
 
 /** How much of `text` is in `said`, in the same order: 0 to 1. */
 function shareIn(text: string, said: string): number {

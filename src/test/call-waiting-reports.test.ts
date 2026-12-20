@@ -266,6 +266,45 @@ test("通話中的結果，前台念完以前就掛斷：變成待回報；念�
   }
 });
 
+const LONG = "我找到三個檔案，都在桌面的報告資料夾，最新的是五月的成績，另外兩個是去年的舊檔，要不要打開由你決定。";
+/** A result comes 4000 after the 通話 connected, then `script` goes on, and the teacher hangs up `afterMs` later. Does it come back? */
+async function comesBack(result: string, script: TimedEvent[], afterMs = 12_000) {
+  const t = await inCall([...asks(500, "畫一個三角形", "a"), ...script]);
+  await t.pass(4000);
+  await t.agent.reply(result);
+  await t.pass(afterMs);
+  if (t.call.endCalls === 0) t.buddy.click();
+  return openingOf(await t.callAgain()).includes(result);
+}
+
+test("長的結果只念到一半：還是待回報，不管老師說「先這樣」、按掉或過了很久才掛斷", async () => {
+  const half = LONG.slice(0, 16);
+  assert.equal(await comesBack(LONG, [...frontSays(5000, half), ...teacherSays(7300, ["先這樣"])]), true);
+  assert.equal(await comesBack(LONG, frontSays(5000, half), 3600), true);
+  assert.equal(await comesBack(LONG, frontSays(5000, `好了，${half}`)), true);
+  assert.equal(await comesBack(LONG, frontSays(5000, LONG.slice(0, -6))), true, "only the end is missing");
+});
+
+test("長的結果說完了，再說「先這樣」：不再念，前台用自己的話說完也一樣", async () => {
+  for (const told of [LONG, "好了，檔案一共有三份，最新那份是五月的。"]) {
+    const endMs = 5000 + told.length * 150;
+    assert.equal(await comesBack(LONG, [...frontSays(5000, told), ...teacherSays(endMs + 1000, ["先這樣"])]), false, told);
+  }
+});
+
+test("前台用自己的話說到一半：老師插話、馬上掛斷，或還有下一句時，還是待回報", async () => {
+  const own = "好了，檔案一共有三份，最新那份是五月的。"; // 5000 to 8000
+  assert.equal(await comesBack(LONG, [...frontSays(5000, own), ...teacherSays(7500, ["先這樣"])]), true);
+  assert.equal(await comesBack(LONG, frontSays(5000, own), 4100), true);
+  assert.equal(await comesBack(LONG, [...frontSays(5000, own), ...frontSays(9000, "另外還有去年的兩份舊檔案。")], 5500), true);
+});
+
+test("前台說的是別的事：不算說過結果", async () => {
+  assert.equal(await comesBack("三角形畫好了。", frontSays(5000, "好的，我來處理。")), true);
+  // It belongs to a newer 派工.
+  assert.equal(await comesBack("三角形畫好了。", [...asks(5000, "把音量調小", "b"), ...frontSays(7500, "沒問題，音量這件事交給大腦。")]), true);
+});
+
 // ---- 正在接通和聽寫 ----
 
 test("正在接通時來的結果：不響；接通後請前台說。沒有接通就取消時，這時才響", async () => {
