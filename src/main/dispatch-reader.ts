@@ -19,7 +19,12 @@ const RULES =
   " When `words` only changes or continues one of them, such as 「改成圓形」, the request is an addition to it." +
   " Write in `text` only what is new, and reply with the `id` of that one:" +
   ' {"kind":"addition","to":1,"text":"..."}' +
-  " A separate task is a new command, also when it uses the same program or file. When you are not sure, it is a new command.";
+  " A separate task is a new command, also when it uses the same program or file. When you are not sure, it is a new command." +
+  " `question` is what the assistant asked the teacher and still waits for. Without it, nothing is an answer." +
+  " When `words` can answer it, the reply is only" +
+  ' {"kind":"answer"}.' +
+  " An answer can be a yes, a no, a choice, a correction, or words that are not clear. Do not decide what it means." +
+  " While a `question` waits, only a request for something clearly different is a command or an addition. When you are not sure, it is an answer.";
 
 /** Reads the words of a 派工 with the small model, through the chat endpoint of vans_coding_router. */
 export class RouterDispatchReader implements DispatchReader {
@@ -30,14 +35,15 @@ export class RouterDispatchReader implements DispatchReader {
     this.router = new RouterClient(options, READ_LIMIT_MS);
   }
 
-  async read({ words, before, commands }: DispatchWords): Promise<Dispatch> {
-    const reply = await this.router.chat(RULES, JSON.stringify({ commands, before, words }), TEXT.dispatchNotJson);
+  async read({ words, before, commands, question }: DispatchWords): Promise<Dispatch> {
+    const reply = await this.router.chat(RULES, JSON.stringify({ commands, question, before, words }), TEXT.dispatchNotJson);
     let dispatch: { kind?: unknown; text?: unknown; to?: unknown } | null;
     try {
       dispatch = JSON.parse(/\{[\s\S]*\}/.exec(reply)?.[0] ?? ""); // Some models put a code fence around it.
     } catch {
       throw new Error(TEXT.dispatchNotJson); // The parse error quotes the words of the teacher.
     }
+    if (question !== undefined && dispatch?.kind === "answer") return { kind: "answer" };
     const text = typeof dispatch?.text === "string" ? dispatch.text.trim() : "";
     if (text && dispatch?.kind === "command") return { kind: "command", text };
     const to = commands?.find(({ id }) => id === dispatch?.to)?.id;

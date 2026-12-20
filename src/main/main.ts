@@ -23,7 +23,7 @@ import { wireHeardWords } from "./heard-words-ipc";
 import { wireLanguage } from "./language-ipc";
 import { CHROME_OPTIONS, permissionAsk } from "./permission-settings";
 import { ApiKeyStore, SettingsStore } from "./settings";
-import { askTeacherTool } from "./teacher-tools";
+import { askTeacherTool, TEACHER_WAIT_ENV } from "./teacher-tools";
 import { loggedTranscriber, RouterTranscriber } from "./transcriber";
 import { RouterTranslator } from "./translator";
 import { RouterAnswerJudge } from "./answer-judge";
@@ -93,7 +93,7 @@ function start() {
   let groupName = buddyGroupName(clock.now());
   const tabTools = buddyTabTools(desktop.command, clock, () => groupName);
   // The AI 窗 tool, go_to_ai_window (VC-55), moves the real cursor to an AI 窗 in Orca through the same command port.
-  const mcpReady = wireBuddyMcp(settings, [askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) }), ...tabTools, ...aiWindowTools(desktop.command)])
+  const mcpReady = wireBuddyMcp(settings, [askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) }, newVersion), ...tabTools, ...aiWindowTools(desktop.command)])
     .then((mcp) => void (vans = mcp.entry()))
     .catch((err) => console.error("夥伴 MCP did not start:", err));
   // agent-desktop (#5) and the 夥伴 MCP (#6) both reach every ACP session.
@@ -104,6 +104,7 @@ function start() {
     () => [...desktop.mcpServers(), ...(vans ? [vans] : [])],
     (req) => buddy.permissionRequest(permissionAsk(req)),
     () => void (groupName = buddyGroupName(clock.now())),
+    newVersion ? TEACHER_WAIT_ENV : {},
   );
   app.on("will-quit", () => agent.close());
   const log = fileLog(folder.root);
@@ -221,12 +222,13 @@ function createAgent(
   mcpServers: () => McpServer[],
   onPermission: PermissionHandler,
   onSession: () => void,
+  env: Record<string, string>,
 ): AcpAgent {
   const adapterDir = path.dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json"));
   return new AcpAgent({
     command: process.execPath,
     args: [path.join(adapterDir, "dist", "index.js")],
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", ...env },
     cwd: workDir,
     mcpServers,
     // CHROME_OPTIONS turns on Claude in Chrome (the 瀏覽器 switch).
