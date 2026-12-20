@@ -75,11 +75,11 @@ export class Transcript {
     this.timers.add(timer);
   }
 
-  /** The sentences of the teacher that started before `toMs` and ended at `fromMs` or later, oldest first. The last ones can be incomplete. */
-  between(fromMs: number, toMs: number): TeacherSentence[] {
+  /** The sentences of the teacher that started before `toMs` and ended at `fromMs` or later, oldest first. The last ones can be incomplete. `limit`: only this many of the newest. */
+  between(fromMs: number, toMs: number, limit = Infinity): TeacherSentence[] {
     const list = this.pieces.teacher;
     const out: TeacherSentence[] = [];
-    for (let i = list.length - 1; i >= 0; ) {
+    for (let i = list.length - 1; i >= 0 && out.length < limit; ) {
       const words = sentenceAround(list, list[i]);
       i -= words.length;
       if (endOf(words) < fromMs) break;
@@ -88,17 +88,20 @@ export class Transcript {
     return out;
   }
 
-  /** What both sides said from `fromMs` until `toMs`, in the order of the times, without the echo. An unclear rest of a sentence is not in it. */
-  dialogue(fromMs = -Infinity, toMs = Infinity): (DialogueLine & { startMs: number })[] {
+  /**
+   * The newest sentences of both sides that started before `toMs`, at most `limit`, in the order of the times. The echo
+   * and an unclear rest of a sentence are not in it. A long 通話 has thousands of sentences, so it does not look at all of them.
+   */
+  dialogue(limit: number, toMs = Infinity): (DialogueLine & { startMs: number })[] {
     const front: (DialogueLine & { startMs: number })[] = [];
     const list = this.pieces.front;
-    for (let i = 0; i < list.length; ) {
+    for (let i = list.length - 1; i >= 0 && front.length < limit; ) {
       const words = sentenceAround(list, list[i]);
-      i += words.length;
-      front.push({ who: "front", text: textOf(words), startMs: words[0].startMs });
+      i -= words.length;
+      if (words[0].startMs < toMs) front.push({ who: "front", text: textOf(words), startMs: words[0].startMs });
     }
-    const teacher = this.between(fromMs, toMs).filter((s) => s.text && !s.unclear).map(({ text, startMs }) => ({ who: "teacher" as const, text, startMs }));
-    return [...teacher, ...front.filter((s) => s.startMs >= fromMs && s.startMs < toMs)].sort((a, b) => a.startMs - b.startMs);
+    const teacher = this.between(-Infinity, toMs, limit).filter((s) => s.text && !s.unclear).map(({ text, startMs }) => ({ who: "teacher" as const, text, startMs }));
+    return [...teacher, ...front].sort((a, b) => a.startMs - b.startMs).slice(-limit);
   }
 
   /** No sentence comes after this. */

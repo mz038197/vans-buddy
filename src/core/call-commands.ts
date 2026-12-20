@@ -63,6 +63,8 @@ export class CallCommands<Source> {
   /** Claude Code stops the running 指令, for its 補充 or for 「停」. `dropped`: how many waiting ones stopped with it. */
   private stopping: "addition" | { dropped: number } | null = null;
   private ready = false;
+  /** Claude Code opens a new session now. */
+  private renewing: Promise<void> | null = null;
   /** Why Claude Code did not start. */
   private problem: string | null = null;
   private switches: PermissionSwitches = { ...DEFAULT_PERMISSION_SWITCHES };
@@ -175,6 +177,26 @@ export class CallCommands<Source> {
     const next = this.waiting.find((c) => !c.stoppedSince.has(command.id) || c.text !== null);
     const rest = dropped ? TEXT.stoppedQueue(dropped) : next ? TEXT.nextCommand(next.said.words) : "";
     return { ok: false, text: `${TEXT.stopped}${far}${rest}`, stopped: true };
+  }
+
+  /**
+   * 開新對話, after stopAll(): forget the 指令 until now, and let Claude Code open a new session. The next 指令 wait for it.
+   * The old one can need some time to stop. Nobody hears of its end. Rejects when Claude Code could not do it: then it goes on with the old session.
+   */
+  async renew(): Promise<void> {
+    if (this.running) this.finish(this.running, { ok: false, text: "", stopped: true });
+    this.running = null;
+    this.stopping = null;
+    this.recent = [];
+    this.partOf.clear();
+    if (this.renewing) return this.renewing;
+    if (!this.ready) return; // No 指令 ran yet, so the first session is still new.
+    this.ready = false;
+    this.renewing = this.ports.agent.newConversation().finally(() => {
+      this.renewing = null;
+      this.begin();
+    });
+    return this.renewing;
   }
 
   permissionsChanged(patch: Partial<PermissionSwitches>): void {
@@ -315,7 +337,7 @@ export class CallCommands<Source> {
         onStepFailed: () => void (stepFailed = true),
         onNarration: (narration) => {
           entries.push({ kind: "narration", text: narration, at: clock.now() });
-          if (!this.stopping) this.events.onNarration(command, narration);
+          if (!this.stopping && this.running === command) this.events.onNarration(command, narration);
         },
       }, command.language)).trim();
       // Without a word of Claude Code after a step that did not work, nobody can say that it is done.
@@ -323,6 +345,7 @@ export class CallCommands<Source> {
     } catch (err) {
       end = { ok: false, text: TEXT.claudeCodeError(reasonOf(err)) };
     }
+    if (this.running !== command) return; // 開新對話 came.
     this.running = null;
     const { stopping } = this;
     this.stopping = null;

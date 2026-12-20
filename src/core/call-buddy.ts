@@ -3,7 +3,7 @@ import type { BuddyCore } from "./buddy-core";
 import { CallCommands, reasonOf, type CallCommand } from "./call-commands";
 import { CallDictation } from "./call-dictation";
 import { CallGuard } from "./call-guard";
-import { Conversation } from "./conversation";
+import { CALL_LIMITS, Conversation, READER_LIMITS } from "./conversation";
 import type { Recording } from "./dictation";
 import { Dispatches } from "./dispatches";
 import { HANG_UP, STOP, STOP_ALL } from "./fixed-phrases";
@@ -17,9 +17,6 @@ import type { BuddyState, Call, CallBuddyPorts, CallEvent, DispatchWords, PageTu
 import type { TeacherAnswer } from "./teacher-question";
 import { TEXT } from "./text";
 import { Transcript, type TeacherSentence } from "./transcript";
-
-/** The small model gets the words of this `call` that are at most this old. */
-const RECENT_MS = 10 * 60_000;
 
 /** Where a 指令 came from: its 通話, and its 派工 in that 通話. */
 interface Source { call: Call; delegation: string }
@@ -215,8 +212,8 @@ export class CallBuddy implements BuddyCore {
   private startCall() {
     this.clearNotice();
     // A 通話 and its 指令 keep the 夥伴語言 that the 通話 started with: nothing can give the 前台 another one.
-    const { language } = this;
-    const history = this.conversation.forCall(this.commands.open);
+    const { language, conversation } = this;
+    const history = conversation.forCall(this.commands.open);
     const call = this.ports.call.start((event) => {
       // After its end, a 通話 can still send events. They must not touch the next 通話.
       if (this.call === call) this.callEvent(event);
@@ -231,14 +228,17 @@ export class CallBuddy implements BuddyCore {
     const commands = new Map<string, CallCommand<Source>>();
     const add = (delegation: string, said: DispatchWords, fromMs: number) => {
       if (this.commands.starting) call.say(TEXT.stillStarting, delegation);
-      const dialogue = this.conversation.forReader(transcript.dialogue(fromMs - RECENT_MS, fromMs));
+      const dialogue = conversation.forReader(transcript.dialogue(READER_LIMITS.lines, fromMs));
       commands.set(delegation, this.commands.add({ call, delegation }, said, language, dialogue));
       this.render();
     };
     this.dispatches = new Dispatches(this.ports.clock, transcript, {
       isFixed,
       onWords: add,
-      onPageTurn: (delegation, to, said, fromMs) => void this.turnPage({ call, delegation }, to, () => add(delegation, said, fromMs)),
+      onPageTurn: (delegation, to, said, fromMs) => void this.turnPage({ call, delegation }, to, () => {
+        if (this.conversation === conversation) add(delegation, said, fromMs);
+      }),
+      onNewConversation: () => void this.newConversation(),
       onMoreWords: (delegation, words) => {
         const command = commands.get(delegation);
         return command !== undefined && this.commands.moreWords(command, words);
@@ -316,6 +316,20 @@ export class CallBuddy implements BuddyCore {
     this.render();
   }
 
+  /** 「開新對話」, from the menu or said: the 通話 ends, every 指令 stops, and the next 通話 knows nothing of before. */
+  async newConversation(): Promise<void> {
+    if (this.call) this.endCall();
+    this.stopAll();
+    this.conversation = new Conversation();
+    this.work = null;
+    try {
+      await this.commands.renew();
+      this.show(TEXT.newConversationDone, false);
+    } catch (err) {
+      this.show(TEXT.newConversationFailed(reasonOf(err)), true);
+    }
+  }
+
   /** The only way out of a 通話, so each one ends exactly one time. The 大腦 goes on. `problem`: what the teacher must know. */
   private endCall(problem?: string) {
     // No more words come, so a last 「停」 does not wait for them.
@@ -323,7 +337,7 @@ export class CallBuddy implements BuddyCore {
     if (last && !last.complete) this.stopWhenSaid(last);
     const { call, connectedAt } = this;
     if (connectedAt !== null)
-      this.conversation.add((this.transcript?.dialogue() ?? []).map(({ who, text, startMs }) => ({ who, text, at: connectedAt + startMs })));
+      this.conversation.add((this.transcript?.dialogue(CALL_LIMITS.lines) ?? []).map(({ who, text, startMs }) => ({ who, text, at: connectedAt + startMs })));
     this.call = null;
     this.connectedAt = null;
     this.frontSpeaks = false;
@@ -449,7 +463,6 @@ export class CallBuddy implements BuddyCore {
   async permissionRequest(): Promise<string | null> {
     return null;
   }
-  async newConversation(): Promise<void> {}
   settingsChanged(): void {}
 }
 

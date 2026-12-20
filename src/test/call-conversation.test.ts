@@ -78,6 +78,16 @@ test("沒有做成和停掉的指令，也照實帶進去", async () => {
   assert.ok(lines.includes("front: 指令紀錄：「打開小畫家」。停掉了：已經停下來了。還沒有做任何一步。"), lines.join("\n"));
 });
 
+test("做到一半收到補充的指令只列一次，名稱有補充的內容", async () => {
+  const t = await inCall([...asks(500, "畫一個三角形", "a"), ...asks(4000, "改成圓形", "b")]);
+  t.reader.answer = async ({ words }) => (words === "改成圓形" ? { kind: "addition", to: 1, text: words } : { kind: "command", text: words });
+  t.agent.cancel = () => {}; // the old step needs some time to stop
+  await t.pass(7000);
+  t.buddy.click();
+  const commands = linesOf(await t.callAgain()).filter((line) => line.includes("指令紀錄"));
+  assert.deepEqual(commands, ["front: 指令紀錄：「畫一個三角形；改成圓形」。還在做。"]);
+});
+
 test("第三次通話還記得第一次", async () => {
   const t = await inCall(teacherSays(500, ["我們先看水果"]));
   await t.pass(5000);
@@ -203,4 +213,150 @@ test("真的通話程式用 router 的 `input` 帶對話；沒有對話時不送
     { type: "message", role: "assistant", content: [{ type: "output_text", text: "好。" }] },
   ]);
   assert.equal("input" in bodies[1], false);
+});
+
+// ---- 開新對話 ----
+
+test("選單的「開新對話」：結束通話、停掉做到一半和排隊的指令，下次通話是空的對話", async () => {
+  const t = await inCall([...asks(500, "畫一個三角形", "a"), ...asks(3500, "把音量調小", "b")]);
+  await t.pass(6500);
+  void t.buddy.newConversation();
+  assert.equal(t.call.endCalls, 1);
+  await t.pass(100);
+  assert.equal(t.agent.cancelCalls, 1);
+  assert.equal(t.agent.newConversationCalls, 1);
+  assert.deepEqual(t.agent.prompts, ["畫一個三角形"]);
+  assert.deepEqual({ ...t.view }, { state: "idle", bubble: "好，開始新的對話。" });
+  const next = await t.callAgain(asks(500, "打開小畫家", "c"));
+  assert.deepEqual(linesOf(next), []);
+  await t.pass(3000);
+  assert.equal(t.agent.prompts.at(-1), "打開小畫家");
+  assert.equal(t.reader.got.at(-1)!.commands, undefined); // the small model does not know the old 指令 either
+  assert.deepEqual(next.said, []); // and the 前台 hears nothing about them
+});
+
+test("不在通話中也可以從選單開新對話", async () => {
+  const t = await inCall(teacherSays(500, ["我們先看水果"]));
+  await t.pass(3000);
+  t.buddy.click();
+  await t.buddy.newConversation();
+  assert.equal(t.call.endCalls, 1);
+  assert.deepEqual(linesOf(await t.callAgain()), []);
+});
+
+test("說「開新對話」：派工來了才做", async () => {
+  for (const words of ["開新對話", "夥伴，請開一個新的對話。", "开新对话", "清除對話", "Start a new conversation."]) {
+    const t = await inCall([...teacherSays(500, [words]), ...delegation(9000, "a")]);
+    await t.pass(8900);
+    assert.equal(t.call.endCalls, 0, words);
+    assert.equal(t.agent.newConversationCalls, 0, words);
+  }
+  for (const words of ["開新對話", "夥伴，請開一個新的對話。", "开新对话", "清除對話", "Start a new conversation."]) {
+    const t = await inCall([...asks(500, words, "a"), ...teacherSays(6500, ["停"])]);
+    await t.pass(6000);
+    assert.equal(t.call.endCalls, 1, words);
+    assert.equal(t.agent.newConversationCalls, 1, words);
+    assert.deepEqual(t.agent.prompts, [], words);
+    assert.deepEqual(linesOf(await t.callAgain()), [], words);
+  }
+});
+
+test("講課說到「開新對話」的句子，是一般的指令，不會清掉對話", async () => {
+  const t = await inCall(asks(500, "打開新對話的說明", "a"));
+  await t.pass(5000);
+  assert.equal(t.call.endCalls, 0);
+  assert.deepEqual(t.agent.prompts, ["打開新對話的說明"]);
+});
+
+test("停得很慢的舊指令，它的結果不會進到新對話", async () => {
+  const t = await inCall(asks(500, "畫一個三角形", "a"));
+  await t.pass(4000);
+  // Claude Code ends the old prompt only later.
+  t.agent.cancel = () => void t.agent.cancelCalls++;
+  await t.buddy.newConversation();
+  const next = await t.callAgain();
+  t.agent.narrate("正在畫三角形");
+  await t.agent.reply("三角形畫好了。");
+  await t.pass(100);
+  assert.deepEqual(next.said, []);
+  assert.doesNotMatch(t.view.bubble!, /三角形/);
+  assert.equal(t.buddy.history()[0].error, "已取消");
+  t.buddy.click();
+  assert.deepEqual(linesOf(await t.callAgain()), []);
+});
+
+test("新的指令等 Claude Code 的新對話打開才做", async () => {
+  const t = await inCall();
+  let opened = () => {};
+  t.agent.newConversation = () => new Promise((resolve) => (opened = resolve));
+  void t.buddy.newConversation();
+  await t.callAgain(asks(500, "打開小畫家", "a"));
+  await t.pass(4000);
+  assert.deepEqual(t.agent.prompts, []);
+  opened();
+  await t.pass(100);
+  assert.deepEqual(t.agent.prompts, ["打開小畫家"]);
+});
+
+test("換頁還沒有結果時開新對話：舊的那句話不會變成新對話的指令", async () => {
+  const t = await inCall(asks(500, "下一頁", "a"));
+  let noShow = () => {};
+  t.slides.answer = () => new Promise((resolve) => (noShow = () => resolve(false)));
+  await t.pass(3000);
+  assert.deepEqual(t.slides.turns, ["next"]);
+  await t.buddy.newConversation();
+  noShow();
+  await t.pass(1000);
+  assert.deepEqual(t.reader.got, []);
+  assert.deepEqual(t.agent.prompts, []);
+});
+
+test("連按兩次「開新對話」，只開一個新的 session", async () => {
+  const t = await inCall();
+  let opened = () => {};
+  let calls = 0;
+  t.agent.newConversation = () => (calls++, new Promise((resolve) => (opened = resolve)));
+  const both = [t.buddy.newConversation(), t.buddy.newConversation()];
+  await flush();
+  opened();
+  await Promise.all(both);
+  assert.equal(calls, 1);
+});
+
+test("Claude Code 打不開新對話：說明原因，之後的指令照樣做", async () => {
+  const t = await inCall(teacherSays(500, ["我們先看水果"]));
+  await t.pass(3000);
+  t.agent.newConversation = () => Promise.reject(new Error("壞了"));
+  await t.buddy.newConversation();
+  assert.deepEqual({ ...t.view }, { state: "error", bubble: "開新對話失敗：壞了" });
+  assert.deepEqual(linesOf(await t.callAgain(asks(500, "打開小畫家", "a"))), []);
+  await t.pass(4000);
+  assert.deepEqual(t.agent.prompts, ["打開小畫家"]);
+});
+
+test("Claude Code 還沒準備好時也能開新對話：等著的指令不做，也不多開一個 session", async () => {
+  const agent = new FakeAgent();
+  const f = makeCallFakes({ agent, call: { connectMs: 1700, script: asks(500, "畫一個三角形", "a") } });
+  const buddy = createBuddy(true, f.ports);
+  void buddy.start();
+  await flush();
+  buddy.click();
+  for (let i = 0; i < 60; i++) { f.clock.advance(100); await flush(); }
+  assert.equal(f.reader.got.length, 1);
+  await buddy.newConversation();
+  await agent.ready();
+  assert.equal(agent.newConversationCalls, 0);
+  assert.deepEqual(agent.prompts, []);
+});
+
+test("重新開啟夥伴就是空的對話，說過的話不在 buddy.log", async () => {
+  const t = await inCall(asks(500, "打開水果簡報", "a"));
+  await t.pass(4000);
+  await t.agent.reply("水果簡報打開了。");
+  t.buddy.click();
+  assert.equal(linesOf(await t.callAgain()).length, 2);
+  assert.doesNotMatch(t.logLines.join("\n"), /水果/);
+  const again = createBuddy(true, t.ports);
+  again.click();
+  assert.deepEqual(linesOf(t.calls.started.at(-1)!), []);
 });

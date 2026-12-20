@@ -12,9 +12,9 @@ interface Limits { lines: number; tokens: number }
  * What a new 通話 can take. OpenAI: 128 messages and 8,192 tokens together (VC-337). The router: 128 messages and 32,000
  * characters. The tokens are always the first to reach: 8,192 of them are at most 16,384 characters here.
  */
-const CALL_LIMITS: Limits = { lines: 128, tokens: 8192 };
+export const CALL_LIMITS: Limits = { lines: 128, tokens: 8192 };
 /** What the small model gets. 「剛剛那個」 is in the last lines, and a short text gives a fast answer. */
-const READER_LIMITS: Limits = { lines: 20, tokens: 1500 };
+export const READER_LIMITS: Limits = { lines: 20, tokens: 1500 };
 /** Nobody counts the tokens on this computer, so these are more than the real ones of common text. */
 const LINE_TOKENS = 10;
 const tokensOf = (character: string) => (character < "\u0080" ? 0.5 : 1.5 * character.length);
