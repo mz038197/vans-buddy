@@ -4,6 +4,14 @@
 
 Read `GLOSSARY.md` before you name a domain concept. Read `docs/adr/` before you change the architecture.
 
+## Test levels
+
+Run `npm ci` one time in a new worktree. The tests use fakes: no router, no OpenAI, no Chrome, no microphone.
+
+- **Ticket branch**: build, then run only the test files that the ticket changed or added, for example `npm run build && node --test dist/test/call-start.test.js`.
+- **Feature branch**: run `npm run typecheck` and `npm test` one time on your machine, before you push for the PR. Write the output of `npm test` to a file in the scratchpad, and read that file.
+- **Pull request**: the `Tests` workflow (`.github/workflows/tests.yml`) runs the same two commands on Windows with Node.js 24. It is the last check. It uses no secrets.
+
 ## Agent skills
 
 ### Issue tracker
