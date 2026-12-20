@@ -7,9 +7,9 @@ import { endedWell, type AnswerResult, type CallFacts, type JkData, type Lecture
 const CONNECT_SECONDS = 5;
 const E_RIGHT = 0.9; // 36 of 40
 const E_WRONG = 4; // of 40, the most that can still pass
-/** Vans accepted 2 seconds on 2026-12-20. It was 1.5. */
-const HALF_SECONDS = 2;
-const MOST_SECONDS = 2.5;
+/** Vans accepted 2.5 and 3 seconds on 2026-12-20. The ticket started with 1.5 and 2.5. */
+const HALF_SECONDS = 2.5;
+const MOST_SECONDS = 3;
 export const GOOD_SCORE = 4;
 const EXTRA_SECONDS = 60;
 const PLAYED_SECONDS = 550;

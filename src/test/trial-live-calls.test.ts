@@ -104,12 +104,12 @@ test("E：沒有說到的句子，在最後再問一次", async () => {
 });
 
 test("E：「停」聽錯就不合格；慢的回答讓 F 不合格", async () => {
-  const s = setup({ mishear: (t) => t.replace("停。", "聽。"), answerMs: 2800 });
+  const s = setup({ mishear: (t) => t.replace("停。", "聽。"), answerMs: 3300 });
   const parts = { "1": (await read(s, 0)).d, "2": (await read(s, 1)).d };
   const r = s.verdict("E", parts);
   assert.equal(r.pass, false);
   assert.match(r.why!, /停/);
-  assert.match(s.verdict("FG", { "1": { ...parts["1"], score: 5 } }).why!, /慢於 2 秒.*慢於 2\.5 秒/);
+  assert.match(s.verdict("FG", { "1": { ...parts["1"], score: 5 } }).why!, /慢於 2\.5 秒.*慢於 3 秒/);
   s.clean();
 });
 

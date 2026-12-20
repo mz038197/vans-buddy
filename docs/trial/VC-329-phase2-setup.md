@@ -137,7 +137,9 @@ OpenAI 說，花費的計算會晚一點。所以它的硬上限可能超過一�
 ## 做完以後：關掉
 
 1. 在 Portal 打開測試課堂的「模型設定」。把「即時對話（Live）」裡的 `openai@gpt-live-1.2` 拿掉，按「儲存」。
-2. 打開 <https://platform.openai.com/api-keys>。把 `vans-buddy-live-trial` 停用或刪掉。
-3. 在 Fly 的 Secrets 刪掉 `OPENAI_LIVE_API_KEY`。**router 又會重新啟動**，所以選沒有課的時間。這一步可以晚一點做，因為 key 已經停用了。
+2. 選沒有課的時間，因為下一步會讓 **router 重新啟動**。
+3. 在 Fly 的 Secrets 刪掉 `OPENAI_LIVE_API_KEY`。只刪 Fly 的這個值。
+
+**不要在 OpenAI 停用或刪掉那把 key**。你用的是自己原有的 key，別的地方可能還在用。
 
 **怎樣算做好**：在試用視窗做任何一項，它都會說這個課堂還沒有打開「即時對話」。
