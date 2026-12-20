@@ -1,9 +1,9 @@
 // 反問 and 確認點 of the 新版 (ADR 0007, 0008): the 前台 reads a question aloud, and the teacher answers with a 派工.
 // The words of the teacher are never enough without a 派工: the microphone is open, so a 「好」 for a student is heard too.
 import type { BuddyPorts } from "./ports";
-import { NEXT_PAGE, plain, PREVIOUS_PAGE } from "./fixed-phrases";
+import { NEXT_PAGE, PREVIOUS_PAGE } from "./fixed-phrases";
 import { isLongEnough, isReading, isWholeReading } from "./read-aloud";
-import { classifyAnswer, NOT_CLEAR, type TeacherAnswer, type TeacherQuestion, type Verdict } from "./teacher-question";
+import { classifyAnswer, isPlainYes, NOT_CLEAR, type TeacherAnswer, type TeacherQuestion, type Verdict } from "./teacher-question";
 import { TEXT } from "./text";
 import type { TeacherSentence, Transcript } from "./transcript";
 
@@ -20,10 +20,8 @@ const BELONGS_MS = 5000;
 const MAX_SILENT_ASKS = 3;
 /** The same, when the teacher said other words before the answer. A lecture has such words all the time. */
 const MAX_UNSURE_ASKS = 3;
-/** After those, the 夥伴 asks again only when the teacher was quiet for this time before the answer: then it is not the lecture. */
+/** After those, the 夥伴 asks a permission request again only when the teacher was quiet for this time before the answer: then it is not the lecture. */
 const QUIET_BEFORE_MS = 5000;
-/** Only a yes, and no condition. 「好」 two times is still one answer. */
-const ONLY_YES = /^(?:好[的啊]?|可以|對|嗯|ok|okay|yes|sure)+$/;
 
 /** The connected 通話, for the questions and the 待回報. All its times count from its start, as in the events. */
 export interface QuestionCall {
@@ -59,7 +57,7 @@ export interface CallQuestion<Source> {
 /**
  * Words of a 派工 that came while `question` was open. `heard`: the teacher said them after the question was read aloud.
  * `before`: what the teacher said before the answer, and the question was not read again after it. It can be a condition, or the lecture.
- * `others`: the words of the earlier 派工. `noCommand`: the small model did not make a 指令 of it.
+ * `others`: the earlier 派工. `noCommand`: the small model did not make a 指令 of it. `judged`: what the judge read in it, for a permission request.
  */
 export interface PossibleAnswer<Source> {
   readonly question: CallQuestion<Source>;
@@ -68,6 +66,7 @@ export interface PossibleAnswer<Source> {
   readonly before: TeacherSentence[];
   readonly others: PossibleAnswer<Source>[];
   noCommand?: true;
+  judged?: { words: string; verdict: Promise<Verdict> };
 }
 
 /** How often the 夥伴 asked the open question in this 通話. `unsure`: how often because of other words before the answer. `firstMs` and `lastMs`: when. `opening`: only the start of the 通話 had it. */
@@ -195,8 +194,8 @@ export class CallQuestions<Source> {
   }
 
   /**
-   * All that the teacher said before `toMs`, since the 前台 got the question. Only a reading of the whole question clears
-   * what came before that reading: then the teacher answers again. Other words of the 前台 clear nothing.
+   * What the teacher said before `toMs`, since the 前台 got the question, without page turns. Only a reading of the whole
+   * question clears what ended before that reading: then the teacher answers again. Other words of the 前台 clear nothing.
    */
   private saidBefore(toMs: number): TeacherSentence[] {
     const { call, asked, current } = this;
@@ -208,10 +207,11 @@ export class CallQuestions<Source> {
       if (isWholeReading(current.question, current.text, f.text)) fromMs = f.startMs;
       else if (i > 0 && isWholeReading(current.question, current.text, front[i - 1].text + f.text)) fromMs = front[i - 1].startMs;
     });
-    // An unclear sentence can be the echo of the question. But a 「不要」 in it counts.
+    // An unclear sentence can be an echo. It counts only with a 「不要」 that is not from the question.
+    const noInQuestion = classifyAnswer(current.text) === "disagree";
     return call.transcript
       .between(fromMs, toMs)
-      .filter((s) => s.text && (!s.unclear || classifyAnswer(s.text) === "disagree") && !s.says(NEXT_PAGE) && !s.says(PREVIOUS_PAGE));
+      .filter((s) => s.text && (!s.unclear || (!noInQuestion && classifyAnswer(s.text) === "disagree")) && !s.says(NEXT_PAGE) && !s.says(PREVIOUS_PAGE));
   }
 
   /** The small model says that it is an answer. `words`: exactly as heard. `source`: the 派工 of the answer. */
@@ -219,33 +219,37 @@ export class CallQuestions<Source> {
     const { question: to, others } = one;
     one.noCommand = true;
     if (to !== this.current) return;
+    if (to.readBy === "judge") one.judged = { words, verdict: this.judge(to.question, words) };
     if (!one.heard) return this.askAgain(source);
-    // The small model reads the 派工 in their order. So the earlier ones that did not come back here are a 指令, and no condition.
-    const commands = others.flatMap(({ noCommand, sentence }) => (noCommand || !sentence ? [] : [sentence]));
-    const said = one.before.filter((s) => !ONLY_YES.test(plain(s.text)) && !commands.some((c) => c.startMs <= s.endMs && s.startMs <= c.endMs));
-    const before = said.map((s) => s.text);
-    const quietMs = (one.sentence?.startMs ?? 0) - (said.at(-1)?.endMs ?? -Infinity);
-    const extra = before.length ? { before } : {};
-    if (to.kind === "ask_back") return to.end({ kind: "reply", text: words, ...extra });
-    if (to.readBy === "brain") {
-      // A 「不要」 before the answer makes it unclear. After some times, the 大腦 gets all the words and reads them itself.
-      if (before.some((text) => classifyAnswer(text) === "disagree") && this.mayAskOver(quietMs)) return this.askAgain(source);
+    const said = one.before.filter((s) => !isPlainYes(s.text));
+    if (!one.judged) {
+      // The small model reads the 派工 in their order. So the earlier ones that did not come back here are a 指令. With a 「不要」, it can be wrong.
+      const commands = others.flatMap(({ noCommand, sentence }) => (noCommand || !sentence ? [] : [sentence]));
+      const before = said.map((s) => s.text).filter((text, i) => classifyAnswer(text) === "disagree" || !commands.some((c) => c.startMs <= said[i].endMs && said[i].startMs <= c.endMs));
+      const extra = before.length ? { before } : {};
+      if (to.kind === "ask_back") return to.end({ kind: "reply", text: words, ...extra });
+      // A 「不要」 before the answer to a 確認點 makes it unclear. After some times, the 大腦 gets all the words and reads them itself.
+      if (before.some((text) => classifyAnswer(text) === "disagree") && this.mayAskOver()) return this.askAgain(source);
       return to.end({ kind: "confirm_reply", text: words, ...extra });
     }
     const mine = (this.judging = {});
-    const verdict = await this.judge(to.question, words);
+    const verdict = await one.judged.verdict;
+    // An earlier 同意 is no condition. Each other sentence can be one, also when it is a 指令.
+    const agreed = new Set<string>();
+    if (verdict === "agree") for (const { judged } of others) if (judged && (await judged.verdict) === "agree") agreed.add(judged.words);
     if (mine !== this.judging) return;
     this.judging = null;
     if (verdict === "agree") {
-      // The tool is allowed or not, with no place for a condition. So 同意 counts only when nothing came before it.
+      // The tool is allowed or not, with no place for a condition. So 同意 counts only when no other words came before it.
+      const before = said.filter((s) => !agreed.has(s.text));
       if (!before.length) to.end({ kind: "agree" });
-      else if (this.mayAskOver(quietMs)) this.askAgain(source);
+      else if (this.mayAskOver(one.sentence!.startMs - before.at(-1)!.endMs)) this.askAgain(source);
     } else if (verdict === "disagree") to.end({ kind: "disagree", reason: "said" });
     else this.askAgain(source);
   }
 
-  /** Counts one more time that the 夥伴 asks because of other words before the answer. False: it was too often, and the teacher still talks. */
-  private mayAskOver(quietMs: number): boolean {
+  /** Counts one more time that the 夥伴 asks because of other words before the answer. False: it was too often, and the teacher was not quiet for long enough. */
+  private mayAskOver(quietMs = 0): boolean {
     return this.asked === null || ++this.asked.unsure <= MAX_UNSURE_ASKS || quietMs >= QUIET_BEFORE_MS;
   }
 

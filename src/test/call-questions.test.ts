@@ -290,10 +290,19 @@ test("小模型讀不到條件，再念完以前就說「好」：條件還在",
   assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "好", before: ["只刪第一份"] });
 });
 
-test("問題還在念時說的指令不是條件", async () => {
-  const t = await atWork([...PERMISSION_READ, ...says(8000, "把音量調小", "b"), ...says(12_500, "好", "c")], { verdict: "agree" });
+test("問題還在念時說的指令：大腦的回答沒有它；權限開關多問一次", async () => {
+  const brain = await atWork([...READ, ...says(6500, "把音量調小", "b"), ...says(11_500, "好", "c")]);
+  slowly(brain, 2500);
+  const reply = brain.ask();
+  await brain.pass(13_000);
+  assert.deepEqual(reply.answer, { kind: "confirm_reply", text: "好" });
+
+  const t = await atWork([...PERMISSION_READ, ...says(8000, "把音量調小", "b"), ...says(12_500, "好", "c"), ...frontSays(19_000, `關於把舊報告刪掉，${PERMISSION}`), ...says(26_000, "好", "d")], { verdict: "agree" });
   slowly(t, 2500);
   const asked = t.askPermission();
+  await t.pass(14_000);
+  assert.equal(asked.option, undefined);
+  assert.equal(t.call.said.at(-1)!.text, PERMISSION_AGAIN);
   await t.pass(14_000);
   assert.equal(asked.option, "yes");
 });
@@ -331,6 +340,99 @@ test("講課時再問了 3 次以後：老師停一下再清楚地回答，會�
     await t.pass(14_000);
     assert.equal(asked.option, "yes", String(laterMs));
   }
+});
+
+// ---- 清楚的回答一定能通過，條件一定擋得住 (VC-334) ----
+
+/** Both kinds of question, with the words that the 前台 reads. `passed`: the 同意 of the teacher arrived. */
+const KINDS = [
+  { name: "permission", whole: `關於把舊報告刪掉，${PERMISSION}`, other: "現在不能執行指令，這一次要不要讓我先用一下？" },
+  { name: "brain", whole: `關於把舊報告刪掉，${QUESTION}`, other: "那些以前的舊檔案，我現在可以清掉了嗎？" },
+] as const;
+async function askKind(name: "permission" | "brain", script: TimedEvent[]) {
+  const t = await atWork(script);
+  t.reader.answer = async ({ words }) => (words.startsWith("把") ? { kind: "command", text: words } : { kind: "answer" });
+  const permission = name === "permission" ? t.askPermission() : null;
+  const brain = name === "brain" ? t.ask() : null;
+  const passed = () => (permission ? permission.option === "yes" : brain!.answer?.kind === "confirm_reply");
+  return { ...t, permission, brain, passed };
+}
+
+test("照原文念完，老師清楚同意：第一次就通過", async () => {
+  for (const { name, whole } of KINDS)
+    for (const yes of ["同意", "沒問題，允許", "Yes, go ahead"]) {
+      const t = await askKind(name, [...frontSays(5000, whole), ...says(12_000, yes, "b")]);
+      await t.pass(14_000);
+      assert.equal(t.passed(), true, `${name} ${yes}`);
+    }
+});
+
+test("前台用別的話或英文念：老師清楚同意，最晚第二次通過", async () => {
+  for (const { name, other } of KINDS)
+    for (const read of [other, "May I run this command one time for the old reports now?"])
+      for (const yes of ["同意", "沒問題，同意", "Yes, go ahead"]) {
+        const t = await askKind(name, [...frontSays(5000, read), ...says(15_000, yes, "b"), ...frontSays(20_000, read), ...says(30_000, yes, "c")]);
+        await t.pass(32_000);
+        assert.equal(t.passed(), true, `${name} ${read} ${yes}`);
+      }
+});
+
+test("先說講課的話再同意：權限開關再問一次，完整念完以後的同意有效；大腦一次就收到全部的話", async () => {
+  for (const { name, whole } of KINDS) {
+    const t = await askKind(name, [...frontSays(5000, whole), ...teacherSays(11_500, ["同學看這裡"]), ...says(13_500, "同意", "b"), ...frontSays(18_000, `我沒聽清楚。${whole}`), ...says(25_500, "同意", "c")]);
+    await t.pass(13_500);
+    if (t.brain) assert.deepEqual(t.brain.answer, { kind: "confirm_reply", text: "同意", before: ["同學看這裡"] });
+    else assert.equal(t.passed(), false);
+    await t.pass(11_000);
+    assert.equal(t.passed(), true, name);
+  }
+});
+
+test("條件以後的「好」：沒有完整再念一次，就不會單獨通過", async () => {
+  const condition = [teacherSays(11_500, ["只允許讀檔案"]), says(11_500, "只允許讀檔案", "b")];
+  for (const { name, whole, other } of KINDS)
+    for (const first of condition) {
+      const t = await askKind(name, [...frontSays(5000, whole), ...first, ...says(15_000, "好", "c"), ...frontSays(20_000, other), ...says(27_000, "好", "d")]);
+      await t.pass(28_000);
+      if (t.permission) assert.equal(t.permission.option, undefined);
+      else assert.ok(JSON.stringify(t.brain!.answer).includes("只允許讀檔案"));
+    }
+});
+
+test("回音有簡體字，而且問題自己有「不要」：不算老師說的", async () => {
+  const echo = (startMs: number, text: string, heard: string): TimedEvent[] => {
+    const endMs = startMs + text.length * 150;
+    return [...frontSays(startMs, text), { at: endMs + 300, event: { type: "words", who: "teacher", text: heard, startMs, endMs } }];
+  };
+  const t = await atWork([...echo(5000, "關於把舊報告刪掉，要不要刪除舊報告？", "關於把舊報告删掉，要不要删除舊報告？"), ...says(12_000, "好", "b")]);
+  const asked = t.ask("要不要刪除舊報告？");
+  await t.pass(12_000);
+  assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "好" });
+});
+
+test("小模型把條件當成指令：權限開關不會因為後面的「好」通過；大腦的問題，說「不要」的會再問", async () => {
+  for (const first of ["只允許讀檔案", "不要執行"]) {
+    const t = await atWork([...PERMISSION_READ, ...says(11_500, first, "b"), ...says(15_500, "好", "c")], { verdict: "agree" });
+    t.reader.answer = async ({ words }) => (words === "好" ? { kind: "answer" } : { kind: "command", text: words });
+    const asked = t.askPermission();
+    await t.pass(15_000);
+    assert.equal(asked.option, undefined, first);
+  }
+  const t = await atWork([...READ, ...says(9000, "不要刪除", "b"), ...says(13_000, "好", "c")]);
+  t.reader.answer = async ({ words }) => (words === "好" ? { kind: "answer" } : { kind: "command", text: words });
+  const asked = t.ask();
+  await t.pass(13_000);
+  assert.equal(asked.answer, undefined);
+  assert.equal(t.call.said.at(-1)!.text, NOT_CLEAR);
+});
+
+test("大腦的問題用別的話念，前面有一句「不要講話」：再問 3 次以後，大腦收到全部的話", async () => {
+  const other = KINDS[1].other;
+  const rounds = [25, 40, 55, 70, 85].flatMap((s) => [...says(s * 1000, "好", `w${s}`), ...frontSays(s * 1000 + 5000, other)]);
+  const t = await atWork([...frontSays(5000, other), ...says(12_000, "好", "a1"), ...frontSays(16_000, other), ...teacherSays(19_700, ["不要講話"]), ...rounds]);
+  const asked = t.ask();
+  await t.pass(90_000);
+  assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "好", before: ["不要講話"] });
 });
 
 // ---- 權限開關 ----

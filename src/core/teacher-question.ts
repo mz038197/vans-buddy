@@ -1,4 +1,5 @@
 // 確認點 and 反問: what Claude Code asks the teacher through ask_teacher, and how a spoken answer is read.
+import { plain } from "./fixed-phrases";
 import { stripSpoken as strip } from "./spoken";
 
 /**
@@ -20,7 +21,7 @@ export type TeacherAnswer =
   | ({ kind: "reply"; text: string } & SaidBefore)
   /** The words of an answer to a 確認點, as heard. Claude Code judges them. */
   | ({ kind: "confirm_reply"; text: string } & SaidBefore);
-/** In a 通話: what the teacher said between the question and the answer, oldest first. It can be a condition, or words for the students. */
+/** In a 通話: what the teacher said before the answer, since the 夥伴 asked, oldest first. It can be a condition, or words for the students. */
 interface SaidBefore { before?: string[] }
 
 /** No answer in this time means 不同意. */
@@ -51,9 +52,13 @@ export function classifyAnswer(text: string): Verdict {
   return "unclear";
 }
 
+/** Only a short yes, and no condition. 「好」 two times is still one answer. */
+const PLAIN_YES = /^(?:好[的啊]?|可以|對|嗯|ok|okay|yes|sure)+$/;
+export const isPlainYes = (text: string): boolean => PLAIN_YES.test(plain(text));
+
 const saidBefore = ({ before }: SaidBefore) =>
   before?.length
-    ? `聽到問題以後、回答以前，老師還說了：${before.map((text) => `「${text}」`).join("")}。` +
+    ? `夥伴開始問以後、老師回答以前，老師還說了：${before.map((text) => `「${text}」`).join("")}。` +
       "這些話可能是回答的條件，也可能是對學生說的。是條件就照著做。這些話不能當作同意。不確定時，再用 ask_teacher 問一次。"
     : "";
 
