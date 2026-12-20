@@ -1,11 +1,12 @@
 // The 對話: what the teacher and the 前台 said, and the 指令, over all 通話 until 開新對話 or the end of the 夥伴.
 // Memory only: nothing here goes to a file or to buddy.log (ADR 0008).
 import type { CommandEnd, OpenCommand } from "./call-commands";
-import { forFront } from "./front";
+import { endForFront } from "./front";
 import type { DialogueLine } from "./ports";
+import { fixed, type Output } from "./privacy";
 
-/** A line of the 對話, with the time when somebody said it or when the 指令 ended. */
-interface Line extends DialogueLine { at: number; command?: true }
+/** A line of the 對話, with the time when somebody said it or when the 指令 ended. `hidden`: the text of a 指令 in 隱私模式. */
+interface Line extends DialogueLine { at: number; hidden?: string }
 interface Limits { lines: number; tokens: number }
 
 /**
@@ -30,21 +31,20 @@ export class Conversation {
 
   /** A 指令 ended, also one that ended without a 通話. `goal`: what the teacher wanted, in clear words. */
   ended(goal: string, end: CommandEnd, at: number): void {
-    const how = (end.ok ? forFront.result : end.stopped ? forFront.stopped : forFront.failure)(end.text);
-    this.keep([{ who: "front", text: commandLine(goal, how), at, command: true }]);
+    this.keep([{ ...commandLine(goal, endForFront(end)), at }]);
   }
 
-  /** The newest lines that a new 通話 can take, oldest first. `open`: the 指令 that did not end yet. `opening`: what the 通話 gets after them. */
-  forCall(open: OpenCommand[], opening?: string): DialogueLine[] {
-    const last = open.map(({ goal, running }): DialogueLine => ({ who: "front", text: commandLine(goal, running ? "還在做。" : "還在排隊。") }));
+  /** The newest lines that a new 通話 can take, oldest first. `open`: the 指令 that did not end yet. `opening`: what the 通話 gets after them. In `privacyMode`, the lines of the 指令 tell only how they ended. */
+  forCall(open: OpenCommand[], opening: string | undefined, privacyMode: boolean): DialogueLine[] {
+    const last = open.map(({ goal, running }) => commandLine(goal, fixed(running ? "還在做。" : "還在排隊。")));
     const { lines, tokens } = CALL_LIMITS;
     const left = opening === undefined ? CALL_LIMITS : { lines: lines - 1, tokens: tokens - count(opening) - LINE_TOKENS };
-    return newest([...this.lines, ...last], left);
+    return newest([...this.lines, ...last].map(({ who, text, hidden }) => ({ who, text: privacyMode ? (hidden ?? text) : text })), left);
   }
 
   /** The newest lines for the small model. `now`: what both sides said in this 通話. It gets the 指令 in DispatchWords.commands. */
   forReader(now: DialogueLine[]): DialogueLine[] {
-    return newest([...this.lines.filter((line) => !line.command), ...now], READER_LIMITS);
+    return newest([...this.lines.filter((line) => line.hidden === undefined), ...now], READER_LIMITS);
   }
 
   private keep(lines: Line[]) {
@@ -53,7 +53,7 @@ export class Conversation {
   }
 }
 
-const commandLine = (goal: string, how: string) => `指令紀錄：「${goal}」。${how}`;
+const commandLine = (goal: string, how: Output) => ({ who: "front" as const, text: `指令紀錄：「${goal}」。${how.full}`, hidden: `指令紀錄：${how.hidden ?? ""}` });
 
 /** The newest lines within the limits. One line takes at most a quarter of the tokens, so a long one does not push out all the others. */
 function newest(lines: DialogueLine[], limits: Limits): DialogueLine[] {

@@ -2,8 +2,9 @@
 // The questions that wait are in call-questions.ts. They always go first.
 import type { CommandEnd } from "./call-commands";
 import type { QuestionCall } from "./call-questions";
-import { forFront } from "./front";
+import { endForFront, forFront } from "./front";
 import type { Clock } from "./ports";
+import { ofEnd, type Output, shown } from "./privacy";
 import { readingEnd } from "./read-aloud";
 import { TEXT } from "./text";
 import { wordsOf } from "./transcript";
@@ -23,11 +24,13 @@ const SHORT_SENTENCE = 12;
 
 export interface ReportEvents<Source> {
   /** Let the 前台 read it aloud. `source`: the 派工 of its 指令, in an earlier 通話. */
-  onSay(source: Source, text: string): void;
+  onSay(source: Source, text: Output): void;
   /** The 前台 read one to its end. */
   onRead(): void;
   /** Something goes first now, for example a question that the 前台 did not read yet. */
   mustWait(): boolean;
+  /** 隱私模式 is on now. */
+  privacyMode(): boolean;
 }
 
 interface Report<Source> {
@@ -35,24 +38,37 @@ interface Report<Source> {
   /** The result itself. */
   readonly full: string;
   /** The whole text, for the bubble. */
-  readonly text: string;
-  /** What the 前台 reads, and the same without the name of the 指令. */
-  readonly aloud: string;
+  readonly text: Output;
+  /** What the 前台 gets to read. */
+  readonly aloud: Output;
+  /** The same without the name of the 指令. */
   readonly core: string;
+  /** What it says in 隱私模式. */
+  readonly hidden: Words[];
   /** What the 前台 of this 通話 got, or null. */
   given: Given | null;
   /** The 夥伴 does not give it to the 前台 (again) in this 通話. */
   said: boolean;
 }
-/** `fromMs`: when. `enough`: this many words are enough when they are not the words of the text. Infinity: only the text counts. */
-interface Given { fromMs: number; text: string; core: string; enough: number }
+interface Words { text: string; core: string }
+/** The 前台 must read one of `texts`. `enough`: this many words are enough when they are not the words of the text. Infinity: only the text counts. */
+interface Reading { texts: Words[]; enough: number }
+/** `fromMs`: when. */
+interface Given extends Reading { fromMs: number }
+
+const words = (text: string): Words => ({ text, core: text });
+/** The one word of 隱私模式, in each 夥伴語言 (see the instructions of the 前台). */
+const DONE = [words(TEXT.privateDone), words("done")];
+const FAILED = [words(TEXT.privateFailed), words("failed")];
+/** 「做好了」 is enough for 「完成」. A 「好」 is not: it can be the answer to a 派工. */
+const HIDDEN_ENOUGH = 2;
 
 export class WaitingReports<Source> {
   /** Oldest first. During a 通話, also the results that the 前台 got but did not say yet. */
   private waiting: Report<Source>[] = [];
   private call: QuestionCall | null = null;
   /** The results that the next 通話 starts with. */
-  private opened: Report<Source>[] = [];
+  private opened: { report: Report<Source>; reading: Reading }[] = [];
   /** Until where the words of the 前台 belong to a result that is read: the word, and the end of its sentence. */
   private read = { wordMs: -Infinity, sentenceMs: -Infinity };
   private timer: unknown = null;
@@ -63,39 +79,43 @@ export class WaitingReports<Source> {
     return this.waiting.length;
   }
   /** The newest one, for the bubble. */
-  get newest(): string | null {
+  get newest(): Output | null {
     return this.waiting.at(-1)?.text ?? null;
   }
 
   /** A 指令 ended. In a connected 通話, the 前台 gets the result at the same time. `about`: the 指令, in the words of the teacher. `later`: a 聽寫 goes on, so it gets the result at told(). */
   add(source: Source, about: string, end: CommandEnd, later = false): void {
+    const named = (text: string): CommandEnd => ({ ...end, text: TEXT.questionAbout(about, text) });
     const letters = [...end.text];
     const core = letters.length > READ_LETTERS ? `${letters.slice(0, READ_LETTERS).join("")}…` : end.text;
-    const how = end.ok ? forFront.result : forFront.failure;
-    const given = later ? null : this.call && { fromMs: this.call.now(), text: end.text, core: end.text, enough: enoughFor(end.text) };
-    this.waiting.push({ source, full: end.text, text: TEXT.questionAbout(about, end.text), aloud: how(TEXT.questionAbout(about, core)), core, given, said: this.call !== null });
+    const hidden = end.ok ? DONE : FAILED;
+    this.waiting.push({ source, full: end.text, text: ofEnd(named(end.text)), aloud: endForFront(named(core)), core, hidden, given: null, said: this.call !== null });
+    if (!later) this.told(source);
   }
 
-  /** The 聽寫 is over, and the 前台 gets the result of `source` now. Its words before this were about something else. */
+  /** The 前台 gets the result of `source` now. Its words before this were about something else. */
   told(source: Source): void {
     const { call } = this;
     if (!call) return;
     for (const report of this.waiting)
-      if (report.source === source && !report.given) report.given = { fromMs: call.now(), text: report.full, core: report.full, enough: enoughFor(report.full) };
+      if (report.source === source && !report.given) report.given = { fromMs: call.now(), ...this.reading(report, words(report.full), enoughFor(report.full)) };
   }
 
   /** What the 前台 of a new 通話 reads first, or undefined when nothing waits. `question`: the open one. */
   opening(question: string | null): string | undefined {
-    this.opened = this.waiting.slice(0, OPENING_REPORTS);
-    const all = [...(question === null ? [] : [forFront.question([...question].slice(0, QUESTION_LETTERS).join(""))]), ...this.opened.map((r) => r.aloud)];
+    const privacyMode = this.events.privacyMode();
+    // 「完成」 can be a part of the question too. So then the 前台 gets the results one by one, after the question.
+    const first = privacyMode && question !== null ? [] : this.waiting.slice(0, OPENING_REPORTS);
+    // Only the full text counts: half of it can be a reading that stopped.
+    this.opened = first.map((report) => ({ report, reading: { ...this.reading(report, { text: report.aloud.full, core: report.core }, Infinity), enough: Infinity } }));
+    const all = [...(question === null ? [] : [forFront.question([...question].slice(0, QUESTION_LETTERS).join(""))]), ...first.flatMap((r) => shown(r.aloud, privacyMode) ?? [])];
     return all.length ? forFront.waiting(all) : undefined;
   }
 
   connected(call: QuestionCall): void {
     this.call = call;
     this.read = { wordMs: -Infinity, sentenceMs: -Infinity };
-    // Only the full text counts now: half of it can be a reading that stopped.
-    for (const report of this.opened) report.given = { fromMs: 0, text: report.aloud, core: report.core, enough: Infinity };
+    for (const { report, reading } of this.opened) report.given = { fromMs: 0, ...reading };
     this.wait();
   }
 
@@ -137,10 +157,15 @@ export class WaitingReports<Source> {
     if (!call || !next) return;
     if (!call.frontSpeaks() && !this.events.mustWait()) {
       next.said = true;
-      next.given = { fromMs: call.now(), text: next.aloud, core: next.core, enough: half(next.aloud) };
+      next.given = { fromMs: call.now(), ...this.reading(next, { text: next.aloud.full, core: next.core }, half(next.aloud.full)) };
       this.events.onSay(next.source, next.aloud);
     }
     this.wait();
+  }
+
+  /** What the 前台 must read when it gets `report` now. `text` and `enough` are for when 隱私模式 is off. */
+  private reading(report: Report<Source>, text: Words, enough: number): Reading {
+    return this.events.privacyMode() ? { texts: report.hidden, enough: HIDDEN_ENOUGH } : { texts: [text], enough };
   }
 
   /** Take out what the 前台 read to its end. It reads in their order, so each one needs words after the one before it. */
@@ -155,11 +180,12 @@ export class WaitingReports<Source> {
     }
   }
 
-  private isRead({ fromMs, text, core, enough }: Given, { transcript, frontSpeaks }: QuestionCall, toMs: number): boolean {
-    const words = transcript.frontWords(fromMs, toMs).filter((w) => w.at > this.read.wordMs);
-    const end = readingEnd(core, text, words.map((w) => w.word));
-    if (end !== null) {
-      const wordMs = words[end].at;
+  private isRead({ fromMs, texts, enough }: Given, { transcript, frontSpeaks }: QuestionCall, toMs: number): boolean {
+    const heard = transcript.frontWords(fromMs, toMs).filter((w) => w.at > this.read.wordMs);
+    const said = heard.map((w) => w.word);
+    const end = Math.min(...texts.map(({ text, core }) => readingEnd(core, text, said) ?? Infinity));
+    if (end !== Infinity) {
+      const wordMs = heard[end].at;
       const sentence = transcript.front(fromMs).find((s) => s.startMs <= wordMs && wordMs <= s.endMs);
       this.read = { wordMs, sentenceMs: sentence?.endMs ?? wordMs };
       return true;
