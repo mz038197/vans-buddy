@@ -81,6 +81,8 @@ export const TEXT = {
   callNotSetUp: "router 的通話功能還沒設定好，現在不能通話。",
   callRouterKeyRefused: "OpenAI 不接受 router 的金鑰，現在不能通話。",
   callUserLimit: "你這個月的通話分鐘數用完了，下個月才能再通話。",
+  /** The router ended the 通話, and did not say if the limit of the person or of the site was reached. */
+  callMinutesUsed: "這個月的通話分鐘數用完了，下個月才能再通話。",
   callSiteLimit: "全站這個月的通話分鐘數用完了，下個月才能再通話。",
   callTooOften: "請等一下再按",
   /** `code`: the code of OpenAI, for example insufficient_quota. */

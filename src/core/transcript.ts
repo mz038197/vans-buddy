@@ -9,6 +9,8 @@ type Words = Extract<CallEvent, { type: "words" }>;
 export interface TeacherSentence {
   /** What the teacher said, without the echo of the 前台. "" when all of it was echo. */
   text: string;
+  /** The same, without the few words at its ends that can be an echo or not. */
+  rest: string;
   startMs: number;
   endMs: number;
   /** No more words of it arrived for some time. */
@@ -99,6 +101,7 @@ export class Transcript {
     const { text, rest, unclear } = withoutEcho(words, front);
     return {
       text,
+      rest,
       startMs,
       endMs,
       complete: words.every((p) => p.settled),
@@ -151,8 +154,9 @@ function unitsOf(words: Piece[]): Unit[] {
  * Leave out the words that the 前台 said itself. The echo is before or after the words of the teacher, not inside them,
  * so a word that both sides use stays in the middle of a sentence.
  * `rest`: all of the possible echo is out. `text`: a few words that both sides use stay in, because the teacher can have
- * said them. They are an echo only when nothing else is left, when they are a short answer, when one match is
- * ECHO_WORDS long, or when they are more than half of the sentence.
+ * said them. They are an echo only when nothing else is left, when they are a short answer, or when one match is
+ * ECHO_WORDS long. When the 前台 said more than half of the words at almost the same time, also inside the sentence, it
+ * can be an echo with a wrong word. Then it is unclear too. The short answers at the ends do not count for this.
  */
 function withoutEcho(words: Piece[], front: FrontSentence[]): { text: string; rest: string; unclear: boolean } {
   const text = words.map((p) => p.text).join("");
@@ -163,22 +167,24 @@ function withoutEcho(words: Piece[], front: FrontSentence[]): { text: string; re
   // The same, but only the short answers at the two ends are out.
   let keepFrom = 0;
   let keepTo = to;
-  /** The length of each match that is not a short answer. */
-  const cuts: number[] = [];
+  let long = false;
+  let cuts = 0;
   const cut = (start: number, end: number) => {
-    if (!isShortAnswer(units.slice(start, end))) cuts.push(end - start);
-    else if (start === keepFrom) keepFrom = end;
+    if (!isShortAnswer(units.slice(start, end))) {
+      cuts++;
+      long ||= end - start >= ECHO_WORDS;
+    } else if (start === keepFrom) keepFrom = end;
     else if (end === keepTo) keepTo = start;
   };
   for (let left = -1; left !== to - from; ) {
     left = to - from;
     const now = units.slice(from, to);
-    if (isAllEcho(now, front)) return { text: "", rest: "", unclear: cuts.length > 0 || !isShortAnswer(now) };
+    if (isAllEcho(now, front)) return { text: "", rest: "", unclear: cuts > 0 || !isShortAnswer(now) };
     for (let n = left - 1; n > 0; n--) {
-      if (isEchoAtEnd(now.slice(0, n), front)) {
+      if (saidTogether(now.slice(0, n), front)) {
         cut(from, from + n);
         from += n;
-      } else if (isEchoAtEnd(now.slice(-n), front)) {
+      } else if (saidTogether(now.slice(-n), front)) {
         cut(to - n, to);
         to -= n;
       } else continue;
@@ -186,7 +192,8 @@ function withoutEcho(words: Piece[], front: FrontSentence[]): { text: string; re
     }
   }
   const rest = part(from, to);
-  const unclear = cuts.some((n) => n >= ECHO_WORDS) || cuts.reduce((sum, n) => sum + n, 0) * 2 > units.length;
+  const same = units.slice(keepFrom, keepTo).filter((u) => saidTogether([u], front));
+  const unclear = long || same.length * 2 > keepTo - keepFrom;
   return { text: unclear ? rest : part(keepFrom, keepTo), rest, unclear };
 }
 
@@ -198,7 +205,7 @@ const isAllEcho = (units: Unit[], front: FrontSentence[]) =>
   units.length > 0 && front.some((f) => units[0].at >= f.startMs && units[0].at <= f.endMs + ECHO_MS && joined(f.units).includes(joined(units)));
 
 /** Did the 前台 say these words at almost the same time? When the teacher uses them later, they are not an echo. */
-const isEchoAtEnd = (units: Unit[], front: FrontSentence[]) =>
+const saidTogether = (units: Unit[], front: FrontSentence[]) =>
   front.some(
     (f) => units[0].at >= f.startMs && f.units.some((u, i) => Math.abs(units[0].at - u.at) <= ECHO_DELAY_MS && units.every((own, n) => own.key === f.units[i + n]?.key)),
   );
