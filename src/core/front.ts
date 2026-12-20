@@ -30,13 +30,9 @@ Delegation policy:
 - 後台給你的其他話，照它的意思告訴老師。`;
 }
 
-/** One text for the 前台 has at most 500 tokens, and a Chinese character can be more than one token. */
-const MAX_CHARACTERS = 300;
-const short = (text: string) => [...text].slice(0, MAX_CHARACTERS).join("");
-
 /** What the 大腦 says, for the 前台. The first words tell the 前台 if the work is done (see the Delegation policy). */
 export const forFront = {
-  narration: (text: string) => short(`還在做：${text}`),
-  result: (text: string) => short(`結果：${text}`),
-  failure: (reason: string) => short(`沒有做成：${reason}`),
+  narration: (text: string) => `還在做：${text}`,
+  result: (text: string) => `結果：${text}`,
+  failure: (reason: string) => `沒有做成：${reason}`,
 };

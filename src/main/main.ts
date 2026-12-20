@@ -11,6 +11,7 @@ import { loggedAgent } from "./logged-agent";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
 import { aiWindowTools } from "./ai-window";
+import { wireCalls } from "./call-page";
 import { commandContext, wireBuddyMcp } from "./buddy-mcp-wiring";
 import { buddyGroupName, buddyTabTools } from "./buddy-tab";
 import { wireEarphoneKey } from "./earphone-key-ipc";
@@ -28,7 +29,6 @@ import { RouterAnswerJudge } from "./answer-judge";
 import { RouterDispatchReader } from "./dispatch-reader";
 import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog } from "./log";
-import { noCallYet } from "./no-call";
 import { PageVoice } from "./page-voice";
 import { clipboardPaste } from "./paste";
 import { listOpenWindows } from "./windows";
@@ -135,7 +135,7 @@ function start() {
       hideBubble: () => send("buddy:bubble", null),
       playCue: (cue) => send("buddy:cue", cue),
     },
-    call: noCallYet,
+    call: wireCalls({ apiKey: () => apiKeys.get(), clock, log }),
     dispatchReader: new RouterDispatchReader({ apiKey: () => apiKeys.get() }),
   };
   const buddy = createBuddy(newVersion, ports);
