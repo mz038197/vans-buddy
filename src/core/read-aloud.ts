@@ -6,6 +6,8 @@ const TEXT_SHARE = 0.8;
 const CORE_SHARE = 0.7;
 /** A reading came to the end only when it has one of the last words. */
 const LAST_WORDS = 3;
+/** So many words of a text one after the other are no chance. 「三角形」 can also be in other words of the 前台. */
+const WORDS_IN_A_ROW = 4;
 
 /** Is `said` the text? */
 export const isReading = (core: string, text: string, said: string): boolean => shareIn(text, said) >= TEXT_SHARE && shareIn(core, said) >= CORE_SHARE;
@@ -31,8 +33,14 @@ export function readingEnd(core: string, text: string, said: string[]): number |
   return null;
 }
 
-/** Are most words of `said` from the text? Then the 前台 reads it, and does not tell it in its own words. */
-export const isPartOf = (text: string, said: string): boolean => shareIn(said, text) >= 0.5;
+/** Did the 前台 say some words of the text, one after the other? */
+export function hasWordsOf(text: string, said: string[]): boolean {
+  const all = wordsOf(text);
+  const n = Math.min(WORDS_IN_A_ROW, all.length);
+  const row = (list: string[], i: number) => list.slice(i, i + n).join("|");
+  const rows = new Set(all.slice(0, all.length - n + 1).map((_, i) => row(all, i)));
+  return n > 0 && said.some((_, i) => i + n <= said.length && rows.has(row(said, i)));
+}
 
 /** How much of `text` is in `said`, in the same order: 0 to 1. */
 function shareIn(text: string, said: string): number {

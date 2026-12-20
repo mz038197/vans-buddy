@@ -253,8 +253,8 @@ test("老師叫前台停：這次通話不再念，下次再念", async () => {
 
 // ---- 通話中的結果 ----
 
-test("通話中的結果，前台念完以前就掛斷：變成待回報；念完的、用自己的話說完的不是", async () => {
-  for (const [script, waits] of [[[], true], [frontSays(5000, "三角形畫好了。"), false], [frontSays(5000, "好了，你要的圖已經在畫面上。"), false], [frontSays(5000, "好。"), true]] as const) {
+test("通話中的結果，前台念完以前就掛斷，或沒有說到結果的字：變成待回報；念完的不是", async () => {
+  for (const [script, waits] of [[[], true], [frontSays(5000, "三角形畫好了。"), false], [frontSays(5000, "三角形已經畫好了。"), false], [frontSays(5000, "好了，你要的圖已經在畫面上。"), true], [frontSays(5000, "好。"), true]] as const) {
     const t = await inCall([...asks(500, "畫一個三角形", "a"), ...script]);
     await t.pass(4000);
     await t.agent.reply("三角形畫好了。");
@@ -285,24 +285,49 @@ test("長的結果只念到一半：還是待回報，不管老師說「先這�
   assert.equal(await comesBack(LONG, frontSays(5000, LONG.slice(0, -6))), true, "only the end is missing");
 });
 
-test("長的結果說完了，再說「先這樣」：不再念，前台用自己的話說完也一樣", async () => {
-  for (const told of [LONG, "好了，檔案一共有三份，最新那份是五月的。"]) {
-    const endMs = 5000 + told.length * 150;
-    assert.equal(await comesBack(LONG, [...frontSays(5000, told), ...teacherSays(endMs + 1000, ["先這樣"])]), false, told);
-  }
-});
-
-test("前台用自己的話說到一半：老師插話、馬上掛斷，或還有下一句時，還是待回報", async () => {
-  const own = "好了，檔案一共有三份，最新那份是五月的。"; // 5000 to 8000
-  assert.equal(await comesBack(LONG, [...frontSays(5000, own), ...teacherSays(7500, ["先這樣"])]), true);
-  assert.equal(await comesBack(LONG, frontSays(5000, own), 4100), true);
-  assert.equal(await comesBack(LONG, [...frontSays(5000, own), ...frontSays(9000, "另外還有去年的兩份舊檔案。")], 5500), true);
+test("長的結果念完了，再說「先這樣」：不再念", async () => {
+  assert.equal(await comesBack(LONG, [...frontSays(5000, LONG), ...teacherSays(6000 + LONG.length * 150, ["先這樣"])]), false);
 });
 
 test("前台說的是別的事：不算說過結果", async () => {
   assert.equal(await comesBack("三角形畫好了。", frontSays(5000, "好的，我來處理。")), true);
   // It belongs to a newer 派工.
   assert.equal(await comesBack("三角形畫好了。", [...asks(5000, "把音量調小", "b"), ...frontSays(7500, "沒問題，音量這件事交給大腦。")]), true);
+});
+
+/** The 前台 says the same `script` in each 通話. In how many of the next 4 通話 does the result wait at the start, and how often does it ring? */
+async function timesBack(result: string, script: (startMs: number) => TimedEvent[]) {
+  const t = await inCall([...asks(500, "畫一個三角形", "a"), ...script(5000)]);
+  await t.pass(4000);
+  await t.agent.reply(result);
+  await t.pass(14_000);
+  let back = 0;
+  for (let i = 0; i < 4; i++) {
+    t.buddy.click();
+    if (openingOf(await t.callAgain(script(500))).includes(result)) back++;
+    await t.pass(14_000);
+  }
+  return { back, rings: t.cues().filter((c) => c === "cue:result").length };
+}
+
+test("前台用結果裡的話說了短的結果：只再念一次，之後不再回來，也不再響", async () => {
+  assert.deepEqual(await timesBack(LONG, (at) => frontSays(at, "我找到三個檔案，最新的是五月的成績。")), { back: 1, rings: 1 });
+});
+
+test("前台說的話裡沒有結果：結果一直留著", async () => {
+  for (const said of ["不好意思，請再說一次。", "我在聽，請說。", "好的，我來處理。", "好的，沒問題。"])
+    assert.deepEqual(await timesBack("三角形畫好了。", (at) => frontSays(at, said)), { back: 4, rings: 4 }, said);
+});
+
+test("每次都念到一半就被老師打斷：結果一直留著", async () => {
+  const said = LONG.slice(0, 16); // 2400 long
+  assert.deepEqual(await timesBack(LONG, (at) => [...frontSays(at, said), ...teacherSays(at + 1800, ["等一下"])]), { back: 4, rings: 4 });
+});
+
+test("念到最後幾個字以前被打斷：後面的「好，聽你的。」不算念完", async () => {
+  const cut = LONG.slice(0, -6);
+  const endMs = 5000 + cut.length * 150;
+  assert.equal(await comesBack(LONG, [...frontSays(5000, cut), ...teacherSays(endMs - 300, ["等一下"]), ...frontSays(endMs + 1500, "好，聽你的。")], 14_000), true);
 });
 
 // ---- 掛斷時還沒聽到的事 (VC-334) ----
