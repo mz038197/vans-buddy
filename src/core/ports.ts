@@ -164,7 +164,11 @@ export interface CallPort {
 export interface CallSetup {
   /** How the 前台 behaves, and the language that it speaks. */
   instructions: string;
+  /** The 對話 until now, oldest first. It is within the limits of the router and OpenAI. Missing or empty when there is none. */
+  history?: DialogueLine[];
 }
+/** One thing that the teacher or the 前台 said. */
+export interface DialogueLine { who: Speaker; text: string }
 
 /** What the teacher said for one 派工. */
 export interface DispatchWords {
