@@ -3,7 +3,7 @@
 import { stripSpoken } from "./spoken";
 
 /** The 逐字稿 can have simplified characters. Here are only the ones in the words of the rules. */
-const SIMPLIFIED: Record<string, string> = { 挂: "掛", 断: "斷", 这: "這", 样: "樣", 请: "請", 伙: "夥", 来: "來", 别: "別" };
+const SIMPLIFIED: Record<string, string> = { 挂: "掛", 断: "斷", 这: "這", 样: "樣", 请: "請", 伙: "夥", 来: "來", 别: "別", 页: "頁", 张: "張" };
 const SIMPLIFIED_CHARACTERS = new RegExp(`[${Object.keys(SIMPLIFIED).join("")}]`, "g");
 
 /** Make words ready to compare: no punctuation, no spaces, lower case, and one way to write each character. */
@@ -23,6 +23,9 @@ export function fixedPhrases(ways: string[]): FixedPhrases {
 
 /** 「先這樣」 and hang up need no 派工: the 夥伴 ends the 通話 when it sees the words. */
 export const HANG_UP = fixedPhrases(["掛斷", "先這樣", "hang up"]);
+/** The steps of a slide show. They need a 派工, because the teacher also says them in a lecture. */
+export const NEXT_PAGE = fixedPhrases(["下一頁", "下一張", "next page"]);
+export const PREVIOUS_PAGE = fixedPhrases(["上一頁", "上一張", "previous page"]);
 /** 「停」: the 大腦 stops the 指令 that it does now. It needs no 派工 either. */
 export const STOP = fixedPhrases([
   "停", "停止", "停下", "停下來", "停一下", "停掉", "中止", "取消", "算了", "不要做了", "別做了", "不用做了",
