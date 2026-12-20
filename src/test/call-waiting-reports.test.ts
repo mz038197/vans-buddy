@@ -330,6 +330,22 @@ test("念到最後幾個字以前被打斷：後面的「好，聽你的。」�
   assert.equal(await comesBack(LONG, [...frontSays(5000, cut), ...teacherSays(endMs - 300, ["等一下"]), ...frontSays(endMs + 1500, "好，聽你的。")], 14_000), true);
 });
 
+test("聽寫時通話斷了，問題又被「全部停止」取消：放開以後不響", async () => {
+  const t = await inCall();
+  await t.pass(4000);
+  t.buddy.wakeKeyDown();
+  await t.pass(1000);
+  t.ask();
+  await t.pass(500);
+  t.call.emit({ type: "ended", problem: "通話中斷了。" });
+  t.buddy.stopAll!();
+  await t.pass(500);
+  t.buddy.wakeKeyUp();
+  await t.buddy.recorded({ data: new Uint8Array(8000), mime: "audio/webm" });
+  await t.pass(5000);
+  assert.equal(t.cues().some((c) => c === "cue:question" || c === "cue:result"), false);
+});
+
 // ---- 掛斷時還沒聽到的事 (VC-334) ----
 
 test("結果還沒有念就掛斷：只響一聲結果的提示音；念完的不響", async () => {

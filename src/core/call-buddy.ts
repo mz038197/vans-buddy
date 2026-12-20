@@ -515,8 +515,10 @@ export class CallBuddy implements BuddyCore {
   private ring(cue?: Cue) {
     if (cue && this.cue !== "question") this.cue = cue;
     if (!this.cue || this.call || this.dictation.active) return;
-    this.ports.view.playCue(this.cue);
+    // What it was for can be over now, for example after 「全部停止」.
+    const now = this.cue === "question" && this.questions.open ? "question" : this.reports.count ? "result" : null;
     this.cue = null;
+    if (now) this.ports.view.playCue(now);
   }
 
   // ---- the look: it comes only from the 聽寫, the 通話 and the 大腦, never from what the 前台 says ----
