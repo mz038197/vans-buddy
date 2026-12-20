@@ -19,6 +19,8 @@ export interface FrontFaults {
   answerMs?: number;
   /** From the end of the sentence to the 派工. It can be longer than the program waits. */
   workMs?: number;
+  /** A second 派工 for the same sentence, so long after its end. */
+  againMs?: number;
   /** From the report of the program to the words of the result. The 「好」 comes before it. */
   resultMs?: number;
   /** A sound without any words or work, as when OpenAI did not take the sentence. `n`: how often it was read before. */
@@ -77,6 +79,7 @@ export class FakeFront {
     const rule = ruleOf(heard);
     if (rule !== "stop" && rule !== "hang-up" && rule !== "stop-video") this.say("好。");
     this.clock.setTimeout(() => this.work(), this.faults.workMs ?? Math.max(600, (this.faults.answerMs ?? 0) - 100));
+    if (this.faults.againMs) this.clock.setTimeout(() => this.work(), this.faults.againMs);
   }
 
   /** A lecture began. `cues`: the sentences for the 夥伴 in it. */

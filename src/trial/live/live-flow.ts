@@ -464,7 +464,7 @@ export class LiveFlow {
       await questions();
     }
     const result = judge("E", state);
-    return talk("2") || result.pass !== null ? result : { ...result, open: "時間不夠，第二次 20 句還沒有念，不算念錯" };
+    return talk("2") || result.pass !== null || this.money.state.locked ? result : { ...result, open: "時間不夠，第二次 20 句還沒有念，不算念錯" };
   }
 
   /** Run one part. A setting that is missing shows up here at the latest; then Vans repairs it and the part starts again. */

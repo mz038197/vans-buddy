@@ -81,6 +81,8 @@ export class Work {
     const { words, turn } = call.talk.wordsOfWork(at, this.takenUntil, this.takenTurn);
     const heard = words.map((h) => h.text).join("").trim();
     const last = this.jobs.at(-1);
+    // A second 派工 without words for a sentence that has its work already. It is not more work, and not the next sentence.
+    if (!heard && last && turn >= 0 && last.turn === turn) return this.answer(id, last);
     if (!heard && last && !last.asked && at - last.at < SAME_JOB_MS) {
       last.asked = true;
       return this.answer(id, last);

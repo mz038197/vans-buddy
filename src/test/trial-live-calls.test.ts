@@ -326,6 +326,15 @@ test("E：派工比程式等的還晚：算到原來那一句，不算到下一�
   s.clean();
 });
 
+test("E：同一句的第二個派工晚到，畫面已經是下一句：不算到下一句", async () => {
+  for (const againMs of [3000, 5200, 5700, 6200]) {
+    const s = setup({ ...ROOM, againMs });
+    const { d } = await read(s, 0);
+    assert.ok(d.lines.every((l) => l.ok), `${againMs} ${JSON.stringify(d.lines.filter((l) => !l.ok))}`);
+    s.clean();
+  }
+});
+
 test("E：有聲音但沒有字：大字留著，請 Vans 再念；一直沒有字也不會卡住", async () => {
   const s = setup({ ...ROOM, unheard: (t, n) => /下一頁|PowerPoint/.test(t) && n === 0 });
   const { d } = await read(s, 0);
