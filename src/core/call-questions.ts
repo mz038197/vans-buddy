@@ -1,6 +1,7 @@
 // 反問 and 確認點 of the 新版 (ADR 0007, 0008): the 前台 reads a question aloud, and the teacher answers with a 派工.
 // The words of the teacher are never enough without a 派工: the microphone is open, so a 「好」 for a student is heard too.
 import type { BuddyPorts } from "./ports";
+import { NEXT_PAGE, plain, PREVIOUS_PAGE } from "./fixed-phrases";
 import { isLongEnough, isReading } from "./read-aloud";
 import { classifyAnswer, NOT_CLEAR, type TeacherAnswer, type TeacherQuestion, type Verdict } from "./teacher-question";
 import { TEXT } from "./text";
@@ -17,6 +18,10 @@ const NO_DISPATCH_MS = 3000;
 const BELONGS_MS = 5000;
 /** In one 通話, the 夥伴 asks again without any 派工 at most this many times. The bubble still shows the question. */
 const MAX_SILENT_ASKS = 3;
+/** The same, when the teacher said other words before the answer. A lecture has such words all the time. */
+const MAX_UNSURE_ASKS = 3;
+/** Only a yes, and no condition. 「好」 two times is still one answer. */
+const ONLY_YES = /^(?:好[的啊]?|可以|對|嗯|ok|okay|yes|sure)+$/;
 
 /** The connected 通話, for the questions and the 待回報. All its times count from its start, as in the events. */
 export interface QuestionCall {
@@ -49,11 +54,14 @@ export interface CallQuestion<Source> {
   end(answer: TeacherAnswer): void;
 }
 
-/** Words of a 派工 that came while `question` was open. `sure`: the teacher said them after the question was read aloud. */
-export interface PossibleAnswer<Source> { question: CallQuestion<Source>; sure: boolean }
+/**
+ * Words of a 派工 that came while `question` was open. `heard`: the teacher said them after the question was read aloud.
+ * `before`: what the teacher said between that and the answer, without a 派工. It can be a condition, or the lecture.
+ */
+export interface PossibleAnswer<Source> { question: CallQuestion<Source>; heard: boolean; sentence?: TeacherSentence; before: string[] }
 
-/** How often the 夥伴 asked the open question in this 通話. `firstMs` and `lastMs`: when. `opening`: only the start of the 通話 had it. */
-interface Asked { times: number; silent: number; firstMs: number; lastMs: number; readMs: number | null; opening?: true }
+/** How often the 夥伴 asked the open question in this 通話. `unsure`: how often because of other words before the answer. `firstMs` and `lastMs`: when. `opening`: only the start of the 通話 had it. */
+interface Asked { times: number; silent: number; unsure: number; firstMs: number; lastMs: number; readMs: number | null; opening?: true }
 
 export class CallQuestions<Source> {
   private waiting: CallQuestion<Source>[] = [];
@@ -70,6 +78,8 @@ export class CallQuestions<Source> {
   private checkTimer: unknown = null;
   /** The newest answer that the model judges. A newer answer replaces an older one. */
   private judging: object | null = null;
+  /** The sentences that have their own 派工. They are a 指令, so they are no condition of an answer. */
+  private dispatched: TeacherSentence[] = [];
 
   constructor(private readonly ports: Pick<BuddyPorts, "clock" | "answerJudge" | "log">, private readonly events: QuestionEvents<Source>) {}
 
@@ -119,8 +129,9 @@ export class CallQuestions<Source> {
     this.call = call;
     this.belongsMs = -Infinity;
     this.asked = null;
+    this.dispatched = [];
     if (this.current && this.current === this.opened) {
-      this.asked = { times: 1, silent: 0, firstMs: 0, lastMs: 0, readMs: null, opening: true };
+      this.asked = { times: 1, silent: 0, unsure: 0, firstMs: 0, lastMs: 0, readMs: null, opening: true };
       this.frontSpoke();
     } else this.pose();
   }
@@ -161,25 +172,52 @@ export class CallQuestions<Source> {
     if (!question) return undefined;
     const readMs = this.readAloud();
     const words = sentences.at(-1);
-    const after = readMs !== null && words !== undefined && words.startMs > readMs;
-    // Only the words of the 派工 count. But a 「不要」 just before them makes a 確認點 unclear.
-    const no = question.kind === "confirm" && sentences.slice(0, -1).some((s) => s.startMs > (readMs ?? 0) && classifyAnswer(s.text) === "disagree");
-    return { question, sure: after && !no };
+    if (readMs === null || !words || words.startMs <= readMs) return { question, heard: false, before: [] };
+    const before = this.saidBefore(words, readMs);
+    this.dispatched.push(words);
+    return { question, heard: true, sentence: words, before };
+  }
+
+  /** What the teacher said without a 派工 since the question was read to its end, the last time before `words`. */
+  private saidBefore(words: TeacherSentence, readMs: number): string[] {
+    const { call, asked } = this;
+    if (!call || !asked) return [];
+    const again = asked.times > 1 ? (this.findRead(asked.lastMs, isReading) ?? this.findRead(asked.lastMs, isLongEnough)) : null;
+    const fromMs = again !== null && again < words.startMs ? again : readMs;
+    return call.transcript
+      .between(fromMs, words.startMs)
+      .filter((s) => s.text && !s.unclear && s.endMs > fromMs && !s.says(NEXT_PAGE) && !s.says(PREVIOUS_PAGE))
+      .filter((s) => !this.dispatched.some((d) => d.startMs <= s.endMs && s.startMs <= d.endMs))
+      .map((s) => s.text);
   }
 
   /** The small model says that it is an answer. `words`: exactly as heard. `source`: the 派工 of the answer. */
-  async answer({ question: to, sure }: PossibleAnswer<Source>, words: string, source: Source): Promise<void> {
+  async answer({ question: to, heard, sentence, before }: PossibleAnswer<Source>, words: string, source: Source): Promise<void> {
     if (to !== this.current) return;
-    if (!sure) return this.askAgain(source);
-    if (to.kind === "ask_back") return to.end({ kind: "reply", text: words });
-    if (to.readBy === "brain") return to.end({ kind: "confirm_reply", text: words });
+    if (!heard) return this.askAgain(source);
+    this.dispatched = this.dispatched.filter((s) => s !== sentence); // It is no 指令, so a later answer can need it.
+    const extra = before.length ? { before } : {};
+    if (to.kind === "ask_back") return to.end({ kind: "reply", text: words, ...extra });
+    if (to.readBy === "brain") {
+      // A 「不要」 before the answer makes it unclear. After some times, the 大腦 gets all the words and reads them itself.
+      if (before.some((text) => classifyAnswer(text) === "disagree") && this.mayAskOver()) return this.askAgain(source);
+      return to.end({ kind: "confirm_reply", text: words, ...extra });
+    }
     const mine = (this.judging = {});
     const verdict = await this.judge(to.question, words);
     if (mine !== this.judging) return;
     this.judging = null;
-    if (verdict === "agree") to.end({ kind: "agree" });
-    else if (verdict === "disagree") to.end({ kind: "disagree", reason: "said" });
+    if (verdict === "agree") {
+      // The tool is allowed or not, with no place for a condition. So 同意 counts only when nothing came before it.
+      if (before.every((text) => ONLY_YES.test(plain(text)))) to.end({ kind: "agree" });
+      else if (this.mayAskOver()) this.askAgain(source);
+    } else if (verdict === "disagree") to.end({ kind: "disagree", reason: "said" });
     else this.askAgain(source);
+  }
+
+  /** Counts one more time that the 夥伴 asks because of other words before the answer. False: it was too often. */
+  private mayAskOver(): boolean {
+    return this.asked === null || ++this.asked.unsure <= MAX_UNSURE_ASKS;
   }
 
   /** It is not sure what the teacher answered. Never guess. */
@@ -200,6 +238,7 @@ export class CallQuestions<Source> {
   private next() {
     this.current = this.waiting.shift() ?? null;
     this.asked = null;
+    this.dispatched = [];
     this.unsaid = null;
     this.judging = null;
     this.ports.clock.clearTimeout(this.limitTimer);
@@ -231,7 +270,7 @@ export class CallQuestions<Source> {
     const now = this.call.now();
     // An answer can come after the first time that the teacher heard the question, also when the 夥伴 asks again now.
     const readMs = this.readAloud();
-    this.asked = { times: (this.asked?.times ?? 0) + 1, silent: this.asked?.silent ?? 0, firstMs: this.asked?.firstMs ?? now, lastMs: now, readMs };
+    this.asked = { times: (this.asked?.times ?? 0) + 1, silent: this.asked?.silent ?? 0, unsure: this.asked?.unsure ?? 0, firstMs: this.asked?.firstMs ?? now, lastMs: now, readMs };
     this.events.onAsk(source, first + this.current.text);
   }
 

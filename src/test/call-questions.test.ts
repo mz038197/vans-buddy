@@ -204,6 +204,54 @@ test("先說「不要」又說「好了」，而且只有一個派工：不清�
   assert.equal(t.call.said.at(-1)!.text, NOT_CLEAR);
 });
 
+// ---- 回答以前說的話 (VC-334) ----
+
+test("念完問題後先說條件，停一下才說「好」，只有一個派工：大腦收到「好」，也收到前面的每一句", async () => {
+  for (const first of ["只刪第一份", "先等一下"]) {
+    const t = await atWork([...READ, ...teacherSays(9000, [first]), ...says(9900 + first.length * 150, "好", "b")]);
+    const asked = t.ask();
+    await t.pass(9500);
+    assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "好", before: [first] });
+    assert.match(answerForAgent(asked.answer!), new RegExp(`「好」.*「${first}」`));
+  }
+  const back = await atWork([...frontSays(5000, "關於把舊報告刪掉，要關哪一個？"), ...teacherSays(8000, ["不是現在這個"]), ...says(10_000, "左邊那個", "b")]);
+  const asked = back.ask("要關哪一個？", "ask_back");
+  await back.pass(9500);
+  assert.deepEqual(asked.answer, { kind: "reply", text: "左邊那個", before: ["不是現在這個"] });
+  assert.match(answerForAgent(asked.answer!), /「左邊那個」.*「不是現在這個」/);
+});
+
+test("條件和「好」之間隔了很久，中間還有別的指令：大腦還是收到條件，但是不收到那個指令", async () => {
+  const t = await atWork([...READ, ...teacherSays(9000, ["只刪第一份"]), ...says(11_500, "把音量調小", "b"), ...teacherSays(16_000, ["我們看課本"]), ...says(26_000, "好", "c")]);
+  const asked = t.ask();
+  await t.pass(25_000);
+  assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "好", before: ["只刪第一份", "我們看課本"] });
+});
+
+test("講課的話沒有派工：不會變成回答，大腦知道那些話不算同意", async () => {
+  const lecture = [...teacherSays(9000, ["可以送出答案了"]), ...teacherSays(12_000, ["好很棒"])];
+  const none = await atWork([...READ, ...lecture]);
+  const waits = none.ask();
+  await none.pass(15_000);
+  assert.equal(waits.answer, undefined);
+  const t = await atWork([...READ, ...lecture, ...says(14_500, "嗯我想想", "b")]);
+  const asked = t.ask();
+  await t.pass(14_000);
+  assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "嗯我想想", before: ["可以送出答案了", "好很棒"] });
+  assert.match(answerForAgent(asked.answer!), /不能當作同意/);
+});
+
+test("大腦的問題：講課一直有「不要」時，再問 3 次以後把全部的話交給大腦", async () => {
+  const round = (s: number) => [...teacherSays(s * 1000, ["不要講話"]), ...says(s * 1000 + 2000, "好", `w${s}`), ...frontSays(s * 1000 + 6000, `我沒聽清楚。關於把舊報告刪掉，${QUESTION}`)];
+  const t = await atWork([...READ, ...[9, 24, 39, 54].flatMap(round)]);
+  const asked = t.ask();
+  await t.pass(50_000);
+  assert.equal(asked.answer, undefined);
+  await t.pass(7000);
+  assert.equal(t.call.said.filter((s) => s.text === NOT_CLEAR).length, 3);
+  assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "好", before: ["不要講話"] });
+});
+
 // ---- 權限開關 ----
 
 const PERMISSION = "「執行指令」被關掉了，要臨時允許一次嗎？";
@@ -252,6 +300,44 @@ test("模型還在判斷「好」時，老師又說「不要」：以後面的�
   verdicts[1]();
   await flush();
   assert.equal(asked.option, "no");
+});
+
+test("權限開關的確認點：「好」以前還說了別的話，就再問一次；再念完以後的「好」有效", async () => {
+  for (const first of ["只允許讀檔案", "先等一下", "同學看這裡"]) {
+    const t = await atWork([...PERMISSION_READ, ...teacherSays(11_500, [first]), ...says(13_500, "好", "b"), ...frontSays(18_000, `我沒聽清楚。關於把舊報告刪掉，${PERMISSION}`), ...says(25_500, "好", "c")], { verdict: "agree" });
+    const asked = t.askPermission();
+    await t.pass(13_500);
+    assert.equal(asked.option, undefined, first);
+    assert.deepEqual(t.call.said.filter((s) => s.text.startsWith("問題：我沒聽清楚")), [{ text: `問題：我沒聽清楚。關於「把舊報告刪掉」：${PERMISSION}`, delegation: "b" }]);
+    await t.pass(11_000);
+    assert.equal(asked.option, "yes", first);
+  }
+});
+
+test("權限開關的確認點：再念完以前就說「好」，前面的條件還在，所以不通過", async () => {
+  const t = await atWork([...PERMISSION_READ, ...teacherSays(11_500, ["只允許讀檔案"]), ...says(13_500, "好", "b"), ...says(17_500, "可以", "c")], { verdict: "agree" });
+  const asked = t.askPermission();
+  await t.pass(18_000);
+  assert.equal(asked.option, undefined);
+});
+
+test("權限開關的確認點：先說「好」沒有派工，再說一次就通過；前面說過別的話時，「不要」也馬上有效", async () => {
+  for (const [first, words, verdict, option] of [["好", "好", "agree", "yes"], ["先等一下", "不要", "disagree", "no"]] as const) {
+    const t = await atWork([...PERMISSION_READ, ...teacherSays(11_500, [first]), ...says(13_200, words, "b")], { verdict });
+    const asked = t.askPermission();
+    await t.pass(13_000);
+    assert.equal(asked.option, option);
+  }
+});
+
+test("老師一直講課，前台又一直派工「好」：最多再問 3 次，不會通過，對話框照樣顯示問題", async () => {
+  const round = (s: number) => [...teacherSays(s * 1000, ["同學看這裡"]), ...says(s * 1000 + 2000, "好", `w${s}`), ...frontSays(s * 1000 + 6000, `我沒聽清楚。關於把舊報告刪掉，${PERMISSION}`)];
+  const t = await atWork([...PERMISSION_READ, ...[12, 27, 42, 57, 72, 87].flatMap(round)], { verdict: "agree" });
+  const asked = t.askPermission();
+  await t.pass(96_000);
+  assert.equal(asked.option, undefined);
+  assert.equal(t.call.said.filter((s) => s.text.startsWith("問題：我沒聽清楚")).length, 3);
+  assert.match(t.view.bubble!, /要臨時允許一次嗎/);
 });
 
 // ---- 一個一個問，10 分鐘 ----

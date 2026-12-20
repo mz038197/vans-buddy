@@ -17,9 +17,11 @@ export interface TeacherQuestion {
 export type TeacherAnswer =
   | { kind: "agree" }
   | { kind: "disagree"; reason: "said" | "timeout" | "cancelled" }
-  | { kind: "reply"; text: string }
+  | ({ kind: "reply"; text: string } & SaidBefore)
   /** The words of an answer to a 確認點, as heard. Claude Code judges them. */
-  | { kind: "confirm_reply"; text: string };
+  | ({ kind: "confirm_reply"; text: string } & SaidBefore);
+/** In a 通話: what the teacher said between the question and the answer, oldest first. It can be a condition, or words for the students. */
+interface SaidBefore { before?: string[] }
 
 /** No answer in this time means 不同意. */
 export const ANSWER_TIMEOUT_MS = 60_000;
@@ -49,18 +51,25 @@ export function classifyAnswer(text: string): Verdict {
   return "unclear";
 }
 
+const saidBefore = ({ before }: SaidBefore) =>
+  before?.length
+    ? `聽到問題以後、回答以前，老師還說了：${before.map((text) => `「${text}」`).join("")}。` +
+      "這些話可能是回答的條件，也可能是對學生說的。是條件就照著做。這些話不能當作同意。不確定時，再用 ask_teacher 問一次。"
+    : "";
+
 /** The text that ask_teacher gives back to Claude Code. `limit`: how long the teacher had. */
 export function answerForAgent(answer: TeacherAnswer, limit = "60 秒"): string {
   switch (answer.kind) {
     case "agree":
       return "老師同意。請繼續這一步。";
     case "reply":
-      return `老師回答：「${answer.text}」`;
+      return `老師回答：「${answer.text}」${saidBefore(answer)}`;
     case "confirm_reply":
       return (
         `老師回答：「${answer.text}」。這是語音轉錄的原文，可能有錯字。` +
         "老師明確同意，才做這一步。老師不同意，就不要做這一步，停下來，用一句話告訴老師你沒有做。" +
-        "回答不明確時，再用 ask_teacher（kind: \"confirm\"）問一次，不要猜。"
+        "回答不明確時，再用 ask_teacher（kind: \"confirm\"）問一次，不要猜。" +
+        saidBefore(answer)
       );
     case "disagree":
       if (answer.reason === "timeout") return `老師 ${limit}沒有回答，當作不同意。不要做這一步，停下來，用一句話告訴老師你沒有做。`;
