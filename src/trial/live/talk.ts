@@ -104,11 +104,11 @@ export class Talk {
     const clock = this.clock();
     const said = fresh.filter((w, i) => w.word.text.trim() && !fresh.slice(i + 1, i + 2).some((x) => x.word.startMs - w.word.endMs <= NEW_SENTENCE_MS));
     const last = said.filter((w) => w.word.endMs + clock <= at + SAME_CLOCK_MS).at(-1) ?? said.at(-1);
-    // No words came. When nobody has read the sentence on the screen, the work is a late one of the sentence before it.
+    // No words came. When nobody has read the sentence on the screen to its end, the work is a late one of the sentence before it.
     if (!last) {
       const turn = this.turnAt(at);
       const shown = this.turns[turn]?.at ?? 0;
-      const read = this.wordsOfTurn(turn).length > 0 || this.sounds.teacher.some((s) => Math.min(s.end ?? at, at) - Math.max(s.start, shown) >= VOICE_MS);
+      const read = this.wordsOfTurn(turn).length > 0 || this.sounds.teacher.some((s) => s.end !== null && s.end <= at && s.end - Math.max(s.start, shown) >= VOICE_MS);
       return { words: [], turn: !read && turn > 0 ? turn - 1 : turn };
     }
     return { words: fresh.filter((w) => w.turn === last.turn).map((w) => w.word), turn: last.turn };

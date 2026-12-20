@@ -81,9 +81,10 @@ export class Work {
     const { words, turn } = call.talk.wordsOfWork(at, this.takenUntil, this.takenTurn);
     const heard = words.map((h) => h.text).join("").trim();
     const last = this.jobs.at(-1);
-    // A second 派工 without words for a sentence that has its work already. It is not more work, and not the next sentence.
-    if (!heard && last && turn >= 0 && last.turn === turn) return this.answer(id, last);
-    if (!heard && last && !last.asked && at - last.at < SAME_JOB_MS) {
+    // A 派工 without words for a sentence that has its work already. It is not more work, and not the next sentence.
+    if (!heard && last && ((turn >= 0 && last.turn === turn) || (!last.asked && at - last.at < SAME_JOB_MS))) {
+      // The 前台 has the result already. A second one would sound like the result of the next sentence.
+      if (last.asked) return this.quiet(id);
       last.asked = true;
       return this.answer(id, last);
     }
@@ -112,9 +113,14 @@ export class Work {
 
   private answer(id: string, job: Job): void {
     const say = job.rule === "stop" || job.rule === "hang-up" || job.rule === "stop-video" ? "" : job.rule ? "換好了。" : `做好了：${(job.task || job.heard || "這件事").slice(0, 80)}`;
-    // An empty thought cancels the automatic 「好」 of OpenAI. After 「停」 the 前台 must be quiet.
-    if (say) this.told.push(this.now());
     job.answeredAt = this.now();
-    this.call.send({ type: say ? "session.commentary.append" : "session.thinking.append", event_id: `job-${this.jobs.length}-${this.now()}`, delegation_id: id, content: say });
+    // After 「停」 the 前台 must be quiet.
+    if (!say) return this.quiet(id);
+    this.told.push(this.now());
+    this.call.send({ type: "session.commentary.append", event_id: `job-${this.jobs.length}-${this.now()}`, delegation_id: id, content: say });
+  }
+  /** An empty thought cancels the automatic 「好」 of OpenAI. */
+  private quiet(id: string): void {
+    this.call.send({ type: "session.thinking.append", event_id: `job-${this.jobs.length}-${this.now()}`, delegation_id: id, content: "" });
   }
 }

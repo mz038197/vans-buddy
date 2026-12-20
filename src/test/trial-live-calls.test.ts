@@ -9,7 +9,9 @@ import { Money, newState, type LiveState } from "../trial/live/money";
 import type { ItemId } from "../trial/live/plan";
 import { LiveError, type LiveRouter } from "../trial/live/router";
 import { Scripts, type ScriptPorts } from "../trial/live/scripts";
+import { Talk } from "../trial/live/talk";
 import { SENTENCES } from "../trial/live/words";
+import { Work } from "../trial/live/work";
 
 function setup(faults: WorldFaults = {}, state: Partial<LiveState> = {}) {
   const world = new FakeWorld();
@@ -327,12 +329,31 @@ test("E：派工比程式等的還晚：算到原來那一句，不算到下一�
 });
 
 test("E：同一句的第二個派工晚到，畫面已經是下一句：不算到下一句", async () => {
-  for (const againMs of [3000, 5200, 5700, 6200]) {
+  // From 7 seconds on, Vans reads the next sentence when it comes.
+  for (const againMs of [3000, 5200, 5700, 6200, 6700, 7000, 7300, 7600, 7900, 8200, 8500, 8800]) {
     const s = setup({ ...ROOM, againMs });
+    let kept: { front: { text: string }[] } | null = null;
+    s.ports.keep = (_n, t) => (kept = t as typeof kept);
     const { d } = await read(s, 0);
     assert.ok(d.lines.every((l) => l.ok), `${againMs} ${JSON.stringify(d.lines.filter((l) => !l.ok))}`);
+    const results = kept!.front.filter((f) => f.text !== "好。").length;
+    assert.ok(results <= 18, `${againMs}: the 前台 said a result two times, ${results}`);
     s.clean();
   }
+});
+
+test("E：「停」的派工晚到以後，下一句沒有字的派工不會算成「停」", async () => {
+  // The rule found 「停」 before its 派工 came. Then the 派工 of the next sentence comes without words.
+  const talk = new Talk();
+  const work = new Work({ talk, over: false, notes: [], send: () => {}, sleep: async () => {} } as never, {} as never, {} as never, () => 5000) as never as { jobs: { turn: number; rule: string | null }[]; add(j: unknown): void; take(id: string, at: number): Promise<void> };
+  talk.turns.push({ at: 0, say: "夥伴，停。" }, { at: 2000, say: "夥伴，下一頁。" });
+  work.add({ at: 1500, heard: "夥伴，停。", rule: "stop", task: null, asked: false, turn: 0, answeredAt: 1500 });
+  await work.take("a", 1900);
+  assert.equal(work.jobs.length, 1);
+  talk.sound("teacher", true, 2500);
+  talk.sound("teacher", false, 3500);
+  await work.take("b", 4000);
+  assert.deepEqual(work.jobs.map((j) => j.turn), [0, 1]);
 });
 
 test("E：有聲音但沒有字：大字留著，請 Vans 再念；一直沒有字也不會卡住", async () => {
