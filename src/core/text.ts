@@ -52,6 +52,8 @@ export const TEXT = {
   lastWordsLost: "最後那句話沒有聽完，所以沒有做。",
   /** Claude Code stopped after a step that did not work, and did not say why. */
   stepNotDone: "有一步沒有做成，也沒有說明原因。",
+  /** Nobody knows if the slide changed, so the 夥伴 does not try again. */
+  pageNotTurned: "PowerPoint 沒有正常回應，投影片可能沒有換頁。請看一下畫面。",
   inCallWith: (time: string, work: string) => `通話中 ${time}｜${work}`,
   callTooSlow: "10 秒內沒有接通，已經停止。請檢查網路，再按一下試試。",
   callNoNetwork: "連不到 router，請檢查網路。",

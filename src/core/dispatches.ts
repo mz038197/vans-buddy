@@ -1,12 +1,14 @@
 // The 派工 of one 通話. A 派工 has only an id, so this finds its words in the 逐字稿: they can come later, or not at all.
 // It compares the times of the events, not the times when they arrive.
-import { HANG_UP } from "./fixed-phrases";
-import type { Clock, DispatchWords } from "./ports";
+import { HANG_UP, NEXT_PAGE, PREVIOUS_PAGE } from "./fixed-phrases";
+import type { Clock, DispatchWords, PageTurn } from "./ports";
 import type { TeacherSentence, Transcript } from "./transcript";
 
 export interface DispatchEvents {
   /** The words of a 派工 are complete. It comes one time for each sentence. */
   onWords(id: string, said: DispatchWords): void;
+  /** The same, when the whole sentence is 「下一頁」 or 「上一頁」. */
+  onPageTurn(id: string, to: PageTurn, said: DispatchWords): void;
   /** More words of the sentence of `id` came. Returns false when it is too late to use them. */
   onMoreWords(id: string, words: string): boolean;
   /** The 前台 must ask the teacher: there are no words, or not all of them. */
@@ -102,7 +104,10 @@ export class Dispatches {
 
   private check(one: Waiting) {
     const sentences = this.newSentences(one);
-    const words = sentences.filter((s) => s.text).at(-1);
+    const spoken = sentences.filter((s) => s.text);
+    // After 「下一頁」 the teacher goes on with the lecture at once. A sentence that was not over yet is not the one.
+    const over = spoken.filter((s) => s.endMs <= one.atMs).at(-1);
+    const words = over && one.atMs - over.endMs <= SOON_MS && pageTurnOf(over) ? over : spoken.at(-1);
     const newest = sentences.at(-1);
     // A long echo came after the words, so the 派工 can be for the echo.
     const afterEcho = newest?.text === "" && newest.unclear;
@@ -135,11 +140,17 @@ export class Dispatches {
 
   private take(one: Waiting, words: TeacherSentence, sentences: TeacherSentence[]) {
     this.done(one);
-    this.last = { id: one.id, atMs: one.atMs, text: words.text, fromMs: words.startMs, untilMs: words.endMs, unclear: words.unclear };
-    if (words.unclear) return this.ask(one);
+    const to = pageTurnOf(words);
+    const unclear = words.unclear && !to;
+    // The echo rule can leave only a part of the command, but the whole command is known.
+    const text = to && words.unclear ? { next: "下一頁", previous: "上一頁" }[to] : words.text;
+    this.last = { id: one.id, atMs: one.atMs, text, fromMs: words.startMs, untilMs: words.endMs, unclear };
+    if (unclear) return this.ask(one);
     this.askedMs = -Infinity;
     const before = sentences.filter((s) => s.text && !s.unclear && s.endMs < words.startMs && s.endMs >= words.startMs - BEFORE_MS);
-    this.events.onWords(one.id, { words: words.text, before: before.map((s) => s.text) });
+    const said = { words: text, before: before.map((s) => s.text) };
+    if (to) this.events.onPageTurn(one.id, to, said);
+    else this.events.onWords(one.id, said);
   }
 
   private done(one: Waiting) {
@@ -147,3 +158,6 @@ export class Dispatches {
     this.waiting = this.waiting.filter((w) => w !== one);
   }
 }
+
+const pageTurnOf = (sentence: TeacherSentence): PageTurn | null =>
+  sentence.says(NEXT_PAGE) ? "next" : sentence.says(PREVIOUS_PAGE) ? "previous" : null;

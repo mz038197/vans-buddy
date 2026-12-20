@@ -182,5 +182,15 @@ export interface DispatchReader {
   /** Rejects when it fails. The 夥伴核心 has its own time limit. */
   read(said: DispatchWords): Promise<Dispatch>;
 }
+export type PageTurn = "next" | "previous";
+/** The slide show of PowerPoint. It gets its own commands, so a step never takes the 畫面. */
+export interface Slides {
+  /**
+   * One step, as with a presenter remote: the next or previous animation of the slide, or else the next or previous slide.
+   * The steps happen in the order of the calls. Resolves with false when no slide show runs: then nothing happened.
+   * Rejects when PowerPoint gave an error or no answer: nobody knows if the slide changed. It always settles.
+   */
+  turn(to: PageTurn): Promise<boolean>;
+}
 /** The ports of the 新版: the 通話 on top of the ports that both cores use. */
-export interface CallBuddyPorts extends BuddyPorts { call: CallPort; dispatchReader: DispatchReader }
+export interface CallBuddyPorts extends BuddyPorts { call: CallPort; dispatchReader: DispatchReader; slides: Slides }

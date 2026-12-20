@@ -12,7 +12,7 @@ import type { CommandRecord } from "./history";
 import { IdleRule } from "./idle-rule";
 import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
 import type { PermissionSwitches } from "./permissions";
-import type { BuddyState, Call, CallBuddyPorts, CallEvent } from "./ports";
+import type { BuddyState, Call, CallBuddyPorts, CallEvent, DispatchWords, PageTurn } from "./ports";
 import type { TeacherAnswer } from "./teacher-question";
 import { TEXT } from "./text";
 import { Transcript } from "./transcript";
@@ -212,12 +212,14 @@ export class CallBuddy implements BuddyCore {
     });
     this.transcript = transcript;
     const commands = new Map<string, CallCommand<Source>>();
+    const add = (delegation: string, said: DispatchWords) => {
+      if (this.commands.starting) call.say(TEXT.stillStarting, delegation);
+      commands.set(delegation, this.commands.add({ call, delegation }, said, language));
+      this.render();
+    };
     this.dispatches = new Dispatches(this.ports.clock, transcript, {
-      onWords: (delegation, said) => {
-        if (this.commands.starting) call.say(TEXT.stillStarting, delegation);
-        commands.set(delegation, this.commands.add({ call, delegation }, said, language));
-        this.render();
-      },
+      onWords: add,
+      onPageTurn: (delegation, to, said) => void this.turnPage({ call, delegation }, to, () => add(delegation, said)),
       onMoreWords: (delegation, words) => {
         const command = commands.get(delegation);
         return command !== undefined && this.commands.moreWords(command, words);
@@ -251,6 +253,23 @@ export class CallBuddy implements BuddyCore {
       this.idle?.restart();
       this.dispatches?.add(event.id, event.atMs);
     } else this.endCall(event.problem);
+  }
+
+  /**
+   * 「下一頁」 and 「上一頁」: a 快速動作, so it does not wait for the 大腦 and it is not in the 指令紀錄.
+   * `noShow`: PowerPoint shows no slides now. The teacher can mean another program, and that is work for the 大腦.
+   */
+  private async turnPage(source: Source, to: PageTurn, noShow: () => void) {
+    try {
+      if (!(await this.ports.slides.turn(to))) return noShow();
+    } catch (err) {
+      this.ports.log?.(`slides: ${reasonOf(err)}`);
+      this.tellFront(source, forFront.failure(TEXT.pageNotTurned));
+      return this.show(TEXT.pageNotTurned, true);
+    }
+    if (source.call !== this.call) return;
+    source.call.say("", source.delegation);
+    this.idle?.restart();
   }
 
   /** The only way out of a 通話, so each one ends exactly one time. The 大腦 goes on. `problem`: what the teacher must know. */
