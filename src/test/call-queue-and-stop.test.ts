@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createBuddy } from "../core/buddy-core";
+import { fixedPhrases, HANG_UP, STOP, STOP_ALL } from "../core/fixed-phrases";
 import type { DispatchWords } from "../core/ports";
 import { RouterDispatchReader } from "../main/dispatch-reader";
 import { buddyMenu } from "../main/menu";
@@ -330,6 +331,81 @@ test("補充以後說「停」：補充和原來的指令一起停", async () =>
   await flush();
   assert.deepEqual(t.agent.prompts, ["畫一個三角形", "把音量調小"]);
   assert.equal(texts(t.call).at(-1), "停掉了：已經停下來了。還沒有做任何一步。接著做：把音量調小");
+});
+
+/** The small model needs `ms` for these words. */
+function slowFor(t: Awaited<ReturnType<typeof inCall>>, words: string, ms: number) {
+  const { answer } = t.reader;
+  t.reader.answer = async (said) => {
+    if (said.words === words) await new Promise<void>((done) => t.clock.setTimeout(done, ms));
+    return answer(said);
+  };
+}
+
+test("小模型還在讀補充時說「停」：補充和原來的指令一起停；小模型說它是新指令時照樣做", async () => {
+  for (const [isAddition, prompts] of [[true, ["畫一個三角形", "把音量調小"]], [false, ["畫一個三角形", "把音量調小", "改成圓形"]]] as const) {
+    const t = await inCall([...TWO, ...asks(8000, "改成圓形", "c"), ...teacherSays(9600, ["停"])]);
+    if (isAddition) additionTo(t, "三角形");
+    slowFor(t, "改成圓形", 5000);
+    await t.pass(13_000);
+    assert.equal(t.agent.cancelCalls, 1);
+    assert.equal(texts(t.call).at(-1), "停掉了：已經停下來了。還沒有做任何一步。接著做：把音量調小");
+    await t.pass(4000);
+    await t.agent.reply("音量調小了。");
+    assert.deepEqual(t.agent.prompts, prompts);
+    if (isAddition) {
+      assert.deepEqual(t.call.said.filter((s) => s.delegation === "c"), [{ text: "", delegation: "c" }]);
+      assert.deepEqual(t.buddy.history().map((r) => r.text), ["把音量調小", "畫一個三角形"]);
+    }
+  }
+});
+
+test("只有一個指令時，小模型還在讀補充就說「停」：不說接著做那個補充", async () => {
+  const t = await inCall([...asks(500, "畫一個三角形", "a"), ...asks(5000, "改成圓形", "c"), ...teacherSays(6600, ["停"])]);
+  additionTo(t, "三角形");
+  slowFor(t, "改成圓形", 5000);
+  await t.pass(14_000);
+  assert.deepEqual(t.agent.prompts, ["畫一個三角形"]);
+  assert.deepEqual(texts(t.call), ["停掉了：已經停下來了。還沒有做任何一步。", ""]);
+});
+
+test("補充的補充：前一個補充還在讀，後一個照樣送進同一個指令，排在其他指令前面", async () => {
+  const t = await inCall([...TWO, ...asks(8000, "改成圓形", "c"), ...asks(10_500, "改成紅色", "d")]);
+  t.reader.answer = async (said) => {
+    const find = (words: string) => said.commands?.find((c) => c.text.includes(words))?.id ?? -1;
+    if (said.words === "改成圓形") return { kind: "addition", to: find("三角形"), text: said.words };
+    if (said.words === "改成紅色") return { kind: "addition", to: find("改成圓形"), text: said.words };
+    return { kind: "command", text: said.words };
+  };
+  slowFor(t, "改成圓形", 4000);
+  await t.pass(16_000);
+  assert.equal(t.agent.cancelCalls, 1);
+  await t.agent.reply("好了。");
+  await t.agent.reply("好了。");
+  const red = "這是對「畫一個三角形；改成圓形」的補充，不是新的指令：改成紅色";
+  // The first 補充 can be at work already when the second one is read. Both go before the other 指令.
+  assert.equal(t.agent.prompts.join("\n"), ["畫一個三角形", ADDED, red, "把音量調小"].join("\n"));
+  const records = t.buddy.history();
+  assert.deepEqual(records.map((r) => r.text), ["把音量調小", "畫一個三角形"]);
+  assert.deepEqual(records[1].additions?.map((a) => a.text), ["改成圓形", "改成紅色"]);
+});
+
+test("重複的口令照樣是口令；中間有別的話就不是；別種口令不能混在一起", async () => {
+  for (const [command, yes, no] of [
+    [STOP, ["停停停", "停！停！", "夥伴，停，停下來", "停吧，請停", "stop stop", "算了算了"], ["停止播放音樂", "停，停止播放音樂", "停停看", "停掛斷"]],
+    [STOP_ALL, ["全部停！全部停！"], ["全部停在第一頁"]],
+    [HANG_UP, ["掛斷掛斷", "先這樣，先這樣"], ["先這樣做", "掛斷，先這樣做"]],
+  ] as const) {
+    for (const words of yes) assert.ok(command.find(words), words);
+    for (const words of no) assert.equal(command.find(words), null, words);
+  }
+  // A repeat of another command can mean two times, for example 「下一頁，下一頁」.
+  assert.equal(fixedPhrases(["下一頁"]).find("下一頁，下一頁"), null);
+  for (const [words, cancels] of [["停！停！", 1], ["停，停止播放音樂", 0]] as const) {
+    const t = await inCall([...asks(500, "畫一個三角形", "a"), ...teacherSays(5000, [words])]);
+    await t.pass(9000);
+    assert.equal(t.agent.cancelCalls, cancels, words);
+  }
 });
 
 // ---- 小模型、選單 ----
