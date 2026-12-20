@@ -20,6 +20,8 @@ export interface LiveEvent { type: string; [field: string]: unknown }
 export type PageEvent =
   /** The connection to OpenAI is open. */
   | { type: "connected" }
+  /** Nothing goes through now. `connected` comes again when it recovers, and `lost` when it does not. */
+  | { type: "interrupted" }
   /** The connection broke. */
   | { type: "lost" }
   | { type: "data"; event: LiveEvent; at: number }
@@ -86,6 +88,8 @@ class LiveCall implements Call {
   private ending: Promise<void> | null = null;
   /** `connected` needs both: the open connection and the session of OpenAI. */
   private open = false;
+  /** The connection does not work now, but it can recover. */
+  private interrupted = false;
   private session: { at: number; expiresAt?: number } | null = null;
   private connected = false;
   private said = 0;
@@ -126,8 +130,10 @@ class LiveCall implements Call {
   private pageEvent(event: PageEvent) {
     if (event.type === "data") this.data(event.event, event.at);
     else if (event.type === "lost") this.stop(TEXT.callLost);
+    else if (event.type === "interrupted") this.interrupted = true;
     else if (event.type === "connected") {
       this.open = true;
+      this.interrupted = false;
       this.maybeConnected();
     } else this.emit({ type: "sound", who: event.who, on: event.on, ...(this.session && { atMs: event.at - this.session.at }) });
   }
@@ -191,6 +197,8 @@ class LiveCall implements Call {
 
   async report(): Promise<void> {
     if (!this.callId) throw new Error(TEXT.callNotOpened);
+    // Without this, the router keeps a 通話 that only costs money (ADR 0011).
+    if (this.interrupted) throw new Error(TEXT.callLost);
     await this.router.heartbeat(this.callId);
   }
 

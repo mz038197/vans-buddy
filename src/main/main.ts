@@ -1,6 +1,6 @@
 // Electron shell: wires the 夥伴核心 (src/core) to the real windows, tray, microphone and router.
 // No behaviour lives here. Behaviour belongs in src/core/buddy.ts, and for the 新版 in src/core/call-buddy.ts.
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, safeStorage, screen, Tray } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, powerMonitor, safeStorage, screen, Tray } from "electron";
 import { homedir } from "node:os";
 import path from "node:path";
 import { createBuddy } from "../core/buddy-core";
@@ -12,6 +12,7 @@ import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
 import { aiWindowTools } from "./ai-window";
 import { wireCalls } from "./call-page";
+import { monthlyUsageText } from "./live-usage";
 import { commandContext, wireBuddyMcp } from "./buddy-mcp-wiring";
 import { buddyGroupName, buddyTabTools } from "./buddy-tab";
 import { wireEarphoneKey } from "./earphone-key-ipc";
@@ -141,6 +142,8 @@ function start() {
   const buddy = createBuddy(newVersion, ports);
   wireWakeKey(ROOT, buddy, settings);
   wireEarphoneKey(ROOT, buddy, settings);
+  powerMonitor.on("suspend", () => buddy.computerSleeps?.());
+  powerMonitor.on("resume", () => buddy.computerWoke?.());
   wirePermissions(settings, buddy);
   wireHeardWords(settings, buddy);
   wireLanguage(settings, buddy);
@@ -174,6 +177,8 @@ function start() {
   ipcMain.handle("text:settings", () => TEXT.settingsWindow);
   ipcMain.handle("settings:new-version", () => settings.load().newVersion);
   ipcMain.handle("settings:set-new-version", (_e, on: unknown) => settings.update({ newVersion: on === true }).newVersion);
+  // Only the 新版 has a 通話. Without it, the settings window does not ask the router.
+  ipcMain.handle("settings:live-usage", () => (settings.load().newVersion ? monthlyUsageText({ apiKey: () => apiKeys.get() }, log) : ""));
   ipcMain.handle("settings:key-source", () => apiKeys.source());
   ipcMain.handle("settings:save-key", (_e, key: string) => {
     try {
