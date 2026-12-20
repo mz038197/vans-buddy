@@ -50,9 +50,21 @@ export const TEXT = {
   sayOnlyNew: "前一件事我收到了，不用再說。如果是別的事，請再說一次。",
   /** The 通話 ended before the words of a 派工 were complete. */
   lastWordsLost: "最後那句話沒有聽完，所以沒有做。",
+  // After `stopped`: how far the 指令 was, and what comes now. They never say that a step is undone.
+  stoppedAt: (narration: string) => `停在這一步：${narration}`,
+  stoppedAfterSteps: (steps: number) => `做到第 ${steps} 步。`,
+  stoppedBeforeStart: "還沒有做任何一步。",
+  stoppedBeforeAddition: "補充的部分還沒有開始做。",
+  stoppedQueue: (count: number) => `排隊的 ${count} 件也不做了。`,
+  nextCommand: (words: string) => `接著做：${words}`,
+  // ---- for Claude Code ----
+  /** A 補充 in the same session. Other 指令 can be between it and its own 指令, so it names that one. */
+  addition: (goal: string, text: string) => `這是對「${goal}」的補充，不是新的指令：${text}`,
   /** Claude Code stopped after a step that did not work, and did not say why. */
   stepNotDone: "有一步沒有做成，也沒有說明原因。",
   inCallWith: (time: string, work: string) => `通話中 ${time}｜${work}`,
+  /** `next`: the first 指令 that waits. `more`: how many wait after it. */
+  workAndQueue: (work: string, next: string, more: number) => `${work}｜等前面那件事：${next}${more ? `（後面還有 ${more} 件）` : ""}`,
   callTooSlow: "10 秒內沒有接通，已經停止。請檢查網路，再按一下試試。",
   callNoNetwork: "連不到 router，請檢查網路。",
   callNoMicrophone: "麥克風打不開，不能通話。請檢查麥克風。",
@@ -108,7 +120,7 @@ export const TEXT = {
   startFailed: "夥伴無法啟動",
   cannotCreateFolder: (folder: string, message: string) => `夥伴無法建立資料夾 ${folder}。\n${message}`,
   // ---- menus and dialogs ----
-  menu: { settings: "設定", privacyMode: "隱私模式", newConversation: "開新對話", quit: "結束" },
+  menu: { stopAll: "全部停止", settings: "設定", privacyMode: "隱私模式", newConversation: "開新對話", quit: "結束" },
   pickPicture: "選擇夥伴的圖案",
   pngPictures: "PNG 圖片",
   /**
@@ -176,6 +188,7 @@ export const TEXT = {
     seconds: "{seconds} 秒",
     noCommands: "還沒有指令。",
     narration: "旁白「{text}」",
+    addition: "補充「{text}」",
     error: "錯誤：{error}（{time}）",
     result: "結果：{result}（{time}）",
     working: "處理中…",
