@@ -104,6 +104,19 @@ test("回報一直等不到答案時，答案一來就看有沒有超過 45 秒"
   assert.equal(call.endCalls, 1);
 });
 
+test("回報的答案晚到時，45 秒照樣從送出上一次成功的回報算", async () => {
+  const { view, call, clock, pass } = await inCall();
+  const answerAfter = (ms: number, err?: Error) => () =>
+    new Promise<void>((done, no) => void clock.setTimeout(() => (err ? no(err) : done()), ms));
+  call.report = answerAfter(1000);
+  await pass(15_000); // the last good report
+  call.report = answerAfter(1000, new Error("no network"));
+  await pass(44_500);
+  assert.equal(view.state, "in-call");
+  await pass(500);
+  assert.equal(view.bubble, NOT_REPORTED);
+});
+
 // ---- router 的拒絕（真的 LiveCalls，假的 fetch 和通話頁） ----
 
 const HEARTBEAT = "POST /v1/live/sessions/call_1/heartbeat";
@@ -173,6 +186,30 @@ test("router 的每一種拒絕都馬上結束通話，對話框說原因", asyn
     assert.equal(count(CLOSE), 1, code);
     assert.deepEqual(did, ["silence", "close"], code);
   }
+});
+
+test("分鐘數用完時 router 先結束通話：從 router 說的剩下秒數知道原因，不說成斷線", async () => {
+  const closed: PageEvent = { type: "data", event: { type: "session.closed" }, at: 0 };
+  const USED_UP = "這個月的通話分鐘數用完了，下個月才能再通話。";
+  for (const [remaining_seconds, afterMs, reason] of [
+    [10, 12_000, USED_UP],
+    [10, 5_000, "通話中斷了。要繼續時，請再按一下。"],
+    [undefined, 12_000, "通話中斷了。要繼續時，請再按一下。"],
+  ] as const) {
+    const { view, replies, emit, pass } = await throughRouter();
+    replies[HEARTBEAT] = { status: 200, body: { remaining_seconds } };
+    await pass(15_000);
+    await pass(afterMs);
+    emit(closed);
+    assert.equal(view.bubble, reason);
+  }
+  // The answer to the next report can come before the event of OpenAI.
+  const { view, replies, pass } = await throughRouter();
+  replies[HEARTBEAT] = { status: 200, body: { remaining_seconds: 10 } };
+  await pass(15_000);
+  replies[HEARTBEAT] = { status: 409, body: { error: { code: "live_call_ended", message: "x" } } };
+  await pass(15_000);
+  assert.equal(view.bubble, USED_UP);
 });
 
 test("router 出錯或沒有網路不是拒絕：通話繼續到 45 秒", async () => {

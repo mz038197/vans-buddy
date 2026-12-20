@@ -293,7 +293,10 @@ test("通話中聽寫 60 秒，通話沒有結束；放開後再過 20 秒沒有
   const { buddy, clock, view, call } = inCall();
   clock.advance(15_000);
   buddy.wakeKeyDown();
-  clock.advance(60_000);
+  for (let i = 0; i < 4; i++) {
+    clock.advance(15_000);
+    await flush(); // the router answers the report
+  }
   assert.equal(view.state, "processing"); // the limit of one 聽寫
   buddy.wakeKeyUp();
   assert.equal(call.endCalls, 0);

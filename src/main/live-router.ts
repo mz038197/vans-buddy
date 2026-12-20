@@ -60,11 +60,11 @@ export class LiveRouter {
     return id;
   }
 
-  /** Start a 通話. It costs money from here on, also when nobody waits for the answer. */
-  async start(model: string, sdp: string, instructions?: string): Promise<{ callId: string; sdp: string }> {
+  /** Start a 通話. It costs money from here on, also when nobody waits for the answer. `secondsLeft`: until a monthly limit is reached. */
+  async start(model: string, sdp: string, instructions?: string): Promise<{ callId: string; sdp: string; secondsLeft?: number }> {
     const reply = (await this.send(this.long, "POST", "/v1/live/sessions", { model, sdp, voice: VOICE, instructions })) as { call_id?: unknown; sdp?: unknown } | null;
     if (typeof reply?.call_id !== "string") throw new Error(TEXT.callNotOpened);
-    return { callId: reply.call_id, sdp: String(reply.sdp) };
+    return { callId: reply.call_id, sdp: String(reply.sdp), secondsLeft: secondsLeft(reply) };
   }
 
   /** The 通話 of this month, in 換算分鐘. `limit`: null when this person has none. */
@@ -75,8 +75,9 @@ export class LiveRouter {
     return { minutes, limit };
   }
 
-  async heartbeat(callId: string): Promise<void> {
-    await this.send(this.short, "POST", `/v1/live/sessions/${encodeURIComponent(callId)}/heartbeat`);
+  /** Resolves with the seconds until a monthly limit is reached, when the router says it. */
+  async heartbeat(callId: string): Promise<number | undefined> {
+    return secondsLeft(await this.send(this.short, "POST", `/v1/live/sessions/${encodeURIComponent(callId)}/heartbeat`));
   }
 
   async close(callId: string): Promise<void> {
@@ -110,6 +111,11 @@ export class LiveRouter {
     if (res.status === 401) throw new Refused(TEXT.callKeyInvalid);
     throw new Error(TEXT.callRouterError(res.status));
   }
+}
+
+function secondsLeft(reply: unknown): number | undefined {
+  const seconds = (reply as { remaining_seconds?: unknown } | null)?.remaining_seconds;
+  return typeof seconds === "number" ? seconds : undefined;
 }
 
 function parsed(text: string): unknown {
