@@ -4,6 +4,8 @@
 import { TEXT } from "../core/text";
 
 export interface MenuActions {
+  /** 「全部停止」. Without it, as in the old version, the menu does not show it. */
+  stopAll?(): void;
   openSettings(): void;
   setPrivacyMode(on: boolean): void;
   newConversation(): void;
@@ -20,7 +22,9 @@ export interface MenuItem {
 
 export function buddyMenu(actions: MenuActions, privacyMode: boolean): MenuItem[] {
   const t = TEXT.menu;
+  const { stopAll } = actions;
   return [
+    ...(stopAll ? [{ label: t.stopAll, click: () => stopAll() }] : []),
     { label: t.settings, click: () => actions.openSettings() },
     { label: t.privacyMode, type: "checkbox", checked: privacyMode, click: (item) => actions.setPrivacyMode(item.checked) },
     { label: t.newConversation, click: () => actions.newConversation() },

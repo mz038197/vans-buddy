@@ -172,11 +172,23 @@ export interface DispatchWords {
   words: string;
   /** The sentences just before it, oldest first. They can be its start, or a lecture. */
   before: string[];
+  /** The 指令 that a 補充 can belong to, oldest first: those that just ended, the running one and the waiting ones. Missing when there are none. */
+  commands?: KnownCommand[];
+}
+/** A 指令 that the small model can find for a 補充. */
+export interface KnownCommand {
+  id: number;
+  state: "working" | "waiting" | "done" | "failed" | "stopped";
+  text: string;
+  /** The result, or the reason that it failed. */
+  result?: string;
 }
 /** What the small model makes of one 派工. Later tickets add more kinds. */
 export type Dispatch =
   /** A new 指令. `text`: what the teacher wants, in clear words. */
-  { kind: "command"; text: string };
+  | { kind: "command"; text: string }
+  /** A 補充 to the 指令 with the id `to` in DispatchWords.commands. `text`: what changes, in clear words. */
+  | { kind: "addition"; to: number; text: string };
 /** The small text model of the router. It reads the words of a 派工. */
 export interface DispatchReader {
   /** Rejects when it fails. The 夥伴核心 has its own time limit. */

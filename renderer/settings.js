@@ -151,9 +151,10 @@ async function showHistory() {
   for (const r of records) {
     const li = el("li", "", "");
     li.append(el("div", "", `${time(r.startedAt)}「${r.text}」`));
-    // A step is a tool call; a 旁白 shows in 「」.
-    for (const e of r.entries) {
-      const what = e.kind === "narration" ? fill(T.narration, { text: e.text }) : e.title;
+    // A step is a tool call; a 旁白 and a 補充 show in 「」.
+    const additions = (r.additions ?? []).map((a) => ({ kind: "addition", ...a }));
+    for (const e of [...r.entries, ...additions].sort((a, b) => a.at - b.at)) {
+      const what = e.kind === "step" ? e.title : fill(T[e.kind], { text: e.text });
       li.append(el("div", "steps", `+${secs(r.startedAt, e.at)} ${what}`));
     }
     if (r.error) li.append(el("div", "error", fill(T.error, { error: r.error, time: secs(r.startedAt, r.finishedAt) })));

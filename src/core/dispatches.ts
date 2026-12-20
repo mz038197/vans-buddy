@@ -1,10 +1,12 @@
 // The 派工 of one 通話. A 派工 has only an id, so this finds its words in the 逐字稿: they can come later, or not at all.
 // It compares the times of the events, not the times when they arrive.
-import { HANG_UP, NEXT_PAGE, PREVIOUS_PAGE } from "./fixed-phrases";
+import { NEXT_PAGE, PREVIOUS_PAGE } from "./fixed-phrases";
 import type { Clock, DispatchWords, PageTurn } from "./ports";
 import type { TeacherSentence, Transcript } from "./transcript";
 
 export interface DispatchEvents {
+  /** Is this sentence a fixed command that the 夥伴 does when it sees the words? Then its 派工 has nothing to do. */
+  isFixed(sentence: TeacherSentence): boolean;
   /** The words of a 派工 are complete. It comes one time for each sentence. */
   onWords(id: string, said: DispatchWords): void;
   /** The same, when the whole sentence is 「下一頁」 or 「上一頁」. */
@@ -18,7 +20,7 @@ export interface DispatchEvents {
    * The 前台 must ask, but only for something new.
    */
   onMaybeSecond(id: string): void;
-  /** A second 派工 for the same sentence, or one for the echo of a question. The 前台 must say nothing about it. */
+  /** A second 派工 for the same sentence, one for the echo of a question, or one for a fixed command. The 前台 must say nothing about it. */
   onNothing(id: string): void;
 }
 
@@ -46,9 +48,11 @@ export class Dispatches {
   private readonly ids = new Set<string>();
   private waiting: Waiting[] = [];
   /** The last 派工 that got words, and its sentence. Every sentence that starts before `untilMs` has its 派工 already. */
-  private last = { id: "", atMs: -Infinity, text: "", fromMs: -Infinity, untilMs: -Infinity, unclear: false };
+  private last = { id: "", atMs: -Infinity, text: "", fromMs: -Infinity, untilMs: -Infinity, unclear: false, fixed: false };
   /** The time of the last 派工 that made the 前台 ask. It must not ask again for the echo of its own question. */
   private askedMs = -Infinity;
+  /** 「全部停」 came at this time. What the teacher said before it is not a 指令 any more. */
+  private droppedMs = -Infinity;
 
   constructor(private readonly clock: Clock, private readonly transcript: Transcript, private readonly events: DispatchEvents) {}
 
@@ -68,15 +72,29 @@ export class Dispatches {
   update(): void {
     const { last } = this;
     const more = this.lastWithMore();
-    if (more && !more.unclear && this.events.onMoreWords(last.id, more.text)) this.last = { ...last, text: more.text, fromMs: more.startMs, untilMs: more.endMs };
+    if (more && last.fixed && !more.unclear) {
+      // Nothing is at work for 「停止」. With more words it can be a 指令: 「停止播放音樂」.
+      const fixed = this.events.isFixed(more);
+      this.last = { ...last, text: more.text, fromMs: more.startMs, untilMs: more.endMs, fixed };
+      if (!fixed) this.events.onWords(last.id, { words: more.text, before: [] });
+    } else if (more && !more.unclear && this.events.onMoreWords(last.id, more.text)) this.last = { ...last, text: more.text, fromMs: more.startMs, untilMs: more.endMs };
     for (const one of [...this.waiting]) this.check(one);
+  }
+
+  /** 「全部停」: forget each sentence that started before `atMs`, also when its 派工 or its words come later. */
+  drop(atMs: number): void {
+    this.droppedMs = Math.max(this.droppedMs, atMs);
+    for (const one of this.waiting.filter((w) => w.atMs < atMs)) {
+      this.done(one);
+      this.events.onNothing(one.id);
+    }
   }
 
   /** The 通話 is over. Returns true when the teacher asked for something that nobody does now. */
   close(): boolean {
     const lost = this.waiting.some((one) => {
       const words = this.newSentences(one).filter((s) => s.text).at(-1);
-      return words ? !words.says(HANG_UP) : !this.isSecond(one);
+      return words ? !this.events.isFixed(words) : !this.isSecond(one);
     });
     for (const { timer } of this.waiting) this.clock.clearTimeout(timer);
     this.waiting = [];
@@ -85,7 +103,7 @@ export class Dispatches {
 
   /** The sentences before this 派工 that have no 派工 yet. */
   private newSentences({ atMs }: Waiting) {
-    return this.transcript.between(atMs - LATE_MS - BEFORE_MS, atMs).filter((s) => s.startMs > this.last.untilMs);
+    return this.transcript.between(atMs - LATE_MS - BEFORE_MS, atMs).filter((s) => s.startMs > this.last.untilMs && s.startMs >= this.droppedMs);
   }
   /** The sentence of the last 派工, as it is now. */
   private lastSentence(): TeacherSentence | undefined {
@@ -99,7 +117,7 @@ export class Dispatches {
   }
 
   private isSecond({ atMs }: Waiting) {
-    return atMs <= Math.max(this.last.atMs, this.lastSentence()?.endMs ?? -Infinity, this.askedMs) + SAME_SENTENCE_MS;
+    return atMs <= Math.max(this.last.atMs, this.lastSentence()?.endMs ?? -Infinity, this.askedMs, this.droppedMs) + SAME_SENTENCE_MS;
   }
 
   private check(one: Waiting) {
@@ -144,10 +162,12 @@ export class Dispatches {
     const unclear = words.unclear && !to;
     // The echo rule can leave only a part of the command, but the whole command is known.
     const text = to && words.unclear ? { next: "下一頁", previous: "上一頁" }[to] : words.text;
-    this.last = { id: one.id, atMs: one.atMs, text, fromMs: words.startMs, untilMs: words.endMs, unclear };
+    this.last = { id: one.id, atMs: one.atMs, text, fromMs: words.startMs, untilMs: words.endMs, unclear, fixed: this.events.isFixed(words) };
+    if (this.last.fixed) return this.events.onNothing(one.id);
     if (unclear) return this.ask(one);
     this.askedMs = -Infinity;
-    const before = sentences.filter((s) => s.text && !s.unclear && s.endMs < words.startMs && s.endMs >= words.startMs - BEFORE_MS);
+    const afterFixed = sentences.slice(sentences.map((s) => this.events.isFixed(s)).lastIndexOf(true) + 1);
+    const before = afterFixed.filter((s) => s.text && !s.unclear && s.endMs < words.startMs && s.endMs >= words.startMs - BEFORE_MS);
     const said = { words: text, before: before.map((s) => s.text) };
     if (to) this.events.onPageTurn(one.id, to, said);
     else this.events.onWords(one.id, said);

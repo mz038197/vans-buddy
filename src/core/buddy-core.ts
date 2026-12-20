@@ -28,6 +28,8 @@ export interface BuddyCore {
   askTeacher(question: TeacherQuestion): Promise<TeacherAnswer>;
   permissionRequest(ask: PermissionAsk): Promise<string | null>;
   newConversation(): Promise<void>;
+  /** 「全部停止」 in the menu. It needs no 通話 and no network. Only the 新版 has it. */
+  stopAll?(): void;
   history(): CommandRecord[];
   settingsChanged(patch: Partial<OutputOptions>): void;
   permissionsChanged(patch: Partial<PermissionSwitches>): void;

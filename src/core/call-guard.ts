@@ -5,12 +5,12 @@ import { TEXT } from "./text";
 
 const REPORT_MS = 15_000;
 /** Without a good report for this long, the 通話 ends. The router uses the same time. */
-const SILENCE_MS = 45_000;
+export const SILENCE_MS = 45_000;
 
 export class CallGuard {
   private timer: unknown = null;
   private closed = false;
-  /** When the router took the last report. The connection counts as the first one. */
+  /** When the last good report went out, not when its answer came. The connection counts as the first one. */
   private goodAt: number;
   private reporting = false;
   private asleep = false;
@@ -64,10 +64,11 @@ export class CallGuard {
     // While the answer of the last report is open, nobody knows if it was good. It always comes (Call.report).
     if (this.reporting || this.endIfSilent()) return;
     this.reporting = true;
+    const sentAt = this.clock.now();
     try {
       await this.call.report();
       if (!this.asleep) {
-        this.goodAt = this.clock.now();
+        this.goodAt = sentAt;
         this.failed = false;
       }
     } catch (err) {

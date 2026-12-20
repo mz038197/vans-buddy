@@ -1,6 +1,7 @@
 // The `call` port of the 新版 (ADR 0011): the router starts and ends a 通話, and the 通話頁 carries the sound and the
 // events between the 夥伴 and OpenAI. One rule is above the others: a 通話 that started must end, because it costs money.
-import type { Call, CallEvent, CallPort, CallSetup, Clock, Speaker } from "../core/ports";
+import { type Call, type CallEvent, type CallPort, CallRefused, type CallSetup, type Clock, type Speaker } from "../core/ports";
+import { SILENCE_MS } from "../core/call-guard";
 import { TEXT } from "../core/text";
 import { LiveRouter } from "./live-router";
 import type { Log } from "./log";
@@ -92,6 +93,10 @@ class LiveCall implements Call {
   private interrupted = false;
   private session: { at: number; expiresAt?: number } | null = null;
   private connected = false;
+  /** When a monthly limit is reached, as the router said last. The router looks more often than the 夥伴 reports, so it ends the 通話 first. */
+  private minutesEndAt = Infinity;
+  /** When the request went out that gave minutesEndAt. */
+  private minutesAskedAt = 0;
   private said = 0;
 
   constructor(
@@ -121,15 +126,19 @@ class LiveCall implements Call {
     if (this.ending) return;
     // Nothing stops this request, and close() waits for it: the router starts the 通話 also when the 夥伴 hangs up the request.
     // When no answer comes at all, nobody has the id, and the router ends the 通話 after 45 seconds without a report.
+    const sentAt = this.options.clock.now();
     const start = this.router.start(model, offer, this.setup?.instructions);
-    this.starting = start.then(({ callId }) => void (this.callId = callId), () => {});
+    this.starting = start.then(({ callId, secondsLeft }) => {
+      this.callId = callId;
+      this.minutesLeft(sentAt, secondsLeft);
+    }, () => {});
     const { sdp } = await start;
     if (!this.ending) await this.page.answer(sdp);
   }
 
   private pageEvent(event: PageEvent) {
     if (event.type === "data") this.data(event.event, event.at);
-    else if (event.type === "lost") this.stop(TEXT.callLost);
+    else if (event.type === "lost") this.stop(this.lostProblem());
     else if (event.type === "interrupted") this.interrupted = true;
     else if (event.type === "connected") {
       this.open = true;
@@ -151,7 +160,7 @@ class LiveCall implements Call {
       const seconds = (event.session as { expires_at?: unknown } | undefined)?.expires_at;
       this.session ??= { at, ...(typeof seconds === "number" && { expiresAt: seconds * 1000 }) };
       this.maybeConnected();
-    } else if (type === "session.closed") this.stop(TEXT.callLost);
+    } else if (type === "session.closed") this.stop(this.lostProblem());
     else if (type === "error") this.options.log("live: OpenAI sent an error"); // Not its text: it can repeat what the 夥伴 sent.
   }
 
@@ -199,7 +208,26 @@ class LiveCall implements Call {
     if (!this.callId) throw new Error(TEXT.callNotOpened);
     // Without this, the router keeps a 通話 that only costs money (ADR 0011).
     if (this.interrupted) throw new Error(TEXT.callLost);
-    await this.router.heartbeat(this.callId);
+    const sentAt = this.options.clock.now();
+    try {
+      this.minutesLeft(sentAt, await this.router.heartbeat(this.callId));
+    } catch (err) {
+      if (err instanceof CallRefused && err.message === TEXT.callLost) throw new CallRefused(this.lostProblem());
+      throw err;
+    }
+  }
+
+  private minutesLeft(sentAt: number, seconds: number | undefined) {
+    this.minutesAskedAt = sentAt;
+    this.minutesEndAt = seconds === undefined ? Infinity : sentAt + seconds * 1000;
+  }
+
+  /** Why the other side ended the 通話: OpenAI and the router do not say it. */
+  private lostProblem(): string {
+    const now = this.options.clock.now();
+    // After SILENCE_MS without a report, for example in a sleep, the router ended the 通話 for that reason.
+    const heard = now - this.minutesAskedAt < SILENCE_MS;
+    return heard && now >= this.minutesEndAt ? TEXT.callMinutesUsed : TEXT.callLost;
   }
 
   end(): Promise<void> {
