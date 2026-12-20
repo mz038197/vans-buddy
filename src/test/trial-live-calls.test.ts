@@ -366,4 +366,5 @@ test("E：時間不夠念完時，剩下的句子說「時間不夠」，不算�
   const r = s.verdict("E", { "1": d, "2": { ...d, lines: d.lines.map((l) => ({ ...l, ok: true, slip: false, missed: undefined })) } });
   assert.equal(r.pass, null, lineOf(r));
   assert.match(r.open!, /^時間不夠，還有 \d+ 句沒有念到，不算念錯$/);
+  s.clean();
 });

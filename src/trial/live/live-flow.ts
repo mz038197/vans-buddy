@@ -10,7 +10,7 @@ import * as screens from "./live-screens";
 import { Money, type StateStore } from "./money";
 import { itemOf, ITEMS, partMinutes, READ_AGAIN_SECONDS, SECOND_READING_SECONDS, VOICE_AGAIN, type ItemId, type Part } from "./plan";
 import { LiveError, type LiveRouter } from "./router";
-import { endedWell, Scripts, SENTENCE_SECONDS, SPOKEN, waitsOf, type AnswerResult, type CueSpot, type LectureData, type SayState, type SlidesData, type StartStopData, type SwitchData, type TalkData } from "./scripts";
+import { endedWell, Scripts, SENTENCE_SECONDS, SPOKEN, waitsOf, type AnswerResult, type CueSpot, type LectureData, type SayState, type SentenceResult, type SlidesData, type StartStopData, type SwitchData, type TalkData } from "./scripts";
 import { SENTENCES, type Sentence } from "./words";
 
 export interface Player { done: Promise<void>; stop(): void; pause(on: boolean): void }
@@ -409,10 +409,21 @@ export class LiveFlow {
     const talk = (id: string) => state.parts[id]?.data as TalkData | undefined;
     const unread = () => SENTENCES.flatMap((list, p) => list.flatMap((s, i) => (talk(String(p + 1))?.lines[i].missed ? [{ s, part: String(p + 1), i }] : [])));
     const left = () => this.money.retestMinutesLeft() * 60 - END_SECONDS + 0.01;
+    const bad = () => ["1", "2"].some((id) => talk(id) && cannotPass(talk(id)!));
+    // The answers are saved one by one. The window can close in the middle of the questions.
+    const questions = () =>
+      this.askAbout(["1", "2"].flatMap((id) => talk(id)?.lines ?? []), true, () => {
+        for (const p of Object.values(state.parts)) p.good = partIsGood("E", p.data);
+        this.money.save();
+      });
+    await questions();
     const first = unread();
-    await this.ask(screens.retestIntroScreen(first.filter((u) => u.part === "1").map((u) => u.i + 1), !talk("2"), this.money.retestMinutesLeft()));
-    await this.ready();
-    while (!["1", "2"].some((id) => talk(id) && cannotPass(talk(id)!)) && !this.money.state.locked) {
+    if (!bad() && (first.length || !talk("2"))) {
+      await this.ask(screens.retestIntroScreen(first.filter((u) => u.part === "1").map((u) => u.i + 1), !talk("2"), this.money.retestMinutesLeft()));
+      await this.ready();
+    }
+    let failed = false;
+    while (!bad() && !this.money.state.locked) {
       const todo = unread();
       const second = !talk("2");
       // The second reading keeps its own time.
@@ -423,7 +434,7 @@ export class LiveFlow {
       const why = this.money.refusal("E", seconds / 60, this.p.clock.now());
       if (why) await this.ask(screens.refusedScreen(why));
       const places = reading === "again" ? todo : SENTENCES[1].map((s, i) => ({ s, part: "2", i }));
-      await this.ask(screens.retestReadyScreen(reading, places.length, seconds, todo.filter((u) => talk(u.part)!.lines[u.i].missed === "time").length));
+      await this.ask(screens.retestReadyScreen(reading, places.length, seconds, todo.filter((u) => talk(u.part)!.lines[u.i].missed === "time").length, failed));
       let d: TalkData;
       try {
         d = await this.read("E", places.map((x) => x.s), seconds, places.every((x) => x.part === "2") ? VOICES.second : VOICES.first, this.newScripts(() => {}), true);
@@ -433,10 +444,13 @@ export class LiveFlow {
         await this.ready();
         continue;
       }
+      // Nothing was read, so it says nothing about the 夥伴. The minutes count.
+      failed = !this.stopped && d.connectSeconds === null;
+      if (failed) continue;
+      // Vans does not read a sentence two times. A second reading that stopped goes on as missing sentences.
       if (this.stopped) {
-        // Vans does not read a good sentence two times. A second reading that stopped goes on as missing sentences.
-        if (reading === "second" && !d.lines.some((l) => l.ok)) throw new Back();
-        d = { ...d, reason: "asked", lines: d.lines.map((l) => (l.ok ? l : { say: l.say, heard: "", did: "", ok: null, slip: true, missed: "time" })) };
+        if (reading === "second" && d.lines.every((l) => l.missed)) throw new Back();
+        d = { ...d, reason: "asked" };
       }
       for (const id of new Set(places.map((x) => x.part))) {
         const old = talk(id);
@@ -447,8 +461,10 @@ export class LiveFlow {
       }
       this.money.save();
       if (this.stopped) throw new Back();
+      await questions();
     }
-    return judge("E", state);
+    const result = judge("E", state);
+    return talk("2") || result.pass !== null ? result : { ...result, open: "時間不夠，第二次 20 句還沒有念，不算念錯" };
   }
 
   /** Run one part. A setting that is missing shows up here at the latest; then Vans repairs it and the part starts again. */
@@ -565,8 +581,8 @@ export class LiveFlow {
     return d;
   }
 
-  /** One call in which Vans reads these sentences, and the questions after it. `late`: 「來不及念」 can be an answer. */
-  private async read(id: "E" | "FG", list: Sentence[], seconds: number, voice: string, scripts: Scripts, late: boolean): Promise<TalkData> {
+  /** One call in which Vans reads these sentences, and the questions after it. `later`: the caller asks them. */
+  private async read(id: "E" | "FG", list: Sentence[], seconds: number, voice: string, scripts: Scripts, later: boolean): Promise<TalkData> {
     await this.microphoneWorks();
     this.leaveIfStopped();
     this.show(screens.connectingScreen());
@@ -580,15 +596,20 @@ export class LiveFlow {
       latest = [s, n, state];
       draw(left);
     });
-    if (this.stopped) return d;
-    const unsure = d.lines.filter((l) => l.ok === null && !l.slip);
+    if (!this.stopped && !later) await this.askAbout(d.lines, false);
+    return d;
+  }
+
+  /** What the program cannot decide. `late`: 「來不及念」 can be an answer. */
+  private async askAbout(lines: SentenceResult[], late: boolean, answered = () => {}): Promise<void> {
+    const unsure = lines.filter((l) => l.ok === null && !l.slip);
     for (const [i, l] of unsure.entries()) {
       const button = await this.choose(screens.sentenceReviewScreen(l, i + 1, unsure.length, late));
       l.ok = button === "yes";
       l.slip = button === "slip" || button === "late";
       if (button === "late") l.missed = "late";
+      answered();
     }
-    return d;
   }
 
   /** Free: it only listens on this computer. */

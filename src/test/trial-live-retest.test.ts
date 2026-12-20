@@ -4,10 +4,11 @@ import assert from "node:assert/strict";
 import type { WorldFaults } from "../trial/live/fake-world";
 import { EVERY_LIVE_SCREEN, one, rehearseLive, retestState } from "../trial/live/live-rehearsal";
 import { judge } from "../trial/live/judge";
-import type { LiveState } from "../trial/live/money";
+import { Money, type LiveState } from "../trial/live/money";
 import { RETEST_MINUTES } from "../trial/live/plan";
 import { prepareRetest, type Transcript } from "../trial/live/retest";
 import type { TalkData } from "../trial/live/scripts";
+import { Talk } from "../trial/live/talk";
 import { SENTENCES } from "../trial/live/words";
 
 const ROOM: WorldFaults = { echoMs: 100, noiseMs: 2500, answerMs: 900, workMs: 700, resultMs: 2000, readMs: 1500 };
@@ -84,6 +85,62 @@ test("「停」真的錯了：不做第二次，也不能重做", async () => {
   assert.deepEqual(r.screens.find((s) => s.id === "T-E-bad")!.buttons.map((b) => b.id), ["back"]);
 });
 
+test("按停止以前做錯的「停」留著：再打開時先問 Vans，不會當成沒念到", async () => {
+  const faults: WorldFaults = { ...ROOM, mishear: (t) => t.replace("停。", "聽。") };
+  const first = await rehearseLive(one({ state: retestState(), faults, click: (s) => (s.id === "T-E-say" && s.big.startsWith("第 4 句") ? "stop" : s.id === "T-home" ? "back" : undefined) }));
+  assert.equal(lines(first.state, "1")[5].wrong, true);
+  const r = await rehearseLive(one({ state: first.state, faults }));
+  assert.equal(r.screens[0].id, "T-E-review-wrong");
+  assert.equal(r.state.items.E!.pass, false);
+  assert.equal(r.world.router.calls.length, 0);
+});
+
+test("問問題時視窗關掉：念過的句子已經存好，再打開時接著問", async () => {
+  // The state that the file has at the first question.
+  let file = retestState();
+  let saved = file;
+  const faults: WorldFaults = { ...ROOM, mishear: (t) => t.replace("天氣", "氣溫") };
+  await rehearseLive(one({ state: file, faults, stored: (s) => void (file = s), click: (s) => void (s.id === "T-E-review-unsure" && (saved = file)) }));
+  assert.ok(lines(saved, "2").every((l) => !l.missed));
+  const r = await rehearseLive(one({ state: saved, faults }));
+  assert.equal(r.screens[0].id, "T-E-review-unsure");
+  assert.equal(r.world.router.calls.length, 0, "nothing to read again");
+  assert.equal(r.state.items.E!.pass, true);
+});
+
+test("沒有接通：說清楚，再按「開始」可以接著念；時間照樣算", async () => {
+  const faults: WorldFaults = { ...ROOM, noConnection: true };
+  let readies = 0;
+  const r = await rehearseLive(one({ state: retestState(), faults, click: (s) => {
+    if (s.id === "T-E-retest-again" && ++readies === 2) faults.noConnection = false;
+    return undefined;
+  } }));
+  const again = r.screens.filter((s) => s.id === "T-E-retest-again");
+  assert.match(again[1].lines![0], /沒有接通/);
+  assert.equal(r.world.router.calls.length, 3);
+  assert.equal(r.state.items.E!.pass, true, JSON.stringify(r.results));
+  assert.ok(used(r.state) <= RETEST_MINUTES, String(used(r.state)));
+});
+
+test("router 算的比這個檔案多：6.5 分鐘照 router 的算；第二次沒有時間念時說清楚", async () => {
+  const state = retestState();
+  state.routerMinutes += 6.3;
+  assert.ok(Math.abs(new Money({ load: () => state, save: () => {} }).retestMinutesLeft() - 0.2) < 0.01);
+  const r = await rehearseLive(one({ state, faults: ROOM }));
+  assert.equal(r.world.router.calls.length, 0);
+  assert.equal(r.results[0].pass, null);
+  assert.equal(r.results[0].open, "時間不夠，第二次 20 句還沒有念，不算念錯");
+});
+
+test("沒有字的派工晚到：畫面上是下一句，但是沒有人說話，所以算上一句；有人說話就算這一句", () => {
+  const talk = new Talk();
+  talk.turns.push({ at: 1000, say: "夥伴，打開檔案。" }, { at: 20_000, say: "夥伴，停。" });
+  talk.sounds.teacher.push({ start: 2000, end: 4000 }, { start: 20_300, end: 20_440 });
+  assert.equal(talk.wordsOfWork(21_500, 0, -1).turn, 0);
+  talk.sounds.teacher.push({ start: 20_700, end: 21_600 });
+  assert.equal(talk.wordsOfWork(22_000, 0, -1).turn, 1);
+});
+
 test("重測的畫面都在截圖的清單裡", async () => {
   const all = (await Promise.all(EVERY_LIVE_SCREEN.map(rehearseLive))).flatMap((r) => r.screens.map((s) => s.id));
   for (const id of ["T-E-retest-intro", "T-E-retest-again", "T-E-retest-second", "T-E-again", "T-E-open"]) assert.ok(all.includes(id), id);
@@ -111,7 +168,7 @@ test("記錄檔的修改：沒有字也沒有派工的句子要補念，其他�
   assert.equal(done[12].ok, false);
   assert.deepEqual(done.flatMap((l, i) => (l.missed ? [i] : [])), [2]);
   assert.ok(done.every((l) => l.missed || l.wait === 1.5), JSON.stringify(done.map((l) => l.wait)));
-  assert.deepEqual([next.items.E!.tried, next.items.E!.pass, next.retest], [false, null, { from: 3, minutes: 6.5 }]);
+  assert.deepEqual([next.items.E!.tried, next.items.E!.pass, next.retest!.from, next.retest!.minutes], [false, null, 3, 6.5]);
   assert.equal(judge("E", next.items.E!).pass, null);
   assert.throws(() => prepareRetest(next, t));
 });

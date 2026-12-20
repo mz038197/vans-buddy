@@ -20,8 +20,8 @@ export interface LiveState {
   smallCalls: number;
   locked: string | null;
   openCalls: OpenCall[];
-  /** Vans agreed only to this much more of trial E, and to no other paid trial. `from`: the minutes of E before it. */
-  retest?: { from: number; minutes: number };
+  /** Vans agreed only to this much more of trial E, and to no other paid trial. `from`: the minutes of E before it. `total`: those of all trials. */
+  retest?: { from: number; minutes: number; total: number };
   items: Partial<Record<ItemId, ItemState>>;
 }
 export const newState = (): LiveState => ({ version: 1, month: null, routerMinutes: 0, sinceRouter: 0, estimates: [], smallCalls: 0, locked: null, openCalls: [], items: {} });
@@ -113,7 +113,10 @@ export class Money {
 
   retestMinutesLeft(): number {
     const { retest } = this.state;
-    return retest ? Math.max(0, retest.from + retest.minutes - this.item("E").minutes) : 0;
+    if (!retest) return 0;
+    // The router can know a call that this file does not, for example when its answer to the start got lost.
+    const used = Math.max(this.item("E").minutes - retest.from, this.ended() - retest.total);
+    return Math.max(0, retest.minutes - used);
   }
 
   opened(call: OpenCall): void {

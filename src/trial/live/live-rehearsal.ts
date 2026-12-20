@@ -6,13 +6,15 @@ import type { Screen } from "../screens";
 import { FAKE_KEY, FakeRouter } from "./fake-router";
 import { FakeWorld, type WorldFaults } from "./fake-world";
 import { LiveFlow, type LivePorts, type Mix, type Studio } from "./live-flow";
-import { newState, type LiveState } from "./money";
+import { Money, newState, type LiveState } from "./money";
 import { ITEMS, itemMinutes, RETEST_MINUTES, type ItemId } from "./plan";
 import type { StartRequest } from "./router";
 import { waitsOf, type SentenceResult, type TalkData } from "./scripts";
 import { SENTENCES } from "./words";
 
 export interface LiveRehearsal {
+  /** What the file has after each change. */
+  stored?(state: LiveState): void;
   /** What Vans clicks on a screen. undefined: the blue button, or the first one that is not 「停止」. */
   click?: (screen: Screen, times: number) => string | undefined;
   /** What Vans pastes as the key, one after the other. The last one repeats. */
@@ -60,7 +62,7 @@ export function retestState(): LiveState {
   const data: TalkData = { connectSeconds: 1.4, lifeSeconds: 7200, reason: "asked", minutes: 3.1, notes: [], voice: "bailin", lines, waits: waitsOf(lines), score: 4 };
   state.items.E = { minutes: 3.1, pass: null, tried: false, parts: { "1": { good: false, data } } };
   state.routerMinutes += 3.1;
-  state.retest = { from: 3.1, minutes: RETEST_MINUTES };
+  state.retest = { from: 3.1, minutes: RETEST_MINUTES, total: new Money({ load: () => state, save: () => {} }).minutes(0) };
   return state;
 }
 
@@ -110,7 +112,10 @@ export async function rehearseLive(r: LiveRehearsal): Promise<{ screens: Screen[
         if (r.broken) throw new Error("broken");
         return structuredClone(state);
       },
-      save: (s) => void (state = structuredClone(s)),
+      save: (s) => {
+        state = structuredClone(s);
+        r.stored?.(state);
+      },
     },
     envKey: () => r.envKey ?? null,
     connect: (key) => {

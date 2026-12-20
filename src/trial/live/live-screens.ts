@@ -184,15 +184,15 @@ export const retestIntroScreen = (again: number[], second: boolean, minutes: num
     buttons: [{ id: "go", label: "開始", note: `最多${price(minutes).slice(2)}`, enter: true }, BACK],
   };
 };
-/** `unread`: sentences that the call before this one had no time for. */
-export const retestReadyScreen = (what: "again" | "second", count: number, seconds: number, unread: number): Screen => ({
+/** `unread`: sentences that the call before this one had no time for. `failed`: that call did not connect. */
+export const retestReadyScreen = (what: "again" | "second", count: number, seconds: number, unread: number, failed: boolean): Screen => ({
   id: `T-E-retest-${what}`,
   layout: "full",
   hand: "you",
   strip: YOU,
   time: `最多 ${minutesWords(seconds)}`,
   big: what === "second" ? "第二次：請到空教室" : `補念 ${count} 句`,
-  lines: [...(unread ? [`剛剛有 ${unread} 句沒有念到，因為時間不夠。這不算念錯。`] : []), ...(what === "second" ? ["用你上課的麥克風和喇叭。教室裡不要有別人。"] : []), "看到大字就念。夥伴說完結果，才會出現下一句。", "畫面說「請再念一次」時，再念同一句。", `按「開始」，試過麥克風就會花錢，最多${price(seconds / 60).slice(2)}。`],
+  lines: [...(failed ? ["剛剛沒有接通，所以還沒開始念。念好的句子都留著。"] : unread ? [`剛剛有 ${unread} 句沒有念到，因為時間不夠。這不算念錯。`] : []), ...(what === "second" ? ["用你上課的麥克風和喇叭。教室裡不要有別人。"] : []), "看到大字就念。夥伴說完結果，才會出現下一句。", "畫面說「請再念一次」時，再念同一句。", `按「開始」，試過麥克風就會花錢，最多${price(seconds / 60).slice(2)}。`],
   buttons: [{ id: "go", label: "開始", enter: true }, { id: "back", label: "先休息，回到清單" }],
 });
 export const connectingScreen = (): Screen => ({ id: "T-E-connecting", layout: "full", hand: "auto", strip: "先不要說話", time: "幾秒鐘", big: "正在接通", lines: ["接通以後，這裡會出現第一句。"], buttons: [STOP] });

@@ -2,7 +2,7 @@
 // Run it one time: node dist/trial/live/retest.js <the folder with state.json>. THROWAWAY code.
 import { copyFileSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { StateFile, type LiveState } from "./money";
+import { Money, StateFile, type LiveState } from "./money";
 import { RETEST_MINUTES } from "./plan";
 import { judgeSentence, waitsOf, type TalkData } from "./scripts";
 import { Talk, type Heard } from "./talk";
@@ -34,7 +34,7 @@ export function prepareRetest(state: LiveState, t: Transcript): LiveState {
   if (n !== t.jobs.length) throw new Error("the transcript has more work than the result");
   return {
     ...state,
-    retest: { from: e.minutes, minutes: RETEST_MINUTES },
+    retest: { from: e.minutes, minutes: RETEST_MINUTES, total: new Money({ load: () => state, save: () => {} }).minutes(0) },
     items: { ...state.items, E: { ...e, pass: null, tried: false, parts: { "1": { good: false, data: { ...data, lines, waits: waitsOf(lines) } } } } },
   };
 }

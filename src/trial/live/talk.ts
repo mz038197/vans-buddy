@@ -17,6 +17,8 @@ const SAME_CLOCK_MS = 150;
 const SLOWEST_WORDS_MS = 2500;
 /** The sound of a sentence can end this much before or after its last word. More than that is noise or the speaker. */
 const SAME_END_MS = 300;
+/** The shortest voice that can be a sentence. The speaker in the microphone was at most 140 ms. */
+const VOICE_MS = 400;
 
 const textOf = (words: Heard[]): string => words.map((h) => h.text).join("").trim();
 /** The words after the last long break. */
@@ -102,8 +104,13 @@ export class Talk {
     const clock = this.clock();
     const said = fresh.filter((w, i) => w.word.text.trim() && !fresh.slice(i + 1, i + 2).some((x) => x.word.startMs - w.word.endMs <= NEW_SENTENCE_MS));
     const last = said.filter((w) => w.word.endMs + clock <= at + SAME_CLOCK_MS).at(-1) ?? said.at(-1);
-    // No words came. Nobody can read a sentence and get work for it in one second.
-    if (!last) return { words: [], turn: this.turnAt(at - 1000) };
+    // No words came. Without a voice since this sentence came on the screen, the work is a late one of the sentence before it.
+    if (!last) {
+      const turn = this.turnAt(at);
+      const shown = this.turns[turn]?.at ?? 0;
+      const voice = this.sounds.teacher.some((s) => Math.min(s.end ?? at, at) - Math.max(s.start, shown) >= VOICE_MS);
+      return { words: [], turn: !voice && turn - 1 > takenTurn ? turn - 1 : turn };
+    }
     return { words: fresh.filter((w) => w.turn === last.turn).map((w) => w.word), turn: last.turn };
   }
 
