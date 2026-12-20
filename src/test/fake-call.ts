@@ -1,7 +1,7 @@
 // The 假通話: a test writes events with times, and the fake clock sends them.
 // The shapes and the times come from the real 通話 of VC-329 (its comment 「給正式版用的經驗」). The sentences are made up.
 // A clean 假通話 hid two bugs there, so start from MESSY or from the builders below, not from one tidy event.
-import type { Call, CallBuddyPorts, CallEvent, CallPort, CallSetup, Clock, Dispatch, DispatchReader, DispatchWords, Speaker } from "../core/ports";
+import type { Call, CallBuddyPorts, CallEvent, CallPort, CallSetup, Clock, Dispatch, DispatchReader, DispatchWords, PageTurn, Slides, Speaker } from "../core/ports";
 import { makeFakes } from "./fakes";
 
 /** How the next 通話 goes. */
@@ -19,8 +19,20 @@ export function makeCallFakes({ call = {}, ...opts }: Parameters<typeof makeFake
   const f = makeFakes(opts);
   const calls = new FakeCalls(f.clock, call);
   const reader = new FakeDispatchReader();
-  const ports: CallBuddyPorts = { ...f.ports, call: calls, dispatchReader: reader };
-  return { ...f, ports, calls, reader };
+  const slides = new FakeSlides();
+  const ports: CallBuddyPorts = { ...f.ports, call: calls, dispatchReader: reader, slides };
+  return { ...f, ports, calls, reader, slides };
+}
+
+/** A slide show runs and each step works, unless the test gives another answer. */
+export class FakeSlides implements Slides {
+  /** The steps that the 夥伴 asked for, oldest first. */
+  readonly turns: PageTurn[] = [];
+  answer: () => Promise<boolean> = async () => true;
+  turn(to: PageTurn): Promise<boolean> {
+    this.turns.push(to);
+    return this.answer();
+  }
 }
 
 /** The small model of the router. It makes a new 指令 of the words as they are, unless the test gives another answer. */

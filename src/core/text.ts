@@ -62,6 +62,8 @@ export const TEXT = {
   addition: (goal: string, text: string) => `這是對「${goal}」的補充，不是新的指令：${text}`,
   /** Claude Code stopped after a step that did not work, and did not say why. */
   stepNotDone: "有一步沒有做成，也沒有說明原因。",
+  /** Nobody knows if the slide changed, so the 夥伴 does not try again. */
+  pageNotTurned: "PowerPoint 沒有正常回應，投影片可能沒有換頁。請看一下畫面。",
   inCallWith: (time: string, work: string) => `通話中 ${time}｜${work}`,
   /** `next`: the first 指令 that waits. `more`: how many wait after it. */
   workAndQueue: (work: string, next: string, more: number) => `${work}｜等前面那件事：${next}${more ? `（後面還有 ${more} 件）` : ""}`,

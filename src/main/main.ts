@@ -31,6 +31,8 @@ import { RouterDispatchReader } from "./dispatch-reader";
 import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog } from "./log";
 import { PageVoice } from "./page-voice";
+import { launchHelper } from "./helper-process";
+import { PowerPointSlides } from "./slides";
 import { clipboardPaste } from "./paste";
 import { listOpenWindows } from "./windows";
 import { buddyFolderPaths, ensureBuddyFolder } from "./buddy-folder";
@@ -110,6 +112,9 @@ function start() {
   const transcriber = new RouterTranscriber({ apiKey: () => apiKeys.get() });
   // The page reports when the microphone of the current listening opens or fails (buddy:mic-ready, buddy:mic-failed).
   let microphone: MicrophoneEvents | null = null;
+  const slides = new PowerPointSlides(launchHelper(path.join(ROOT, "helpers", "slides.ps1")), clock);
+  if (newVersion) slides.start();
+  app.on("will-quit", () => slides.stop());
   const ports: CallBuddyPorts = {
     clock,
     recorder: {
@@ -138,6 +143,7 @@ function start() {
     },
     call: wireCalls({ apiKey: () => apiKeys.get(), clock, log }),
     dispatchReader: new RouterDispatchReader({ apiKey: () => apiKeys.get() }),
+    slides,
   };
   const buddy = createBuddy(newVersion, ports);
   wireWakeKey(ROOT, buddy, settings);
