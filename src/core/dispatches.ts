@@ -1,6 +1,6 @@
 // The 派工 of one 通話. A 派工 has only an id, so this finds its words in the 逐字稿: they can come later, or not at all.
 // It compares the times of the events, not the times when they arrive.
-import { NEXT_PAGE, PREVIOUS_PAGE } from "./fixed-phrases";
+import { NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE } from "./fixed-phrases";
 import type { Clock, DispatchWords, PageTurn } from "./ports";
 import type { TeacherSentence, Transcript } from "./transcript";
 
@@ -11,6 +11,8 @@ export interface DispatchEvents {
   onWords(id: string, said: DispatchWords, sentences: TeacherSentence[]): void;
   /** The same, when the whole sentence is 「下一頁」 or 「上一頁」. */
   onPageTurn(id: string, to: PageTurn, said: DispatchWords, sentences: TeacherSentence[]): void;
+  /** The whole sentence is 「開新對話」. It ends this 通話. */
+  onNewConversation(): void;
   /** More words of the sentence of `id` came. Returns false when it is too late to use them. */
   onMoreWords(id: string, words: string): boolean;
   /** The 前台 must ask the teacher: there are no words, or not all of them. */
@@ -126,11 +128,12 @@ export class Dispatches {
   }
 
   private check(one: Waiting) {
+    if (!this.waiting.includes(one)) return; // The one before it ended the 通話.
     const sentences = this.newSentences(one);
     const spoken = sentences.filter((s) => s.text);
-    // After 「下一頁」 the teacher goes on with the lecture at once. A sentence that was not over yet is not the one.
+    // After 「下一頁」 or 「開新對話」 the teacher goes on with the lecture at once. A sentence that was not over yet is not the one.
     const over = spoken.filter((s) => s.endMs <= one.atMs).at(-1);
-    const words = over && one.atMs - over.endMs <= SOON_MS && pageTurnOf(over) ? over : spoken.at(-1);
+    const words = over && one.atMs - over.endMs <= SOON_MS && (pageTurnOf(over) || over.says(NEW_CONVERSATION)) ? over : spoken.at(-1);
     const newest = sentences.at(-1);
     // A long echo came after the words, so the 派工 can be for the echo.
     const afterEcho = newest?.text === "" && newest.unclear;
@@ -164,12 +167,14 @@ export class Dispatches {
   private take(one: Waiting, words: TeacherSentence, sentences: TeacherSentence[]) {
     this.done(one);
     const to = pageTurnOf(words);
-    const unclear = words.unclear && !to;
+    const newConversation = words.says(NEW_CONVERSATION);
+    const unclear = words.unclear && !to && !newConversation;
     // The echo rule can leave only a part of the command, but the whole command is known.
     const text = to && words.unclear ? { next: "下一頁", previous: "上一頁" }[to] : words.text;
     this.last = { id: one.id, atMs: one.atMs, text, fromMs: words.startMs, untilMs: words.endMs, unclear, fixed: this.events.isFixed(words) };
     if (this.last.fixed) return this.events.onNothing(one.id);
     if (unclear) return this.ask(one);
+    if (newConversation) return this.events.onNewConversation();
     this.askedMs = -Infinity;
     const afterFixed = sentences.slice(sentences.map((s) => this.events.isFixed(s)).lastIndexOf(true) + 1);
     const before = afterFixed.filter((s) => s.text && !s.unclear && s.endMs < words.startMs && s.endMs >= words.startMs - BEFORE_MS);

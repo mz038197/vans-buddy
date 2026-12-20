@@ -127,7 +127,7 @@ class LiveCall implements Call {
     // Nothing stops this request, and close() waits for it: the router starts the 通話 also when the 夥伴 hangs up the request.
     // When no answer comes at all, nobody has the id, and the router ends the 通話 after 45 seconds without a report.
     const sentAt = this.options.clock.now();
-    const start = this.router.start(model, offer, this.setup?.instructions);
+    const start = this.router.start(model, offer, this.setup);
     this.starting = start.then(({ callId, secondsLeft }) => {
       this.callId = callId;
       this.minutesLeft(sentAt, secondsLeft);

@@ -4,6 +4,7 @@ import { CallCommands, reasonOf, type CallCommand } from "./call-commands";
 import { CallDictation } from "./call-dictation";
 import { CallGuard } from "./call-guard";
 import { CallQuestions, type CallQuestion, type PossibleAnswer } from "./call-questions";
+import { CALL_LIMITS, Conversation, READER_LIMITS } from "./conversation";
 import type { Recording } from "./dictation";
 import { Dispatches } from "./dispatches";
 import { HANG_UP, STOP, STOP_ALL } from "./fixed-phrases";
@@ -59,6 +60,8 @@ export class CallBuddy implements BuddyCore {
   private language: BuddyLanguage = DEFAULT_LANGUAGE;
   private readonly commands: CallCommands<Source>;
   private readonly questions: CallQuestions<Source>;
+  /** It goes on over many 通話. */
+  private conversation = new Conversation();
   private readonly dictation: CallDictation;
   /** The last values of the 聽寫 that the 通話 knows. */
   private recording = false;
@@ -79,6 +82,7 @@ export class CallBuddy implements BuddyCore {
         this.showWork(text);
       },
       onEnd: (command, end) => {
+        this.conversation.ended(command.goal, end, ports.clock.now());
         this.tellFront(command.source, (end.ok ? forFront.result : end.stopped ? forFront.stopped : forFront.failure)(end.text));
         this.work = null;
         this.show(end.text, !end.ok && !end.stopped);
@@ -224,11 +228,12 @@ export class CallBuddy implements BuddyCore {
   private startCall() {
     this.clearNotice();
     // A 通話 and its 指令 keep the 夥伴語言 that the 通話 started with: nothing can give the 前台 another one.
-    const { language } = this;
+    const { language, conversation } = this;
+    const history = conversation.forCall(this.commands.open);
     const call = this.ports.call.start((event) => {
       // After its end, a 通話 can still send events. They must not touch the next 通話.
       if (this.call === call) this.callEvent(event);
-    }, { instructions: frontInstructions(language) });
+    }, { instructions: frontInstructions(language), ...(history.length && { history }) });
     this.call = call;
     const transcript = new Transcript(this.ports.clock, (sentence) => {
       if (sentence.says(HANG_UP)) return this.endCall();
@@ -240,13 +245,17 @@ export class CallBuddy implements BuddyCore {
     const add = (delegation: string, said: DispatchWords, sentences: TeacherSentence[]) => {
       const answer = this.questions.possibleAnswer(sentences);
       if (this.commands.starting) call.say(TEXT.stillStarting, delegation);
-      commands.set(delegation, this.commands.add({ call, delegation, answer }, said, language, answer?.question.question));
+      const dialogue = conversation.forReader(transcript.dialogue(READER_LIMITS.lines, sentences[0].startMs));
+      commands.set(delegation, this.commands.add({ call, delegation, answer }, said, language, dialogue, answer?.question.question));
       this.render();
     };
     this.dispatches = new Dispatches(this.ports.clock, transcript, {
       isFixed,
       onWords: add,
-      onPageTurn: (delegation, to, said, sentences) => void this.turnPage({ call, delegation }, to, () => add(delegation, said, sentences)),
+      onPageTurn: (delegation, to, said, sentences) => void this.turnPage({ call, delegation }, to, () => {
+        if (this.conversation === conversation) add(delegation, said, sentences);
+      }),
+      onNewConversation: () => void this.newConversation(),
       onMoreWords: (delegation, words) => {
         const command = commands.get(delegation);
         return command !== undefined && this.commands.moreWords(command, words);
@@ -333,12 +342,28 @@ export class CallBuddy implements BuddyCore {
     this.render();
   }
 
+  /** 「開新對話」, from the menu or said: the 通話 ends, every 指令 stops, and the next 通話 knows nothing of before. */
+  async newConversation(): Promise<void> {
+    if (this.call) this.endCall();
+    this.stopAll();
+    this.conversation = new Conversation();
+    this.work = null;
+    try {
+      await this.commands.renew();
+      this.show(TEXT.newConversationDone, false);
+    } catch (err) {
+      this.show(TEXT.newConversationFailed(reasonOf(err)), true);
+    }
+  }
+
   /** The only way out of a 通話, so each one ends exactly one time. The 大腦 goes on. `problem`: what the teacher must know. */
   private endCall(problem?: string) {
     // No more words come, so a last 「停」 does not wait for them.
     const last = this.transcript?.between(0, Infinity).at(-1);
     if (last && !last.complete) this.stopWhenSaid(last);
-    const call = this.call;
+    const { call, connectedAt } = this;
+    if (connectedAt !== null)
+      this.conversation.add((this.transcript?.dialogue(CALL_LIMITS.lines) ?? []).map(({ who, text, startMs }) => ({ who, text, at: connectedAt + startMs })));
     this.call = null;
     this.connectedAt = null;
     this.frontSpeaks = false;
@@ -483,8 +508,6 @@ export class CallBuddy implements BuddyCore {
     return this.questions.ask(question, command.record.text, command.source, readBy);
   }
 
-  // ---- Not in the 新版 yet ----
-  async newConversation(): Promise<void> {}
   settingsChanged(): void {}
 }
 

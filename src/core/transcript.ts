@@ -1,7 +1,7 @@
 // The 逐字稿 of one 通話. It makes sentences of the teacher from the pieces that come, and leaves out the echo of the speaker.
 // All times inside it are the times of the events, because the pieces can arrive late and in any order.
 import { plain, type FixedPhrases } from "./fixed-phrases";
-import type { CallEvent, Clock } from "./ports";
+import type { CallEvent, Clock, DialogueLine } from "./ports";
 
 type Words = Extract<CallEvent, { type: "words" }>;
 
@@ -75,11 +75,11 @@ export class Transcript {
     this.timers.add(timer);
   }
 
-  /** The sentences of the teacher that started before `toMs` and ended at `fromMs` or later, oldest first. The last ones can be incomplete. */
-  between(fromMs: number, toMs: number): TeacherSentence[] {
+  /** The sentences of the teacher that started before `toMs` and ended at `fromMs` or later, oldest first. The last ones can be incomplete. `limit`: only this many of the newest. */
+  between(fromMs: number, toMs: number, limit = Infinity): TeacherSentence[] {
     const list = this.pieces.teacher;
     const out: TeacherSentence[] = [];
-    for (let i = list.length - 1; i >= 0; ) {
+    for (let i = list.length - 1; i >= 0 && out.length < limit; ) {
       const words = sentenceAround(list, list[i]);
       i -= words.length;
       if (endOf(words) < fromMs) break;
@@ -98,6 +98,22 @@ export class Transcript {
       out.push({ text: textOf(words), startMs: words[0].startMs, endMs: endOf(words) });
     }
     return out;
+  }
+
+  /**
+   * The newest sentences of both sides that started before `toMs`, at most `limit`, in the order of the times. The echo
+   * and an unclear rest of a sentence are not in it. A long 通話 has thousands of sentences, so it does not look at all of them.
+   */
+  dialogue(limit: number, toMs = Infinity): (DialogueLine & { startMs: number })[] {
+    const front: (DialogueLine & { startMs: number })[] = [];
+    const list = this.pieces.front;
+    for (let i = list.length - 1; i >= 0 && front.length < limit; ) {
+      const words = sentenceAround(list, list[i]);
+      i -= words.length;
+      if (words[0].startMs < toMs) front.push({ who: "front", text: textOf(words), startMs: words[0].startMs });
+    }
+    const teacher = this.between(-Infinity, toMs, limit).filter((s) => s.text && !s.unclear).map(({ text, startMs }) => ({ who: "teacher" as const, text, startMs }));
+    return [...teacher, ...front].sort((a, b) => a.startMs - b.startMs).slice(-limit);
   }
 
   /** No sentence comes after this. */
