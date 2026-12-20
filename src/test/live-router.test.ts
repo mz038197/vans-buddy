@@ -121,7 +121,9 @@ test("按一下接通，再按一下掛斷：用清單的第一個模型、夥�
   assert.equal(w.view.state, "connecting");
   assert.deepEqual(w.router.calls.map((c) => c.route), ["GET /v1/live/models", SESSIONS]);
   assert.deepEqual([...new Set(w.router.calls.map((c) => c.key))], [`Bearer ${KEY}`]);
-  assert.deepEqual(w.router.calls[1].body, { model: "openai@gpt-live-1.2", sdp: OFFER, voice: "bailin" });
+  const { instructions, ...body } = w.router.calls[1].body as Record<string, unknown>;
+  assert.deepEqual(body, { model: "openai@gpt-live-1.2", sdp: OFFER, voice: "bailin" });
+  assert.match(String(instructions), /夥伴/);
   assert.deepEqual(w.pages[0].did, ["answer"]);
 
   // The network is open, but the session has not started: nobody hears the teacher yet.

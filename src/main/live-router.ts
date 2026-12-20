@@ -61,8 +61,8 @@ export class LiveRouter {
   }
 
   /** Start a 通話. It costs money from here on, also when nobody waits for the answer. */
-  async start(model: string, sdp: string): Promise<{ callId: string; sdp: string }> {
-    const reply = (await this.send(this.long, "POST", "/v1/live/sessions", { model, sdp, voice: VOICE })) as { call_id?: unknown; sdp?: unknown } | null;
+  async start(model: string, sdp: string, instructions?: string): Promise<{ callId: string; sdp: string }> {
+    const reply = (await this.send(this.long, "POST", "/v1/live/sessions", { model, sdp, voice: VOICE, instructions })) as { call_id?: unknown; sdp?: unknown } | null;
     if (typeof reply?.call_id !== "string") throw new Error(TEXT.callNotOpened);
     return { callId: reply.call_id, sdp: String(reply.sdp) };
   }

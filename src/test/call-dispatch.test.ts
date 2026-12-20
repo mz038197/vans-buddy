@@ -11,6 +11,7 @@ import type { AgentPort, Dispatch } from "../core/ports";
 import { AcpAgent } from "../main/acp";
 import { buddyFolderPaths, ensureBuddyFolder } from "../main/buddy-folder";
 import { RouterDispatchReader } from "../main/dispatch-reader";
+import { LiveCalls, type CallPage } from "../main/live-call";
 import { loggedAgent } from "../main/logged-agent";
 import { BUDDY_RULES, CALL_RULES, ensureWorkspace } from "../main/workspace";
 import { delegation, frontSays, frontSaysWithEcho, inAnyOrder, makeCallFakes, MESSY, sound, teacherSays, type TimedEvent } from "./fake-call";
@@ -318,6 +319,23 @@ test("前台的指示：只回應直接對它說的話；「好」不代表做�
   assert.match(instructions, /只回應直接對你說的話/);
   assert.match(instructions, /「好」只代表你聽到了/);
   assert.ok(instructions.length < 20_000);
+});
+
+test("真的通話程式把前台的指示交給 router", async (t) => {
+  const bodies: { path: string; body: Record<string, unknown> }[] = [];
+  const fetch = (async (url: unknown, init?: RequestInit) => {
+    const { pathname } = new URL(String(url));
+    if (init?.body) bodies.push({ path: pathname, body: JSON.parse(String(init.body)) });
+    return new Response(JSON.stringify({ data: [{ id: "live-model" }], call_id: "call-1", sdp: "answer" }));
+  }) as typeof globalThis.fetch;
+  const page: CallPage = { open: async () => "offer", answer: async () => {}, send: () => {}, hear: () => {}, silence: () => {}, close: () => {} };
+  const clock = { now: () => Date.now(), setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout: (h: unknown) => clearTimeout(h as NodeJS.Timeout) };
+  const calls = new LiveCalls({ baseUrl: "https://router.test", apiKey: () => "k", fetch, clock, log: () => {}, newPage: () => page });
+  t.after(() => calls.endAll());
+  calls.start(() => {}, { instructions: "只回應老師。" });
+  for (let i = 0; i < 20 && !bodies.length; i++) await flush();
+  assert.equal(bodies[0].path, "/v1/live/sessions");
+  assert.equal(bodies[0].body.instructions, "只回應老師。");
 });
 
 /** The connection to Claude Code of the app, with the fake ACP agent behind it. */

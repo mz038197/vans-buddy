@@ -1,6 +1,6 @@
 // The `call` port of the 新版 (ADR 0011): the router starts and ends a 通話, and the 通話頁 carries the sound and the
 // events between the 夥伴 and OpenAI. One rule is above the others: a 通話 that started must end, because it costs money.
-import type { Call, CallEvent, CallPort, Clock, Speaker } from "../core/ports";
+import type { Call, CallEvent, CallPort, CallSetup, Clock, Speaker } from "../core/ports";
 import { TEXT } from "../core/text";
 import { LiveRouter } from "./live-router";
 import type { Log } from "./log";
@@ -52,8 +52,8 @@ export class LiveCalls implements CallPort {
 
   constructor(private readonly options: LiveCallOptions) {}
 
-  start(onEvent: (event: CallEvent) => void): Call {
-    const call = new LiveCall(this.options, onEvent, () => this.open.delete(call));
+  start(onEvent: (event: CallEvent) => void, setup?: CallSetup): Call {
+    const call = new LiveCall(this.options, setup, onEvent, () => this.open.delete(call));
     this.open.add(call);
     if (this.quitting) queueMicrotask(() => call.stop());
     else call.connect();
@@ -92,6 +92,7 @@ class LiveCall implements Call {
 
   constructor(
     private readonly options: LiveCallOptions,
+    private readonly setup: CallSetup | undefined,
     private readonly onEvent: (event: CallEvent) => void,
     private readonly over: () => void,
   ) {
@@ -116,7 +117,7 @@ class LiveCall implements Call {
     if (this.ending) return;
     // Nothing stops this request, and close() waits for it: the router starts the 通話 also when the 夥伴 hangs up the request.
     // When no answer comes at all, nobody has the id, and the router ends the 通話 after 45 seconds without a report.
-    const start = this.router.start(model, offer);
+    const start = this.router.start(model, offer, this.setup?.instructions);
     this.starting = start.then(({ callId }) => void (this.callId = callId), () => {});
     const { sdp } = await start;
     if (!this.ending) await this.page.answer(sdp);
