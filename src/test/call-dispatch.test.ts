@@ -273,7 +273,7 @@ test("老師的話的開頭和前台有一個字一樣，後面黏著前台的�
 });
 
 test("真的回音，只有一部分、切成好幾段、晚一點或有一個字聽錯，都不會變成指令", async () => {
-  for (const pieces of [["水果簡報打開了"], ["水果", "簡報", "打開了"], ["簡報打", "開"], ["打開了"], ["開了"], ["了"], ["水果檢報", "打開了"]])
+  for (const pieces of [["水果簡報打開了"], ["水果", "簡報", "打開了"], ["簡報打", "開"], ["打開了"], ["開了"], ["了"], ["水果檢報", "打開了"], ["隨果簡報打開囉"]])
     for (const lateMs of [0, 200, 400]) {
       const startMs = 1000 + Math.max(0, "水果簡報打開了".indexOf(pieces[0])) * 150 + lateMs;
       const t = await inCall([...frontSays(1000, "水果簡報打開了。"), ...said(startMs, ...pieces), ...delegation(3000)]);
@@ -326,6 +326,30 @@ test("老師重複前台剛說的話，被當成回音時，前台照樣問；�
   assert.deepEqual(t.call.said, [
     { text: MAYBE_AGAIN, delegation: "work-2450" }, { text: "", delegation: "work-10000" }, { text: SAY_AGAIN, delegation: "work-22000" },
   ]);
+});
+
+test("老師的指令以後，前台的回音有一個字聽錯：「好」不算在比例裡，回音不會變成第二個指令", async () => {
+  for (const lateMs of [200, 300, 400]) {
+    const t = await inCall([...said(500, "把燈關掉"), ...delegation(1500), ...frontSays(2000, "好，關燈了"), ...said(2000 + lateMs, "好觀燈了"), ...delegation(3500)]);
+    await t.pass(7000);
+    await t.agent.reply("關掉了。");
+    await t.pass(1000);
+    assert.deepEqual(t.agent.prompts, ["把燈關掉"], `${lateMs}`);
+  }
+});
+
+test("前台的短回音黏在已經送出的指令後面：第二個派工是重複的，前台不問", async () => {
+  // The sentence of the teacher ends at 1100, and the echo at 1800.
+  const t = await inCall([...said(500, "把燈關掉"), ...delegation(1150), ...frontSays(1300, "馬上"), ...teacherSays(1500, ["馬上"], { lateMs: 2000 }), ...delegation(2900)]);
+  await t.pass(7000);
+  assert.deepEqual(t.agent.prompts, ["把燈關掉"]);
+  assert.deepEqual(t.call.said, [{ text: "", delegation: "work-2900" }]);
+});
+
+test("問題的回音過了很久才來的派工不是那個回音的：前台照樣問", async () => {
+  const t = await inCall([...MESSY.noWords, ...frontSaysWithEcho(5300, SAY_AGAIN), ...delegation(9500)]);
+  await t.pass(13_000);
+  assert.deepEqual(t.call.said, [{ text: SAY_AGAIN, delegation: "work-2500" }, { text: SAY_AGAIN, delegation: "work-9500" }]);
 });
 
 // ---- 小模型 ----

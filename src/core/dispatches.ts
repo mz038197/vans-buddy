@@ -85,14 +85,19 @@ export class Dispatches {
   private newSentences({ atMs }: Waiting) {
     return this.transcript.between(atMs - LATE_MS - BEFORE_MS, atMs).filter((s) => s.startMs > this.last.untilMs);
   }
-  /** The sentence of the last 派工, when it has more words now. An echo after it adds none. */
+  /** The sentence of the last 派工, as it is now. */
+  private lastSentence(): TeacherSentence | undefined {
+    const { id, fromMs, untilMs } = this.last;
+    return id ? this.transcript.between(fromMs, untilMs + 1).find((s) => s.text) : undefined;
+  }
+  /** The same, when it has more words now. An echo that joined it adds none. */
   private lastWithMore(): TeacherSentence | undefined {
-    const { id, text, fromMs, untilMs } = this.last;
-    return id ? this.transcript.between(fromMs, untilMs + 1).find((s) => s.text && s.text !== text) : undefined;
+    const now = this.lastSentence();
+    return now && !this.last.text.includes(now.rest) ? now : undefined;
   }
 
   private isSecond({ atMs }: Waiting) {
-    return atMs <= Math.max(this.last.atMs, this.last.untilMs, this.askedMs) + SAME_SENTENCE_MS;
+    return atMs <= Math.max(this.last.atMs, this.lastSentence()?.endMs ?? -Infinity, this.askedMs) + SAME_SENTENCE_MS;
   }
 
   private check(one: Waiting) {
@@ -114,7 +119,8 @@ export class Dispatches {
       this.last = { ...this.last, text: more.text, untilMs: more.endMs };
       return this.ask(one);
     }
-    if (newest?.text === "" && newest.startMs > this.askedMs && newest.startMs <= this.askedMs + QUESTION_MS) return this.events.onNothing(one.id);
+    const ofQuestion = newest?.text === "" && newest.startMs > this.askedMs && newest.startMs <= this.askedMs + QUESTION_MS;
+    if (ofQuestion && one.atMs <= newest.endMs + SOON_MS) return this.events.onNothing(one.id);
     // Something was said after the 派工 before this one. It looks like an echo, but the teacher can have said the same words.
     const maybeNew = afterEcho && newest.endMs > Math.max(this.last.atMs, this.askedMs);
     if (this.isSecond(one) && !maybeNew) return this.events.onNothing(one.id);
