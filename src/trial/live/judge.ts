@@ -2,12 +2,13 @@
 import type { TrialResult } from "../result";
 import type { ItemState } from "./money";
 import { itemMinutes, itemOf, type ItemId } from "./plan";
-import { endedWell, type AnswerResult, type CallFacts, type JkData, type LectureData, type LostData, type RestartData, type SentenceResult, type SlidesData, type StartStopData, type SwitchData, type TalkData } from "./scripts";
+import { endedWell, type AnswerResult, type CallFacts, type JkData, type LectureData, type LostData, type Missed, type RestartData, type SentenceResult, type SlidesData, type StartStopData, type SwitchData, type TalkData } from "./scripts";
 
 const CONNECT_SECONDS = 5;
 const E_RIGHT = 0.9; // 36 of 40
 const E_WRONG = 4; // of 40, the most that can still pass
-const HALF_SECONDS = 1.5;
+/** Vans accepted 2 seconds on 2026-12-20. It was 1.5. */
+const HALF_SECONDS = 2;
 const MOST_SECONDS = 2.5;
 export const GOOD_SCORE = 4;
 const EXTRA_SECONDS = 60;
@@ -22,7 +23,8 @@ const END_WORDS: Record<string, string> = { lost: "連線中斷", "no-router": "
 export const endWords = (reason: string): string => END_WORDS[reason] ?? (reason.startsWith("openai-") ? `OpenAI 結束了通話（${reason.slice(7)}）` : reason || "沒有開始");
 const ends = (name: string, f: CallFacts) => [...(endedWell(f) ? [] : [`${name}提早結束：${endWords(f.reason)}`]), ...f.notes.map((n) => `${name}：${n}`)];
 const answerLine = (a: AnswerResult) => `${a.ok ? "對" : "錯"}：「${a.ask}」→「${a.answer || "沒有回答"}」${a.ok ? "" : `（應該是：${a.should}）`}`;
-const sentenceLine = (s: SentenceResult) => `${s.slip ? "沒有算" : s.ok ? "對" : "錯"}：「${s.say}」→ ${s.did || "沒有派工"}${s.ok || !s.heard ? "" : `（聽成：${s.heard}）`}`;
+const MISSED: Record<Missed, string> = { time: "時間不夠，還沒念到", unheard: "沒有收到字", late: "來不及念" };
+const sentenceLine = (s: SentenceResult) => `${s.missed ? MISSED[s.missed] : s.slip ? "念錯，沒有算" : s.ok ? "對" : "錯"}：「${s.say}」→ ${s.did || "沒有派工"}${s.ok || !s.heard ? "" : `（聽成：${s.heard}）`}`;
 
 type Verdict = Pick<TrialResult, "pass" | "why" | "open" | "lines"> & { title: string };
 const FAKE_VOICE = "說話的是電腦的離線語音，不是 Vans（代替）";
@@ -55,9 +57,10 @@ const JUDGES: Record<Exclude<ItemId, "D">, (parts: Map<string, unknown>) => Verd
     const isRule = (l: SentenceResult) => RULE_SENTENCE.test(l.say);
     const right = counted.filter((l) => l.ok).length;
     const slips = all.length - counted.length;
+    const missed = all.filter((l) => l.missed);
     const need = Math.ceil(all.length * E_RIGHT);
     const rules = all.filter(isRule);
-    const lines = [`正確 ${right}/${counted.length} 句`, `「停」和換頁：${rules.filter((l) => l.ok).length}/${rules.length} 次正確`, `沒有算的：${slips} 句（沒有說，或 Vans 說錯）`, ...calls.flatMap((c, i) => ends(`第 ${i + 1} 次`, c)), ...all.filter((l) => !l.ok).map(sentenceLine), life(calls)];
+    const lines = [`正確 ${right}/${counted.length} 句`, `「停」和換頁：${rules.filter((l) => l.ok).length}/${rules.length} 次正確`, `沒有算的：${slips} 句（Vans 念錯 ${slips - missed.length} 句，還沒念到 ${missed.length} 句）`, ...calls.flatMap((c, i) => ends(`第 ${i + 1} 次`, c)), ...all.filter((l) => !l.ok).map(sentenceLine), life(calls)];
     const v = verdict(
       "聽懂中文、派對工作",
       [
@@ -67,7 +70,7 @@ const JUDGES: Record<Exclude<ItemId, "D">, (parts: Map<string, unknown>) => Verd
       ],
       lines,
     );
-    if (v.pass && (right < need || rules.some((l) => l.slip))) return { ...v, pass: null, open: "有幾句沒有說到，所以還不能決定" };
+    if (v.pass && (right < need || rules.some((l) => l.slip))) return { ...v, pass: null, open: missed.length ? `${missed.some((l) => l.missed === "time") ? "時間不夠，" : ""}還有 ${missed.length} 句沒有念到，不算念錯` : "有幾句念錯了，所以還不能決定" };
     return v;
   },
   FG: (p) => {
@@ -78,8 +81,8 @@ const JUDGES: Record<Exclude<ItemId, "D">, (parts: Map<string, unknown>) => Verd
     return verdict(
       "回答快不快、聲音好不好聽",
       [
-        [within(half, HALF_SECONDS), "一半的回答慢於 1.5 秒"],
-        [within(most, MOST_SECONDS), "九成的回答慢於 2.5 秒"],
+        [within(half, HALF_SECONDS), `一半的回答慢於 ${HALF_SECONDS} 秒`],
+        [within(most, MOST_SECONDS), `九成的回答慢於 ${MOST_SECONDS} 秒`],
         [calls.some((c) => (c.score ?? 0) >= GOOD_SCORE), "沒有一種聲音得到 4 分"],
       ],
       [`一半的回答在 ${sec(half)} 內出聲，九成在 ${sec(most)} 內（${waits.length} 次）`, ...calls.map((c) => `聲音 ${c.voice}：${c.score ?? "沒有評"} 分`)],

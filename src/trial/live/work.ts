@@ -3,6 +3,7 @@
 import type { LiveCall } from "./call";
 import type { Money } from "./money";
 import type { LiveRouter } from "./router";
+import { lastSentenceOf } from "./talk";
 import { ruleOf, taskOf, TIDY, type Rule } from "./words";
 
 export interface Job {
@@ -14,6 +15,10 @@ export interface Job {
   task: string | null;
   /** The 前台 asked for it. false: a fixed rule found it in the transcript first. */
   asked: boolean;
+  /** The sentence of trial E that it belongs to. -1 in the other trials. */
+  turn: number;
+  /** When the program told the 前台 that it is done. */
+  answeredAt: number | null;
 }
 
 /** The transcript can come after the event. Wait until no new words come. */
@@ -30,6 +35,7 @@ export class Work {
   readonly told: number[] = [];
   private seen = 0;
   private takenUntil = 0;
+  private takenTurn = -1;
   private lastTry = 0;
 
   /** `rules`: what to do for a rule, besides the answer. */
@@ -53,15 +59,17 @@ export class Work {
 
   /** 「掛斷」, 「停」 and 「不要看了」 do not wait for a model. A change of the page does, because teachers say it in lectures. */
   private rule(): void {
-    const heard = this.call.talk.lastSentence(this.takenUntil);
+    const { words, turn } = this.call.talk.wordsOfWork(this.now(), this.takenUntil, this.takenTurn);
+    const heard = lastSentenceOf(words);
     const rule = ruleOf(heard);
     if (!rule || rule === "next-page" || rule === "last-page") return;
-    this.add({ at: this.now(), heard, rule, task: null, asked: false });
+    this.add({ at: this.now(), heard, rule, task: null, asked: false, turn, answeredAt: this.now() });
   }
 
   private add(job: Job): void {
     this.jobs.push(job);
     this.takenUntil = this.now();
+    this.takenTurn = Math.max(this.takenTurn, job.turn);
     if (job.rule) this.onRule(job.rule);
   }
 
@@ -70,14 +78,15 @@ export class Work {
     const limit = this.now() + SETTLE_LIMIT_MS;
     while (!call.over && this.now() < limit && this.now() - call.talk.lastWordsAt("teacher") < SETTLE_MS) await call.sleep(50);
     this.lastTry = call.talk.lastWordsAt("teacher");
-    const heard = call.talk.wordsSince("teacher", this.takenUntil);
+    const { words, turn } = call.talk.wordsOfWork(at, this.takenUntil, this.takenTurn);
+    const heard = words.map((h) => h.text).join("").trim();
     const last = this.jobs.at(-1);
     if (!heard && last && !last.asked && at - last.at < SAME_JOB_MS) {
       last.asked = true;
       return this.answer(id, last);
     }
-    const rule = ruleOf(call.talk.lastSentence(this.takenUntil));
-    const job: Job = { at, heard, rule, task: null, asked: true };
+    const rule = ruleOf(lastSentenceOf(words));
+    const job: Job = { at, heard, rule, task: null, asked: true, turn, answeredAt: null };
     this.add(job);
     if (!rule && heard) job.task = await this.tidy(heard);
     this.answer(id, job);
@@ -103,6 +112,7 @@ export class Work {
     const say = job.rule === "stop" || job.rule === "hang-up" || job.rule === "stop-video" ? "" : job.rule ? "換好了。" : `做好了：${(job.task || job.heard || "這件事").slice(0, 80)}`;
     // An empty thought cancels the automatic 「好」 of OpenAI. After 「停」 the 前台 must be quiet.
     if (say) this.told.push(this.now());
+    job.answeredAt = this.now();
     this.call.send({ type: say ? "session.commentary.append" : "session.thinking.append", event_id: `job-${this.jobs.length}-${this.now()}`, delegation_id: id, content: say });
   }
 }

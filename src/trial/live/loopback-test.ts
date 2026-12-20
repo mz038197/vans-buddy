@@ -12,7 +12,7 @@ import { FAKE_KEY } from "./fake-router";
 import { GuardProcess } from "./guard";
 import { judge, share } from "./judge";
 import { fakeSentence, fakeVoice, first, mix, writeWav, type Mixed } from "./lecture-mix";
-import { LoopbackWorld, realClock, type LoopbackPage, type Seen } from "./loopback";
+import { LoopbackWorld, realClock, roomSounds, type LoopbackPage, type Seen } from "./loopback";
 import { Money, newState } from "./money";
 import { itemOf, type ItemId } from "./plan";
 import { HttpLiveRouter, LiveError, type LiveRouter } from "./router";
@@ -80,6 +80,21 @@ async function many(id: Paid, parts: Record<string, (s: Setup) => Promise<unknow
 }
 const RUNS: Record<string, () => Promise<void>> = {
   JK: () => many("JK", Object.fromEntries(["1", "2", "3", "4", "5"].map((n) => [n, (s: Setup) => s.scripts.connect("JK", 30, "bailin")]))),
+  /** Like 2026-12-20: noise before the call, the speaker in the microphone, 「好」 and then the result 2 seconds later, and two sentences without words. */
+  ROOM: () => many("E", Object.fromEntries((["1", "2"] as const).map((n) => [n, async (s: Setup) => {
+    s.world.faults = { answerMs: 900, workMs: 700, resultMs: 2000, unheard: (t, i) => /下一頁|PowerPoint|Word/.test(t) && !i };
+    s.world.room = roomSounds(TEMP);
+    const d = await s.scripts.sentences("E", 300, "bailin", SENTENCES[n === "1" ? 0 : 1], (q, _n, state) => {
+      if (state !== "wait") setTimeout(() => void s.speak(q.say).then((clip) => s.world.pages.at(-1)!.play(clip)), 1000);
+    });
+    const { talk } = s.calls.at(-1)!;
+    say(talk.sounds.teacher.length > 40, "麥克風真的收到雜音和回音", `${talk.sounds.teacher.length} 段聲音，${talk.turns.length} 次大字`);
+    const cut = talk.turns.filter((t) => talk.sounds.front.some((f) => f.start < t.at && f.end! > t.at) || talk.front.some((w, i) => w.text === "好。" && w.at < t.at && (talk.front[i + 1]?.at ?? 0) > t.at && talk.turns.filter((x) => x.at > w.at && x.at <= t.at).length === 1 && talk.front[i + 1].text !== "好。"));
+    say(!cut.length, "夥伴說完結果，才出現下一句", `提早 ${cut.length} 次`);
+    const half = share(d.waits, 0.5)!;
+    say(half > 1.1 && half < 1.7, "回答速度沒有把雜音和回音算進去", `${half.toFixed(2)} 秒`);
+    return d;
+  }]))),
   E: () => many("E", Object.fromEntries((["1", "2"] as const).map((n) => [n, async (s: Setup) => {
     const d = await s.scripts.sentences("E", 300, "bailin", SENTENCES[n === "1" ? 0 : 1], (q, _n, state) => {
       if (state === "say") setTimeout(() => void s.speak(q.say).then((clip) => s.world.pages.at(-1)!.play(clip)), 200);

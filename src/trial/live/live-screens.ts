@@ -5,7 +5,7 @@ import type { TrialResult } from "../result";
 import type { Button, Screen } from "../screens";
 import { DOLLAR_LIMIT, dollars, itemMinutes, itemOf, ITEMS, type ItemId, type Part } from "./plan";
 import type { LiveProblem } from "./router";
-import type { AnswerResult, SentenceResult } from "./scripts";
+import type { AnswerResult, SayState, SentenceResult } from "./scripts";
 import type { Sentence } from "./words";
 
 const YOU = "現在換你動手";
@@ -21,7 +21,8 @@ const left = (seconds: number) => `還要大約 ${minutesWords(seconds)}`;
 export type ItemStatus = "todo" | "good" | "bad" | "half" | "later";
 const STATUS: Record<ItemStatus, string> = { todo: "還沒做", good: "成功", bad: "沒成功", half: "做到一半", later: "晚一點再做" };
 
-export function homeScreen(status: Record<ItemId, ItemStatus>, next: ItemId | null, stopped: string | null, again: boolean): Screen {
+/** `left`: the minutes that trial E may still use, when Vans agreed only to a part of it. */
+export function homeScreen(status: Record<ItemId, ItemStatus>, next: ItemId | null, stopped: string | null, again: boolean, left: number | null): Screen {
   const done = ITEMS.every((i) => status[i.id] === "good");
   return {
     id: "T-home",
@@ -30,7 +31,7 @@ export function homeScreen(status: Record<ItemId, ItemStatus>, next: ItemId | nu
     strip: YOU,
     big: done ? "全部成功了，謝謝你！" : next ? `下一項：${itemOf(next).name}` : "現在沒有可以做的項目",
     lines: stopped ? [stopped] : next ? ["開始以前，會先告訴你要做什麼、大約花多少錢。"] : [],
-    table: ITEMS.map((i) => ({ name: i.name, note: price(itemMinutes(i)), words: STATUS[status[i.id]], status: i.id === next ? "next" : status[i.id] === "good" ? "good" : status[i.id] === "bad" ? "bad" : "todo" })),
+    table: ITEMS.map((i) => ({ name: i.name, note: price(i.id === "E" && left !== null ? left : itemMinutes(i)), words: STATUS[status[i.id]], status: i.id === next ? "next" : status[i.id] === "good" ? "good" : status[i.id] === "bad" ? "bad" : "todo" })),
     buttons: [...(next ? [{ id: "next", label: "做下一項", enter: true }] : []), ...(again ? [{ id: "redo", label: "重做一項" }] : []), { id: "back", label: "回到選單", enter: !next }],
   };
 }
@@ -169,11 +170,38 @@ export const partReadyScreen = (n: 1 | 2, cost: number): Screen => ({
   lines: [n === 1 ? "找一個安靜的地方。" : "用你上課的麥克風和喇叭。教室裡不要有別人。", "看到大字就念出來，念完等夥伴回答。", "念錯了沒關係，最後可以說「是我說錯」。", `按「開始」才會花錢，最多${price(cost).slice(2)}。`],
   buttons: [{ id: "go", label: "開始", enter: true }, { id: "back", label: "先休息，回到清單" }],
 });
+/** Trial E once more. Only what is missing. `again`: the numbers of the sentences of the first reading that are still missing. */
+export const retestIntroScreen = (again: number[], second: boolean, minutes: number): Screen => {
+  const steps = [...(again.length ? [`補念 ${again.length} 句（第 ${again.join("、")} 句）。`] : []), ...(second ? ["到空教室念第二次 20 句，用上課的麥克風和喇叭。"] : [])];
+  return {
+    id: "T-E-retest-intro",
+    layout: "full",
+    hand: "you",
+    strip: YOU,
+    time: "大約 10 分鐘",
+    big: again.length ? `接著做：補念 ${again.length} 句` : second ? "接著做：第二次 20 句" : "接著做：再念還沒念到的句子",
+    lines: ["已經算好的句子都留著，不用再念。", ...steps.map((s, i) => `${i + 1}. ${s}`), "做完就停，不會接著做後面要花錢的項目。", `這次最多花${price(minutes).slice(2)}。按「開始」，再貼 Key。`],
+    buttons: [{ id: "go", label: "開始", note: `最多${price(minutes).slice(2)}`, enter: true }, BACK],
+  };
+};
+/** `unread`: sentences that the call before this one had no time for. */
+export const retestReadyScreen = (what: "again" | "second", count: number, seconds: number, unread: number): Screen => ({
+  id: `T-E-retest-${what}`,
+  layout: "full",
+  hand: "you",
+  strip: YOU,
+  time: `最多 ${minutesWords(seconds)}`,
+  big: what === "second" ? "第二次：請到空教室" : `補念 ${count} 句`,
+  lines: [...(unread ? [`剛剛有 ${unread} 句沒有念到，因為時間不夠。這不算念錯。`] : []), ...(what === "second" ? ["用你上課的麥克風和喇叭。教室裡不要有別人。"] : []), "看到大字就念。夥伴說完結果，才會出現下一句。", "畫面說「請再念一次」時，再念同一句。", `按「開始」，試過麥克風就會花錢，最多${price(seconds / 60).slice(2)}。`],
+  buttons: [{ id: "go", label: "開始", enter: true }, { id: "back", label: "先休息，回到清單" }],
+});
 export const connectingScreen = (): Screen => ({ id: "T-E-connecting", layout: "full", hand: "auto", strip: "先不要說話", time: "幾秒鐘", big: "正在接通", lines: ["接通以後，這裡會出現第一句。"], buttons: [STOP] });
-export const sayScreen = (s: Sentence, n: number, total: number, secondsLeft: number): Screen => ({ id: "T-E-say", layout: "full", hand: "you", strip: "現在念出來", time: left(secondsLeft), huge: s.say.replace(/。$/, ""), big: `第 ${n} 句，共 ${total} 句`, progress: { done: n - 1, total }, buttons: [STOP] });
+/** `again`: there was a sound, but no words came. */
+export const sayScreen = (s: Sentence, n: number, total: number, secondsLeft: number, state: SayState): Screen => ({ id: state === "again" ? "T-E-again" : "T-E-say", layout: "full", hand: "you", strip: state === "again" ? "夥伴還沒聽到，請再念一次" : "現在念出來", time: left(secondsLeft), huge: s.say.replace(/。$/, ""), big: `第 ${n} 句，共 ${total} 句`, progress: { done: n - 1, total }, buttons: [STOP] });
 export const listenScreen = (n: number, total: number, secondsLeft: number): Screen => ({ id: "T-E-wait", layout: "full", hand: "auto", strip: "先不要說話", time: left(secondsLeft), huge: "聽夥伴回答", big: `第 ${n} 句，共 ${total} 句`, progress: { done: n - 1, total }, buttons: [STOP] });
 
-export const sentenceReviewScreen = (s: SentenceResult, n: number, total: number): Screen => ({
+/** `late`: a sentence that Vans had no time for can come once more. */
+export const sentenceReviewScreen = (s: SentenceResult, n: number, total: number, late: boolean): Screen => ({
   id: `T-E-review-${s.wrong ? "wrong" : "unsure"}`,
   layout: "full",
   hand: "you",
@@ -181,13 +209,15 @@ export const sentenceReviewScreen = (s: SentenceResult, n: number, total: number
   time: `第 ${n} 題，共 ${total} 題`,
   big: s.wrong ? "這一句做錯了。你剛剛有念對嗎？" : "夥伴聽懂了嗎？",
   lines: [`要念的：${s.say}`, `電腦聽到：${s.heard || "（沒有聽到）"}`, `夥伴要做的事：${s.did || "（沒有）"}`],
-  buttons: [...(s.wrong ? [] : [{ id: "yes", label: "聽懂了，意思一樣" }]), { id: "no", label: s.wrong ? "我念對了" : "沒聽懂，意思不一樣" }, { id: "slip", label: "是我念錯了", note: "這一句不算" }],
+  buttons: [...(s.wrong ? [] : [{ id: "yes", label: "聽懂了，意思一樣" }]), { id: "no", label: s.wrong ? "我念對了" : "沒聽懂，意思不一樣" }, { id: "slip", label: "是我念錯了", note: "這一句不算" }, ...(late ? [{ id: "late", label: "來不及念", note: "等一下再念一次" }] : [])],
 });
 export const answerReviewScreen = (a: AnswerResult, n: number, total: number): Screen => ({ id: "T-answer-review", layout: "full", hand: "you", strip: "回答一個問題，通話已經結束", time: `第 ${n} 題，共 ${total} 題`, big: "夥伴答對了嗎？", lines: [`問題：${a.ask}`, `應該是：${a.should}`, `夥伴說：${a.answer}`], buttons: [{ id: "yes", label: "對，意思一樣" }, { id: "no", label: "不對" }] });
 export const scoreScreen = (): Screen => ({ id: "T-E-score", layout: "full", hand: "you", strip: "回答一個問題，通話已經結束", big: "剛剛夥伴的聲音，你給幾分？", lines: ["5 分最好，1 分最差。想一想：上課一直聽這個聲音可以嗎？"], buttons: ["5 分，很好聽", "4 分，可以用", "3 分，普通", "2 分，不太好", "1 分，不能用"].map((label, i) => ({ id: String(5 - i), label })) });
 
 export const stoppingCallScreen = (): Screen => ({ id: "T-stopping", layout: "corner", hand: "auto", strip: AUTO, time: "幾秒鐘", big: "正在結束通話", lines: ["結束以後就不會再花錢。"], buttons: [] });
 
+/** Vans agreed only to the second try of trial E. */
+export const RETEST_STOP = "這次說好的部分做完了，所以先停在這裡。後面的項目會再問過你，才會開始。";
 /** Why nothing more can start after a bad trial E. */
 export const E_STOP = "中文還沒有合格，所以先停在這裡。不會請你錄音，也不會再花錢做後面的項目。";
 export function resultScreen(result: TrialResult, o: { saved: boolean; next: ItemId | null; redo: string | null; stop: string | null }): Screen {

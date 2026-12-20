@@ -7,8 +7,10 @@ import { FAKE_KEY, FakeRouter } from "./fake-router";
 import { FakeWorld, type WorldFaults } from "./fake-world";
 import { LiveFlow, type LivePorts, type Mix, type Studio } from "./live-flow";
 import { newState, type LiveState } from "./money";
-import { ITEMS, itemMinutes, type ItemId } from "./plan";
+import { ITEMS, itemMinutes, RETEST_MINUTES, type ItemId } from "./plan";
 import type { StartRequest } from "./router";
+import { waitsOf, type SentenceResult, type TalkData } from "./scripts";
+import { SENTENCES } from "./words";
 
 export interface LiveRehearsal {
   /** What Vans clicks on a screen. undefined: the blue button, or the first one that is not 「停止」. */
@@ -47,6 +49,18 @@ export function doneBefore(id: ItemId): LiveState {
     state.items[i.id] = { minutes: itemMinutes(i), pass: true, tried: true, parts: i.id === "D" ? { lecture: { good: true, data: { lecture: "lecture.wav", cues: CUES.map((_, n) => `cue-${n}.wav`), mix: FAKE_MIX, mine: true } } } : {} };
     state.routerMinutes += itemMinutes(i);
   }
+  return state;
+}
+
+/** After the first reading: 14 sentences are right, one is wrong, and nothing came for five. The waits are made up. */
+export function retestState(): LiveState {
+  const state = doneBefore("E");
+  const lines = SENTENCES[0].map((s, i): SentenceResult =>
+    [2, 5, 7, 9, 19].includes(i) ? { say: s.say, heard: "", did: "", ok: null, slip: true, missed: "unheard" } : { say: s.say, heard: s.say, did: s.say, ok: i !== 12, slip: false, wait: 1.5 });
+  const data: TalkData = { connectSeconds: 1.4, lifeSeconds: 7200, reason: "asked", minutes: 3.1, notes: [], voice: "bailin", lines, waits: waitsOf(lines), score: 4 };
+  state.items.E = { minutes: 3.1, pass: null, tried: false, parts: { "1": { good: false, data } } };
+  state.routerMinutes += 3.1;
+  state.retest = { from: 3.1, minutes: RETEST_MINUTES };
   return state;
 }
 
@@ -139,16 +153,17 @@ export async function rehearseLive(r: LiveRehearsal): Promise<{ screens: Screen[
       shown.push(screen);
       const n = (times.get(screen.id) ?? 0) + 1;
       times.set(screen.id, n);
-      if (screen.id === "T-E-say" && screen.big !== say) {
-        say = screen.big;
-        const sentence = Number(/\d+/.exec(say)![0]);
+      const key = screen.id + screen.big + screen.huge;
+      if ((screen.id === "T-E-say" || screen.id === "T-E-again") && key !== say) {
+        say = key;
+        const sentence = Number(/\d+/.exec(screen.big)![0]);
         if (skips.includes(sentence)) skips.splice(skips.indexOf(sentence), 1);
         else world.pages.at(-1)!.speak(`${screen.huge}。`);
       }
       if (screen.id === "T-LR-press" && !r.noRestart) world.clock.setTimeout(() => world.router.restart(), 4000);
       setImmediate(() => {
         const wanted = r.click?.(screen, n);
-        const button = wanted ?? (screen.hand === "auto" || ["T-E-say", "T-E-mic", "T-LR-press", "D-test", "D-recording", "D-cue-say", "D-playing"].includes(screen.id) ? undefined : (screen.buttons.find((b) => b.enter) ?? screen.buttons.find((b) => b.id !== "stop"))?.id);
+        const button = wanted ?? (screen.hand === "auto" || ["T-E-say", "T-E-again", "T-E-mic", "T-LR-press", "D-test", "D-recording", "D-cue-say", "D-playing"].includes(screen.id) ? undefined : (screen.buttons.find((b) => b.enter) ?? screen.buttons.find((b) => b.id !== "stop"))?.id);
         if (button) flow.press(screen.id, button, screen.secret ? next(keys) : "");
       });
     },
@@ -171,6 +186,9 @@ export const EVERY_LIVE_SCREEN: LiveRehearsal[] = [
   { click: (s) => (s.id === "T-home" && !s.buttons.some((b) => b.id === "next") ? "back" : undefined) },
   one({ keys: ["太短", FAKE_KEY], problems: Object.values(FakeRouter.missing).map((m) => m()) , click: (s) => (/^T-problem-key$/.test(s.id) ? "key" : /^T-problem/.test(s.id) ? "again" : undefined) }),
   one({ state: doneBefore("E"), silent: 1, skips: [3], faults: { mishear: (t) => t.replace("停。", "聽。").replace("音量", "聲量").replace("Chrome", "瀏覽器") } }),
+  // Trial E once more: a sentence without words, one that Vans had no time for, and the time that is over.
+  one({ state: retestState(), faults: { echoMs: 100, noiseMs: 2500, resultMs: 2000, readMs: 1500, unheard: (t, n) => t.includes("下一頁") && !n, mishear: ((left) => (t) => (t.includes("上一頁") && left-- > 0 ? "夥伴，上一" : t.replace("音量", "聲量").replace("Word", "文件")))(1) }, click: (s) => (s.id === "T-E-review-wrong" ? "late" : undefined) }),
+  one({ state: retestState(), faults: { readMs: 11_000, answerMs: 900, resultMs: 3000 } }),
   one({ state: doneBefore("LR"), click: (s) => (s.id === "T-LR-intro" ? "later" : undefined) }),
   one({ state: doneBefore("LR"), noRestart: true }),
   one({ state: doneBefore("V1"), faults: { vague: true } }),

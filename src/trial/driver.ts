@@ -14,6 +14,8 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { displayOf, mostlyOn, toDesktop, toPage, type Area, type Point } from "./geometry";
 import { FAKE_KEY } from "./live/fake-router";
+import type { Seed } from "./live/ports";
+import type { TalkData } from "./live/scripts";
 import type { LiveState } from "./live/money";
 import { RIGHT } from "./page-turns";
 import { trialFolder } from "./result";
@@ -375,7 +377,8 @@ class Run {
     this.page = await Page.open(this.port, Date.now() + OPEN_MS);
     this.deadline = Date.now() + 150_000;
     await this.until("選單出現", ["menu"], 40);
-    await this.press("跟新夥伴通話", ["T-home"]);
+    // The second try of trial E goes on at once, without the list.
+    await this.press("跟新夥伴通話", [seed === "E" ? "T-E-retest-intro" : "T-home"]);
     await this.place("清單");
   }
 
@@ -393,7 +396,7 @@ class Run {
     }
   }
 
-  async playLive(seed: "JK" | "D"): Promise<void> {
+  async playLive(seed: Seed): Promise<void> {
     await this.openLive(seed);
     if (seed === "JK")
       await this.walk([
@@ -408,6 +411,22 @@ class Run {
         ["", "T-E-wait", 10],
         ["", "T-E-say", 12],
         ["", "T-E-wait", 10],
+        ["停止", "T-home", 10],
+      ]);
+    else if (seed === "E")
+      await this.walk([
+        ["開始", "T-key"],
+        ["用這個 Key", "T-E-retest-again", 15],
+        ["開始", "T-E-mic"],
+        ["", "T-E-say", 25],
+        ["", "T-E-again", 12],
+        ["", "T-E-wait", 10],
+        ...Array.from({ length: 4 }, (): [string, string, number][] => [["", "T-E-say", 15], ["", "T-E-wait", 12]]).flat(),
+        ["", "T-E-retest-second", 20],
+        ["開始", "T-E-mic"],
+        ["", "T-E-say", 25],
+        ["", "T-E-wait", 10],
+        ["", "T-E-say", 15],
         ["停止", "T-home", 10],
       ]);
     else
@@ -435,9 +454,12 @@ class Run {
     const saved = readFileSync(path.join(folder, "state.json"), "utf8");
     const state = JSON.parse(saved) as LiveState;
     this.note(state.openCalls.length === 0, "停止以後，沒有通話還開著");
-    this.note(state.items[seed]?.pass === true, `${seed === "D" ? "錄音" : "接通、掛斷、聽寫"}的結果存好了`);
-    const spent = state.items[seed === "D" ? "H" : "E"]?.minutes ?? 0;
-    this.note(spent > 0 && spent < 1, "停止的那一次，只算用掉的分鐘", `${spent.toFixed(2)} 分鐘`);
+    if (seed === "E") {
+      const missing = (id: string) => (state.items.E!.parts[id].data as TalkData).lines.filter((l) => l.missed).length;
+      this.note(missing("1") === 0 && missing("2") === 19, "補念的 5 句和念好的第 1 句都存好了", `還沒念 ${missing("1")} 句和 ${missing("2")} 句`);
+    } else this.note(state.items[seed]?.pass === true, `${seed === "D" ? "錄音" : "接通、掛斷、聽寫"}的結果存好了`);
+    const spent = (state.items[seed === "D" ? "H" : "E"]?.minutes ?? 0) - (state.retest?.from ?? 0);
+    this.note(spent > 0 && spent < (seed === "E" ? 2.5 : 1), "停止的那一次，只算用掉的分鐘", `${spent.toFixed(2)} 分鐘`);
     this.note(!saved.includes(FAKE_KEY), "檔案裡沒有 Key");
     await this.press("回到選單", ["menu"]);
     await sleep(700);
@@ -465,7 +487,7 @@ class Run {
   }
 }
 
-async function once(rehearse: number, seed?: "JK" | "D"): Promise<boolean> {
+async function once(rehearse: number, seed?: Seed): Promise<boolean> {
   const out = path.join(trialFolder(), "screens-real", new Date().toISOString().replace(/[:.]/g, "-"));
   if (!rehearse) mkdirSync(out, { recursive: true });
   mkdirSync(path.join(trialFolder(), ...(rehearse ? ["rehearsal"] : []), "results"), { recursive: true });
@@ -520,8 +542,8 @@ async function main(): Promise<number> {
   }
   if (mode === "rehearse-live") {
     let ok = true;
-    for (const seed of (["JK", "D"] as const).filter((s) => !agreed || s === agreed)) {
-      console.log(`\n== 排練：${seed === "JK" ? "通話" : "錄講課"}`);
+    for (const seed of (["JK", "E", "D"] as const).filter((s) => !agreed || s === agreed)) {
+      console.log(`\n== 排練：${{ JK: "通話", E: "補念和第二次，有喇叭回音", D: "錄講課" }[seed]}`);
       ok = (await once(1, seed)) && ok;
     }
     console.log(ok ? "\n對：排練全部正確" : "\n錯：排練有錯");

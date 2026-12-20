@@ -11,6 +11,10 @@ export const MINUTE_LIMIT = 83;
 export const DOLLAR_LIMIT = 4.2;
 /** Only for a second try. */
 export const RESERVE_MINUTES = 9.5;
+/** What Vans agreed to on 2026-12-20 for the second try of trial E: 90 seconds and 300 seconds. */
+export const RETEST_MINUTES = 6.5;
+export const READ_AGAIN_SECONDS = 90;
+export const SECOND_READING_SECONDS = 300;
 
 export const ITEM_IDS = ["JK", "E", "FG", "L", "LR", "V1", "V2", "V4", "D", "H", "V3"] as const;
 export type ItemId = (typeof ITEM_IDS)[number];

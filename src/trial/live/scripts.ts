@@ -5,7 +5,8 @@ import type { Money } from "./money";
 import type { ItemId } from "./plan";
 import type { LiveRouter } from "./router";
 import { Work, type Job } from "./work";
-import { DICTATION, HANG_UP, has, HELLO, instructions, LOOK, LOOKING, NOT_LOOKING, RECALL, REMEMBER, saysBlind, SLIDES, STILL_SEE, STOP_LOOKING, SWITCH, type Question, type Rule, type Sentence } from "./words";
+import type { Heard, Talk } from "./talk";
+import { DICTATION, HANG_UP, has, HELLO, instructions, isAbout, LOOK, LOOKING, NOT_LOOKING, RECALL, REMEMBER, saysBlind, saysResult, SLIDES, STILL_SEE, STOP_LOOKING, SWITCH, type Question, type Rule, type Sentence } from "./words";
 
 /** Where a sentence for the 夥伴 is in the second lecture, in seconds. */
 export interface CueSpot { text: string; start: number; end: number }
@@ -35,7 +36,23 @@ export interface CallFacts { connectSeconds: number | null; lifeSeconds: number 
 /** A good end: the program ended it, or the time of the part was over. */
 export const endedWell = (f: CallFacts): boolean => f.reason === "asked" || f.reason === "time";
 
-export interface SentenceResult { say: string; heard: string; did: string; /** null: Vans must say it. */ ok: boolean | null; /** Vans made a slip, or had no time. */ slip?: boolean; /** The program knows that the work was wrong. Vans can only say whose fault it was. */ wrong?: boolean }
+/** Why a sentence does not count yet: the call had no time for it, no words came, or Vans was too late. It is not a mistake. */
+export type Missed = "time" | "unheard" | "late";
+export interface SentenceResult {
+  say: string;
+  heard: string;
+  did: string;
+  /** null: Vans must say it. */
+  ok: boolean | null;
+  /** It does not count: Vans read it wrong, or `missed`. */
+  slip?: boolean;
+  missed?: Missed;
+  /** The program knows that the work was wrong. Vans can only say whose fault it was. */
+  wrong?: boolean;
+  /** Seconds from the last word of Vans to the first sound of the 前台. */
+  wait?: number;
+}
+export const waitsOf = (lines: SentenceResult[]): number[] => lines.flatMap((l) => (l.wait === undefined ? [] : [l.wait]));
 export interface AnswerResult { ask: string; should: string; answer: string; ok: boolean | null }
 
 export type JkData = CallFacts & { spoke: boolean; quiet: boolean; hungUp: boolean };
@@ -57,6 +74,23 @@ export const SPOKEN: Partial<Record<ItemId, string[]>> = {
 };
 
 const ANSWER_LIMIT_MS = 8000;
+/** `again`: there was a sound, but no words came. */
+export type SayState = "say" | "again" | "wait";
+/** A sentence, its work and the result need about 11 seconds. */
+export const SENTENCE_SECONDS = 14;
+/** So long the sentence stays on the screen when no words come. A longer time would only cost money. */
+const READ_LIMIT_MS = 12_000;
+const READ_MORE_MS = 5000;
+/** The words are complete when no new ones come for this time. */
+const WORDS_END_MS = 1500;
+/** A sound of this length was a voice. The words need about 1.5 seconds to come. */
+const SPOKE_MS = 600;
+const NO_WORDS_MS = 2500;
+const JOB_LIMIT_MS = 4000;
+const ANSWERED_LIMIT_MS = 6000;
+/** From the report to the 前台 to the first words of the result. */
+const RESULT_LIMIT_MS = 7000;
+const NO_JOB_LIMIT_MS = 1500;
 /** No sound at all counts as a slow answer. */
 const NO_ANSWER_SECONDS = 10;
 /** In trial L, the call runs well before something goes wrong. Then the router gets more than its 50 seconds. */
@@ -89,7 +123,7 @@ export class Scripts {
       return { facts: facts(c), startedAt: c.startedAt, value };
     } finally {
       await c.end("asked");
-      if (c.callId) p.keep(name, { teacher: c.talk.teacher, front: c.talk.front, sounds: c.talk.sounds, delegations: c.talk.delegations, jobs: work.jobs, ...facts(c) });
+      if (c.callId) p.keep(name, { teacher: c.talk.teacher, front: c.talk.front, sounds: c.talk.sounds, delegations: c.talk.delegations, turns: c.talk.turns, jobs: work.jobs, ...facts(c) });
     }
   }
 
@@ -138,41 +172,65 @@ export class Scripts {
     return { ...f, ...value };
   }
 
-  /** Trial E, and the short call for another voice: Vans reads the sentences. `ask` shows one sentence. */
-  async sentences(item: ItemId, seconds: number, voice: string, list: Sentence[], ask: (s: Sentence, n: number, state: "say" | "wait", secondsLeft: number) => void): Promise<TalkData> {
-    const lines: SentenceResult[] = [];
-    const waits: number[] = [];
+  /**
+   * Trial E, and the short call for another voice: Vans reads the sentences. `ask` shows one sentence. The next one comes
+   * only after the 前台 said the result of this one.
+   */
+  async sentences(item: ItemId, seconds: number, voice: string, list: Sentence[], ask: (s: Sentence, n: number, state: SayState, secondsLeft: number) => void): Promise<TalkData> {
+    const turns: number[][] = list.map(() => []);
+    const finished = new Set<number>();
+    let lines: SentenceResult[] = [];
     const { facts: f } = await this.call({ item, seconds, video: false, voice, microphone: true }, item, async (c, w) => {
+      const { talk } = c;
       const left = () => Math.max(0, Math.round(seconds - (this.now - c.startedAt) / 1000));
-      const one = async (s: Sentence, n: number): Promise<SentenceResult> => {
-        const none: SentenceResult = { say: s.say, heard: "", did: "", ok: null, slip: true };
-        // A sentence and its answer need up to 12 seconds. A cut sentence would be a wrong result.
-        if (c.over || left() < 12) return none;
-        await c.until(() => c.talk.quiet("front", this.now, 400), 5000);
+      const one = async (s: Sentence, n: number): Promise<void> => {
+        if (c.over || left() < SENTENCE_SECONDS) return;
+        const shown = this.now;
+        const turn = talk.turns.push({ at: shown, say: s.say }) - 1;
+        turns[n - 1].push(turn);
+        const job = () => w.jobs.find((j) => j.turn === turn);
+        const words = () => talk.wordsOfTurn(turn);
         ask(s, n, "say", left());
-        const from = this.now;
-        const began = await c.until(() => c.talk.firstSound("teacher", from), 9000);
-        if (!began) return none;
-        await c.until(() => c.talk.quiet("teacher", this.now, 700), 10_000);
+        // Only words or a 派工 say that Vans has read it. A sound alone can be the speaker or the room.
+        let again = false;
+        const complete = () => {
+          if (job()) return true;
+          if (isAbout(s.say, talk.textOfTurn(turn))) return this.now - words().at(-1)!.at >= WORDS_END_MS;
+          // The voice and the noise of the room can be one long sound that began before the sentence came.
+          if (!again && talk.quiet("teacher", this.now, SPOKE_MS) && talk.sounds.teacher.some((x) => x.end !== null && x.end - Math.max(x.start, shown) >= SPOKE_MS && this.now - x.end >= NO_WORDS_MS)) {
+            again = true;
+            ask(s, n, "again", left());
+          }
+          return false;
+        };
+        // At the limit Vans can be in the middle of the sentence, or its words are on their way.
+        const begun = () => !talk.quiet("teacher", this.now, WORDS_END_MS) || isAbout(s.say, talk.textOfTurn(turn));
+        const read = (await c.until(complete, READ_LIMIT_MS)) || (begun() && (await c.until(complete, READ_MORE_MS)));
+        if (!read) return void (c.over || finished.add(turn));
         ask(s, n, "wait", left());
-        const job = () => w.jobs.find((j) => j.at >= began.start);
-        // The small model needs a moment. A rule is ready at once.
-        await c.until(() => job()?.rule || job()?.task, 5000);
-        // The work can come before the sound. After 「停」 the 前台 may say nothing.
-        const sound = await c.until(() => c.talk.firstSound("front", began.start), s.rule === "stop" ? 1500 : 4000);
-        if (!sound && s.rule !== "stop") waits.push(NO_ANSWER_SECONDS);
-        if (sound) {
-          const said = c.talk.sounds.teacher.filter((t) => t.start >= from && t.end !== null && t.end <= sound.start).at(-1);
-          waits.push(Math.max(0, said ? sound.start - said.end! : 0) / 1000);
-          await c.until(() => c.talk.quiet("front", this.now, 600), 5000);
+        await c.until(job, JOB_LIMIT_MS);
+        const from = Math.min(job()?.at ?? Infinity, words()[0]?.at ?? Infinity);
+        await c.until(() => !job() || job()!.answeredAt, ANSWERED_LIMIT_MS);
+        // After 「停」 the 前台 says nothing, or only 「好」.
+        if (job()?.rule === "stop") await c.until(() => talk.firstSound("front", from), 1500);
+        else {
+          const result = await c.until(() => talk.front.find((h, i) => h.at >= from && saysResult(talk.front.slice(0, i + 1).filter((x) => x.at >= from).map((x) => x.text).join(""))), job() ? RESULT_LIMIT_MS : NO_JOB_LIMIT_MS);
+          // Its words come a little before its sound.
+          if (result) await c.until(() => talk.firstSound("front", result.at - 300), 2000);
         }
-        return judgeSentence(s, c.talk.wordsSince("teacher", from), w.jobs.filter((j) => j.at >= began.start));
+        await c.until(() => talk.quiet("front", this.now, 800) && this.now - talk.lastWordsAt("front") > 400, 8000);
+        if (!c.over) finished.add(turn);
       };
-      for (const [i, s] of list.entries()) lines.push(await one(s, i + 1));
-      // Nobody said it the first time, and there is time left.
-      for (const [i, s] of list.entries()) if (lines[i].slip) lines[i] = await one(s, i + 1);
+      try {
+        for (const [i, s] of list.entries()) await one(s, i + 1);
+        // No words came the first time, and there is time left.
+        for (const [i, s] of list.entries()) if (!seen(s, talk, w.jobs, turns[i]).length) await one(s, i + 1);
+      } finally {
+        // Not before the end: a 派工 can come late, and all words together give the best clock.
+        lines = list.map((s, i) => lineOf(s, talk, w.jobs, turns[i], finished));
+      }
     });
-    return { ...f, voice, lines, waits, score: null };
+    return { ...f, voice, lines, waits: waitsOf(lines), score: null };
   }
 
   /**
@@ -360,6 +418,21 @@ export class Scripts {
     });
     return { ...f, ...value };
   }
+}
+
+/** The times that this sentence was on the screen and Vans read it. */
+const seen = (s: Sentence, talk: Talk, jobs: Job[], turns: number[]): number[] => turns.filter((t) => jobs.some((j) => j.turn === t) || isAbout(s.say, talk.textOfTurn(t)));
+
+function lineOf(s: Sentence, talk: Talk, jobs: Job[], turns: number[], finished: Set<number>): SentenceResult {
+  const lines = seen(s, talk, jobs, turns).map((turn): SentenceResult => {
+    const words: Heard[] = talk.wordsOfTurn(turn);
+    const line = judgeSentence(s, talk.textOfTurn(turn), jobs.filter((j) => j.turn === turn));
+    const wait = talk.waitAfter(words, talk.turns[turn + 1]?.at ?? Infinity) ?? (s.rule === "stop" || !words.length || !finished.has(turn) ? undefined : NO_ANSWER_SECONDS);
+    // The call ended in the middle of it.
+    return line.ok || finished.has(turn) ? { ...line, wait } : { ...line, wrong: undefined, slip: true, missed: "time" };
+  });
+  const none: SentenceResult = { say: s.say, heard: "", did: "", ok: null, slip: true, missed: turns.some((t) => finished.has(t)) ? "unheard" : "time" };
+  return lines.find((l) => l.ok) ?? lines.at(-1) ?? none;
 }
 
 /** Only facts. A sentence that the program cannot decide goes to Vans. */

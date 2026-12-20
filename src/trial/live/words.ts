@@ -11,6 +11,13 @@ export function plain(text: string): string {
 export type Want = string[][];
 export const has = (text: string, want: Want): boolean => want.every((ways) => ways.some((w) => plain(text).includes(plain(w))));
 
+/** Are these words the sentence on the screen? A sound of the speaker or of the room can give a few other words. */
+export function isAbout(sentence: string, words: string): boolean {
+  const heard = plain(words);
+  const want = [...plain(sentence).replace("夥伴", "")];
+  return heard.includes("夥伴") || (heard.length > 1 && want.filter((c) => heard.includes(c)).length >= want.length / 2);
+}
+
 /** What the program does for a sentence without Claude Code. */
 export type Rule = "stop" | "next-page" | "last-page" | "stop-video" | "hang-up";
 const NAME = "^(.{0,2}夥伴)?(請|幫我|好了?)?";
@@ -28,6 +35,9 @@ export interface Sentence { say: string; rule?: Rule; want: Want; english?: bool
 const task = (say: string, ...want: Want): Sentence => ({ say: `夥伴，${say}。`, want });
 const mixed = (say: string, ...want: Want): Sentence => ({ ...task(say, ...want), english: true });
 const rule = (say: string, r: Rule): Sentence => ({ say: `夥伴，${say}。`, rule: r, want: [] });
+
+/** The 前台 says 「好」 first, and then what it did. Is there more than the 「好」? */
+export const saysResult = (words: string): boolean => plain(words).replace(/^(好的?|收到|沒問題|了解)+/, "").length > 1;
 
 /** Trial E: 40 sentences in two calls. 20 have English words in them, and 10 are 「停」 or a change of the page. */
 export const SENTENCES: [Sentence[], Sentence[]] = [

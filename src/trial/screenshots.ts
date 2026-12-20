@@ -52,7 +52,7 @@ async function main() {
   const live = await Promise.all(EVERY_LIVE_SCREEN.map(rehearseLive));
   for (const s of [...live.flatMap((r) => r.screens), errorScreen("Error: 範例的錯誤"), ...ALL_PROBLEMS.map((p) => ({ ...problemScreen(p, "503 live_unavailable"), money: MONEY(0, 0) }))]) {
     const short = (text: string) => text.replace(/^原因：|[^\p{L}\p{N}]/gu, "").slice(0, 14);
-    const key = s.id === "T-home" ? `T-home-${s.lines!.length && !s.buttons.some((b) => b.id === "next") ? short(s.lines![0]) : `${s.table!.filter((r) => r.status === "good").length}good-${s.table!.filter((r) => r.status === "bad").length}bad`}` : /^[TD]-.*-(bad|open)$/.test(s.id) && s.lines?.[0] ? `${s.id}-${short(s.lines[0])}${s.lines.some((l) => l.includes("沒有存好")) ? "-沒有存好" : ""}` : s.id === "T-key" && s.tone ? "T-key-wrong" : s.id === "D-mic" && s.buttons.length === 2 ? "D-mic-none" : s.id;
+    const key = s.id === "T-home" ? `T-home-${s.lines!.length && !s.buttons.some((b) => b.id === "next") ? short(s.lines![0]) : `${s.table!.filter((r) => r.status === "good").length}good-${s.table!.filter((r) => r.status === "bad").length}bad`}` : /^[TD]-.*-(bad|open)$/.test(s.id) && s.lines?.[0] ? `${s.id}-${short(s.lines[0])}${s.lines.some((l) => l.includes("沒有存好")) ? "-沒有存好" : ""}` : s.id === "T-key" && s.tone ? "T-key-wrong" : /^T-E-review/.test(s.id) && s.buttons.some((b) => b.id === "late") ? `${s.id}-late` : s.id === "D-mic" && s.buttons.length === 2 ? "D-mic-none" : s.id;
     groups.set(key, [...(groups.get(key) ?? []), s]);
   }
   const words = JSON.parse(readFileSync(path.join(ROOT, "renderer", "trial-opening.json"), "utf8")) as Record<string, Screen>;

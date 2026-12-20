@@ -17,6 +17,12 @@ export interface FrontFaults {
   speakAt?: number[];
   workAt?: number[];
   answerMs?: number;
+  /** From the end of the sentence to the 派工. It can be longer than the program waits. */
+  workMs?: number;
+  /** From the report of the program to the words of the result. The 「好」 comes before it. */
+  resultMs?: number;
+  /** A sound without any words or work, as when OpenAI did not take the sentence. `n`: how often it was read before. */
+  unheard?: (text: string, n: number) => boolean;
   /** It answers in other words, so the program cannot decide. */
   vague?: boolean;
   /** It says nothing to these sentences. */
@@ -29,6 +35,7 @@ export class FakeFront {
   private told = "";
   private works = 0;
   private time = 0;
+  private readonly read = new Map<string, number>();
   constructor(private readonly clock: Clock, private readonly out: FrontOut, private readonly faults: FrontFaults = {}) {}
 
   start(input: { content: { text: string }[] }[]): void {
@@ -40,7 +47,7 @@ export class FakeFront {
     this.picture = p;
   }
   got(e: ServerEvent): void {
-    if (e.type === "session.commentary.append" && e.content) this.say(String(e.content), 200);
+    if (e.type === "session.commentary.append" && e.content) this.say(String(e.content), this.faults.resultMs ?? 200);
     if (e.type === "session.instructions.append") this.told = String(e.content);
     this.out.event({ type: `${e.type}ed`, event_id: "a", client_event_id: e.event_id });
   }
@@ -57,16 +64,19 @@ export class FakeFront {
     this.out.event({ type: "session.delegation.created", event_id: "d", offset_ms: this.ms(), delegation: { id: `dlg_${++this.works}`, target: "client" } });
   }
 
-  /** The teacher finished a sentence. */
-  hear(text: string): void {
+  /** The teacher finished a sentence. Its sound had `ms`. */
+  hear(text: string, ms = 400): void {
+    const n = this.read.get(text) ?? 0;
+    this.read.set(text, n + 1);
+    if (this.faults.unheard?.(text, n)) return;
     const heard = this.faults.mishear?.(text) ?? text;
-    this.out.event({ type: "session.input_transcript.delta", event_id: "i", delta: heard, start_ms: this.ms() - 400, end_ms: this.ms() });
+    this.out.event({ type: "session.input_transcript.delta", event_id: "i", delta: heard, start_ms: this.ms() - ms, end_ms: this.ms() });
     if (this.faults.deaf?.(text) || !/夥伴/.test(heard)) return;
     const answer = this.answer(heard);
     if (answer) return this.say(answer);
     const rule = ruleOf(heard);
     if (rule !== "stop" && rule !== "hang-up" && rule !== "stop-video") this.say("好。");
-    this.clock.setTimeout(() => this.work(), Math.max(600, (this.faults.answerMs ?? 0) - 100));
+    this.clock.setTimeout(() => this.work(), this.faults.workMs ?? Math.max(600, (this.faults.answerMs ?? 0) - 100));
   }
 
   /** A lecture began. `cues`: the sentences for the 夥伴 in it. */

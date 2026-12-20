@@ -8,9 +8,9 @@ import type { CallPage, Clip, Guard, LiveCall } from "./call";
 import { cannotPass, judge, partIsGood } from "./judge";
 import * as screens from "./live-screens";
 import { Money, type StateStore } from "./money";
-import { itemOf, ITEMS, partMinutes, VOICE_AGAIN, type ItemId, type Part } from "./plan";
+import { itemOf, ITEMS, partMinutes, READ_AGAIN_SECONDS, SECOND_READING_SECONDS, VOICE_AGAIN, type ItemId, type Part } from "./plan";
 import { LiveError, type LiveRouter } from "./router";
-import { Scripts, SPOKEN, type AnswerResult, type CueSpot, type LectureData, type SlidesData, type StartStopData, type SwitchData, type TalkData } from "./scripts";
+import { endedWell, Scripts, SENTENCE_SECONDS, SPOKEN, waitsOf, type AnswerResult, type CueSpot, type LectureData, type SayState, type SlidesData, type StartStopData, type SwitchData, type TalkData } from "./scripts";
 import { SENTENCES, type Sentence } from "./words";
 
 export interface Player { done: Promise<void>; stop(): void; pause(on: boolean): void }
@@ -52,6 +52,8 @@ interface LectureState { lecture: string | null; cues: (string | null)[]; mix: M
 const VOICES = { first: "bailin", second: "tanyang", third: "marin" } as const;
 const MIC_TEST_SECONDS = 5;
 const RECORD_START_MS = 20_000;
+/** The end of a call needs a moment. So the last call of the second try ends this much before the limit. */
+const END_SECONDS = 3;
 
 /** Vans went back to the list. */
 class Back extends Error {}
@@ -85,6 +87,8 @@ export class LiveFlow {
     }
     let item: ItemId | null = null;
     let part: string | null = null;
+    // The second try of trial E goes on at once. Vans must not look for it in the list.
+    if (this.money.state.retest && this.next() === "E") item = "E";
     while (!this.closing) {
       try {
         if (this.money.state.openCalls.length) {
@@ -170,23 +174,25 @@ export class LiveFlow {
   private status(id: ItemId): screens.ItemStatus {
     const s = this.money.state.items[id];
     if (s?.pass) return "good";
-    if (s?.tried) return "bad";
+    // null: there is no result yet, for example because the time was over. That is not a failure.
+    if (s?.tried && s.pass === false) return "bad";
     if (s && Object.keys(s.parts).length) return "half";
     return id === "LR" && this.restartLater ? "later" : "todo";
   }
   private home(): Screen {
     const status = Object.fromEntries(ITEMS.map((i) => [i.id, this.status(i.id)])) as Record<ItemId, screens.ItemStatus>;
-    return screens.homeScreen(status, this.next(), this.whyStopped(), this.againList().length > 0);
+    return screens.homeScreen(status, this.next(), this.whyStopped(), this.againList().length > 0, this.money.state.retest && !this.money.state.items.E?.tried ? this.money.retestMinutesLeft() : null);
   }
   private whyStopped(): string | null {
-    const { locked, items } = this.money.state;
+    const { locked, items, retest } = this.money.state;
     if (locked) return `已經鎖住，不會再花錢：${locked}。請告訴凡思。`;
-    return items.E?.tried && !items.E.pass ? screens.E_STOP : null;
+    if (items.E?.tried && items.E.pass === false) return screens.E_STOP;
+    return items.E?.tried ? (retest ? screens.RETEST_STOP : items.E.pass ? null : screens.E_STOP) : null;
   }
   /** E must be good before everything after it. The recordings must be good before H and V3. */
   private allowed(id: ItemId): boolean {
-    const { items, locked } = this.money.state;
-    if (locked) return false;
+    const { items, locked, retest } = this.money.state;
+    if (locked || (retest && id !== "E")) return false;
     const after = ITEMS.findIndex((i) => i.id === id) > ITEMS.findIndex((i) => i.id === "E");
     if (after && !items.E?.pass) return false;
     return !(id === "H" || id === "V3") || !!items.D?.pass;
@@ -199,7 +205,8 @@ export class LiveFlow {
   }
 
   private againList(): { id: ItemId; note: string }[] {
-    const { items } = this.money.state;
+    const { items, retest } = this.money.state;
+    if (retest) return [];
     const tested = items.H?.tried || items.V3?.tried;
     return ITEMS.filter((i) => items[i.id]?.tried && (this.allowed(i.id) || i.id === "E") && !this.money.state.locked && !(i.id === "D" && tested) && this.canPayAgain(i.id)).map((i) => ({ id: i.id, note: `${items[i.id]!.pass ? "已經成功" : "沒成功"}，${this.againNote(i.id)}` }));
   }
@@ -302,7 +309,7 @@ export class LiveFlow {
     this.p.awake(true);
     let result: TrialResult;
     try {
-      result = id === "D" ? await this.lecture(only !== null) : await this.paid(id, only);
+      result = id === "D" ? await this.lecture(only !== null) : id === "E" && this.money.state.retest ? await this.retest() : await this.paid(id, only);
     } finally {
       this.onStop = null;
       this.blocked = false;
@@ -336,7 +343,8 @@ export class LiveFlow {
   }
 
   private end(id: ItemId, result: TrialResult, saved: boolean, next: ItemId | null): Promise<string> {
-    const stop = this.whyStopped();
+    // The result of FG comes after the one of E, and it costs nothing.
+    const stop = next === "FG" ? null : this.whyStopped();
     const redo = !result.pass && this.againList().some((i) => i.id === id) ? `${this.againNote(id)}，用重做的預備` : null;
     return this.choose(screens.resultScreen(result, { saved, next: stop ? null : next, redo, stop }));
   }
@@ -392,34 +400,71 @@ export class LiveFlow {
     return judge(id, state);
   }
 
+  /**
+   * Trial E once more, only for what is missing: first the sentences that did not count, then the second reading, and then
+   * what is still left. The time of all calls together stays under what Vans agreed to.
+   */
+  private async retest(): Promise<TrialResult> {
+    const state = this.money.item("E");
+    const talk = (id: string) => state.parts[id]?.data as TalkData | undefined;
+    const unread = () => SENTENCES.flatMap((list, p) => list.flatMap((s, i) => (talk(String(p + 1))?.lines[i].missed ? [{ s, part: String(p + 1), i }] : [])));
+    const left = () => this.money.retestMinutesLeft() * 60 - END_SECONDS + 0.01;
+    const first = unread();
+    await this.ask(screens.retestIntroScreen(first.filter((u) => u.part === "1").map((u) => u.i + 1), !talk("2"), this.money.retestMinutesLeft()));
+    await this.ready();
+    while (!["1", "2"].some((id) => talk(id) && cannotPass(talk(id)!)) && !this.money.state.locked) {
+      const todo = unread();
+      const second = !talk("2");
+      // The second reading keeps its own time.
+      const again = Math.floor(Math.min(READ_AGAIN_SECONDS, left() - (second ? SECOND_READING_SECONDS - END_SECONDS : 0)));
+      const reading = todo.length && again >= SENTENCE_SECONDS + END_SECONDS ? "again" : second ? "second" : null;
+      const seconds = reading === "again" ? again : Math.floor(Math.min(SECOND_READING_SECONDS, left()));
+      if (!reading || seconds < SENTENCE_SECONDS + END_SECONDS) break;
+      const why = this.money.refusal("E", seconds / 60, this.p.clock.now());
+      if (why) await this.ask(screens.refusedScreen(why));
+      const places = reading === "again" ? todo : SENTENCES[1].map((s, i) => ({ s, part: "2", i }));
+      await this.ask(screens.retestReadyScreen(reading, places.length, seconds, todo.filter((u) => talk(u.part)!.lines[u.i].missed === "time").length));
+      let d: TalkData;
+      try {
+        d = await this.read("E", places.map((x) => x.s), seconds, places.every((x) => x.part === "2") ? VOICES.second : VOICES.first, this.newScripts(() => {}), true);
+      } catch (err) {
+        if (this.stopped) throw new Back();
+        await this.trouble(err);
+        await this.ready();
+        continue;
+      }
+      if (this.stopped) {
+        // Vans does not read a good sentence two times. A second reading that stopped goes on as missing sentences.
+        if (reading === "second" && !d.lines.some((l) => l.ok)) throw new Back();
+        d = { ...d, reason: "asked", lines: d.lines.map((l) => (l.ok ? l : { say: l.say, heard: "", did: "", ok: null, slip: true, missed: "time" })) };
+      }
+      for (const id of new Set(places.map((x) => x.part))) {
+        const old = talk(id);
+        const lines = old ? [...old.lines] : [];
+        places.forEach((x, n) => x.part === id && (lines[x.i] = d.lines[n]));
+        const data: TalkData = old ? { ...old, lines, waits: waitsOf(lines), minutes: old.minutes + d.minutes, notes: [...old.notes, ...d.notes], reason: endedWell(d) ? old.reason : d.reason } : { ...d, lines };
+        state.parts[id] = { good: partIsGood("E", data), data };
+      }
+      this.money.save();
+      if (this.stopped) throw new Back();
+    }
+    return judge("E", state);
+  }
+
   /** Run one part. A setting that is missing shows up here at the latest; then Vans repairs it and the part starts again. */
   private async part(id: Exclude<ItemId, "D">, part: Part, n: number, total: number, again: boolean, clips: Map<string, Clip>, later: number): Promise<unknown> {
     const seconds = part.calls.map((c) => (again && part.againSeconds ? part.againSeconds : c.seconds));
     const all = seconds.reduce((a, b) => a + b, 0);
     for (;;) {
-      const { router, guard } = this.link!;
       const started = this.p.clock.now();
       let now = "正在接通…";
       const draw = () => {
         if (!this.stopped) this.show(screens.runningScreen(id, part.id, n, total, now, later + Math.max(0, all - (this.p.clock.now() - started) / 1000)));
       };
-      const scripts = new Scripts({
-        clock: this.p.clock,
-        money: this.money,
-        router,
-        guard,
-        model: this.model,
-        newPage: this.p.newPage,
-        speak: async (text) => clips.get(text) ?? this.p.speak(text),
-        step: (words) => {
-          now = words;
-          if (id !== "E" && id !== "FG") draw();
-        },
-        running: (c) => (this.call = c),
-        stopped: () => this.stopped,
-        block: (on) => (this.blocked = on),
-        keep: this.p.keep,
-      });
+      const scripts = this.newScripts((words) => {
+        now = words;
+        if (id !== "E" && id !== "FG") draw();
+      }, clips);
       // The time and the money go on while nothing else changes.
       let ticking = true;
       const tick = () =>
@@ -484,6 +529,24 @@ export class LiveFlow {
     }
   }
 
+  private newScripts(step: (words: string) => void, clips = new Map<string, Clip>()): Scripts {
+    const { router, guard } = this.link!;
+    return new Scripts({
+      clock: this.p.clock,
+      money: this.money,
+      router,
+      guard,
+      model: this.model,
+      newPage: this.p.newPage,
+      speak: async (text) => clips.get(text) ?? this.p.speak(text),
+      step,
+      running: (c) => (this.call = c),
+      stopped: () => this.stopped,
+      block: (on) => (this.blocked = on),
+      keep: this.p.keep,
+    });
+  }
+
   private async review(answers: AnswerResult[]): Promise<AnswerResult[]> {
     const unsure = answers.filter((a) => a.ok === null);
     if (this.stopped) return answers;
@@ -495,29 +558,36 @@ export class LiveFlow {
   private async talk(id: "E" | "FG", part: Part, seconds: number, scripts: Scripts): Promise<TalkData> {
     const second = part.id === "2";
     await this.ask(screens.partReadyScreen(second ? 2 : 1, partMinutes(part)));
+    const list: Sentence[] = id === "FG" ? SENTENCES[0].filter((s) => !s.rule).slice(0, 5) : SENTENCES[second ? 1 : 0];
+    const d = await this.read(id, list, seconds, id === "FG" ? VOICES.third : second ? VOICES.second : VOICES.first, scripts, false);
+    // Nobody can judge a voice that did not speak.
+    if (!this.stopped) d.score = d.waits.length ? Number(await this.choose(screens.scoreScreen())) : null;
+    return d;
+  }
+
+  /** One call in which Vans reads these sentences, and the questions after it. `late`: 「來不及念」 can be an answer. */
+  private async read(id: "E" | "FG", list: Sentence[], seconds: number, voice: string, scripts: Scripts, late: boolean): Promise<TalkData> {
     await this.microphoneWorks();
     this.leaveIfStopped();
-    const list: Sentence[] = id === "FG" ? SENTENCES[0].filter((s) => !s.rule).slice(0, 5) : SENTENCES[second ? 1 : 0];
     this.show(screens.connectingScreen());
-    let latest: [Sentence, number, "say" | "wait"] | null = null;
+    let latest: [Sentence, number, SayState] | null = null;
     const draw = (left: number) => {
       if (!latest || this.stopped) return;
       const [s, n, state] = latest;
-      this.show(state === "say" ? screens.sayScreen(s, n, list.length, left) : screens.listenScreen(n, list.length, left));
+      this.show(state === "wait" ? screens.listenScreen(n, list.length, left) : screens.sayScreen(s, n, list.length, left, state));
     };
-    const d = await scripts.sentences(id, seconds, id === "FG" ? VOICES.third : second ? VOICES.second : VOICES.first, list, (s, n, state, left) => {
+    const d = await scripts.sentences(id, seconds, voice, list, (s, n, state, left) => {
       latest = [s, n, state];
       draw(left);
     });
     if (this.stopped) return d;
     const unsure = d.lines.filter((l) => l.ok === null && !l.slip);
     for (const [i, l] of unsure.entries()) {
-      const button = await this.choose(screens.sentenceReviewScreen(l, i + 1, unsure.length));
+      const button = await this.choose(screens.sentenceReviewScreen(l, i + 1, unsure.length, late));
       l.ok = button === "yes";
-      l.slip = button === "slip";
+      l.slip = button === "slip" || button === "late";
+      if (button === "late") l.missed = "late";
     }
-    // Nobody can judge a voice that did not speak.
-    d.score = d.waits.length ? Number(await this.choose(screens.scoreScreen())) : null;
     return d;
   }
 

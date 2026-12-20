@@ -67,9 +67,10 @@ test("J、K：夥伴沒有聽到「掛斷」時，30 秒自己結束，結果不
 });
 
 /** Vans reads each sentence. */
-async function read(s: ReturnType<typeof setup>, call: 0 | 1, skip: (n: number) => boolean = () => false) {
+async function read(s: ReturnType<typeof setup>, call: 0 | 1, skip: (n: number) => boolean = () => false, seconds = 300) {
   const shown: number[] = [];
-  const d = await s.scripts.sentences("E", 300, "bailin", SENTENCES[call], (q, n, state) => {
+  const d = await s.scripts.sentences("E", seconds, "bailin", SENTENCES[call], (q, n, state) => {
+    if (state === "again") return s.page().speak(q.say);
     if (state !== "say") return;
     const again = shown.includes(n);
     shown.push(n);
@@ -106,7 +107,7 @@ test("E：「停」聽錯就不合格；慢的回答讓 F 不合格", async () =
   const r = s.verdict("E", parts);
   assert.equal(r.pass, false);
   assert.match(r.why!, /停/);
-  assert.match(s.verdict("FG", { "1": { ...parts["1"], score: 5 } }).why!, /1\.5 秒.*2\.5 秒/);
+  assert.match(s.verdict("FG", { "1": { ...parts["1"], score: 5 } }).why!, /慢於 2 秒.*慢於 2\.5 秒/);
   s.clean();
 });
 
@@ -288,4 +289,81 @@ test("V2：影像一直沒有送出去時，有結果，不會當掉", async () 
   assert.equal(v.pass, false);
   assert.match(v.why!, /5 秒內開始傳/);
   s.clean();
+});
+
+/** Like the real 前台 on 2026-12-20: 「好」, then the result 2 seconds later, the speaker in the microphone, and noise before the call. */
+const ROOM: WorldFaults = { echoMs: 100, noiseMs: 2500, answerMs: 900, workMs: 700, resultMs: 2000, readMs: 1500 };
+
+test("E：喇叭回音、接通前的雜音、先「好」再說結果：20 句都收到，下一句在結果說完以後才出現", async () => {
+  const s = setup(ROOM);
+  const at: number[] = [];
+  let kept: { front: { text: string; at: number }[]; sounds: { front: { end: number }[] } } | null = null;
+  s.ports.keep = (_n, t) => (kept = t as typeof kept);
+  const d = await new Scripts(s.ports).sentences("E", 300, "bailin", SENTENCES[0], (q, _n, state) => {
+    if (state !== "say") return;
+    at.push(s.world.clock.now());
+    s.page().speak(q.say);
+  });
+  assert.ok(d.lines.every((l) => l.ok), JSON.stringify(d.lines.filter((l) => !l.ok)));
+  assert.equal(at.length, 20);
+  // Each result, and its sound, is over before the next sentence.
+  const results = kept!.front.filter((f) => f.text !== "好。");
+  assert.equal(results.length, 18, "two are 「停」");
+  for (const [i, f] of kept!.front.entries()) if (f.text === "好。") assert.equal(at.filter((t) => t > f.at && t < (kept!.front[i + 1]?.at ?? 0)).length, 0, "a sentence came between 「好」 and the result");
+  for (const t of at.slice(1)) assert.ok(kept!.sounds.front.every((x) => x.end + 700 <= t || x.end > t + 1000));
+  // 0.9 seconds after the words. The echo and the noise change nothing.
+  assert.ok(d.waits.every((w) => w > 0.8 && w < 1), d.waits.join());
+  assert.ok(d.minutes < 5);
+  s.clean();
+});
+
+test("E：派工比程式等的還晚：算到原來那一句，不算到下一句", async () => {
+  const s = setup({ ...ROOM, workMs: 7000 });
+  const list = SENTENCES[0].slice(0, 5);
+  const d = await s.scripts.sentences("E", 90, "bailin", list, (q, _n, state) => state === "say" && s.page().speak(q.say));
+  for (const l of d.lines.slice(0, 4)) assert.ok(l.ok, JSON.stringify(d.lines));
+  assert.equal(d.lines[2].did, "下一頁");
+  s.clean();
+});
+
+test("E：有聲音但沒有字：大字留著，請 Vans 再念；一直沒有字也不會卡住", async () => {
+  const s = setup({ ...ROOM, unheard: (t, n) => /下一頁|PowerPoint/.test(t) && n === 0 });
+  const { d } = await read(s, 0);
+  assert.ok(d.lines.every((l) => l.ok), JSON.stringify(d.lines.filter((l) => !l.ok)));
+  const never = setup({ ...ROOM, unheard: () => true });
+  const states: string[] = [];
+  const none = await never.scripts.sentences("E", 90, "bailin", SENTENCES[0].slice(0, 5), (q, _n, state) => {
+    states.push(state);
+    if (state === "say") never.page().speak(q.say);
+  });
+  assert.ok(!states.includes("wait"), "a sound alone is not a sentence");
+  assert.ok(none.minutes <= 1.5, String(none.minutes));
+  assert.deepEqual([...new Set(none.lines.map((l) => l.missed))], ["unheard"]);
+  assert.ok(none.lines.every((l) => l.slip));
+  assert.deepEqual(none.waits, []);
+  never.clean();
+});
+
+test("E：念的聲音和雜音連在一起，又沒有字：還是請 Vans 再念，不會等到上限", async () => {
+  const s = setup({ ...ROOM, noiseMs: 4000, readMs: 300, unheard: (_t, n) => n === 0 });
+  const at: Record<string, number> = {};
+  const d = await s.scripts.sentences("E", 90, "bailin", SENTENCES[0].slice(0, 1), (q, _n, state) => {
+    at[state] ??= s.world.clock.now();
+    if (state !== "wait") s.page().speak(q.say);
+  });
+  assert.ok(at.again - at.say < 8000, JSON.stringify(at));
+  assert.ok(d.lines[0].ok, JSON.stringify(d.lines));
+  s.clean();
+});
+
+test("E：時間不夠念完時，剩下的句子說「時間不夠」，不算念錯", async () => {
+  const s = setup(ROOM);
+  const { d } = await read(s, 0, () => false, 60);
+  assert.ok(d.minutes <= 1.03, String(d.minutes));
+  const missed = d.lines.filter((l) => l.missed);
+  assert.ok(missed.length > 10 && missed.every((l) => l.missed === "time" && l.slip), JSON.stringify(d.lines));
+  assert.ok(d.lines.filter((l) => !l.missed).every((l) => l.ok));
+  const r = s.verdict("E", { "1": d, "2": { ...d, lines: d.lines.map((l) => ({ ...l, ok: true, slip: false, missed: undefined })) } });
+  assert.equal(r.pass, null, lineOf(r));
+  assert.match(r.open!, /^時間不夠，還有 \d+ 句沒有念到，不算念錯$/);
 });

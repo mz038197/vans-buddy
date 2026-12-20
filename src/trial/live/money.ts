@@ -20,6 +20,8 @@ export interface LiveState {
   smallCalls: number;
   locked: string | null;
   openCalls: OpenCall[];
+  /** Vans agreed only to this much more of trial E, and to no other paid trial. `from`: the minutes of E before it. */
+  retest?: { from: number; minutes: number };
   items: Partial<Record<ItemId, ItemState>>;
 }
 export const newState = (): LiveState => ({ version: 1, month: null, routerMinutes: 0, sinceRouter: 0, estimates: [], smallCalls: 0, locked: null, openCalls: [], items: {} });
@@ -97,12 +99,21 @@ export class Money {
   refusal(id: ItemId, minutes: number, now: number): string | null {
     if (this.state.locked) return this.state.locked;
     if (minutes === 0) return null;
+    if (this.state.retest) {
+      if (id !== "E") return "這一項還沒有說好要花錢";
+      if (minutes > this.retestMinutesLeft() + 0.001) return "這次說好的時間用完了";
+    }
     const planLeft = Math.max(0, itemMinutes(itemOf(id)) - this.item(id).minutes);
     const fromReserve = minutes - planLeft;
     // 0.01: the router rounds to two digits.
     if (fromReserve > this.reserveLeft() + 0.01) return `重做用的預備不夠了：要 ${fromReserve.toFixed(1)} 分鐘，只剩 ${Math.max(0, this.reserveLeft()).toFixed(1)} 分鐘`;
     if (this.minutes(now) + minutes > MINUTE_LIMIT || this.dollars(now) + dollars(minutes) > DOLLAR_LIMIT) return "剩下的錢不夠做完這一項";
     return null;
+  }
+
+  retestMinutesLeft(): number {
+    const { retest } = this.state;
+    return retest ? Math.max(0, retest.from + retest.minutes - this.item("E").minutes) : 0;
   }
 
   opened(call: OpenCall): void {

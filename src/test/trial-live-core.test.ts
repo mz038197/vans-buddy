@@ -7,7 +7,7 @@ import path from "node:path";
 import { Money, newState, StateFile, type LiveState, type Usage } from "../trial/live/money";
 import { itemMinutes, ITEMS, MINUTE_LIMIT, partMinutes, RESERVE_MINUTES } from "../trial/live/plan";
 import { problemOf } from "../trial/live/router";
-import { Talk } from "../trial/live/talk";
+import { lastSentenceOf, Talk } from "../trial/live/talk";
 import { judgeLecture, judgeSentence } from "../trial/live/scripts";
 import { has, instructions, plain, ruleOf, saysBlind, SENTENCES, taskOf } from "../trial/live/words";
 import { CUES } from "../trial/lecture";
@@ -145,7 +145,7 @@ test("E 的 40 句：20 句夾英文，5 次停，5 次換頁，自己的話一�
 });
 
 test("判斷一句：對的直接算對；程式不確定的問 Vans；停做成別的事是錯的", () => {
-  const job = (o: object) => ({ at: 0, heard: "", rule: null, task: null, asked: true, ...o });
+  const job = (o: object) => ({ at: 0, heard: "", rule: null, task: null, asked: true, turn: -1, answeredAt: null, ...o });
   const open = SENTENCES[0][0];
   const stop = SENTENCES[0][5];
   assert.equal(judgeSentence(open, "", [job({ task: "打開 Chrome" })]).ok, true);
@@ -177,7 +177,7 @@ test("逐字稿依照說話的時間分句；中間的短停頓算同一次回�
   say("今天", 0, 400);
   say("夥伴，", 3000, 3500);
   say("停。", 3600, 3900);
-  assert.equal(t.lastSentence(0), "夥伴，停。");
+  assert.equal(lastSentenceOf(t.teacher), "夥伴，停。");
   t.sound("front", true, 100);
   t.sound("front", false, 300);
   t.sound("front", true, 900);
@@ -188,7 +188,7 @@ test("逐字稿依照說話的時間分句；中間的短停頓算同一次回�
 
 test("講課：10 句裡的回應不算誤認，其他的派工和回答都算；念出結果不算", () => {
   const cues = [{ text: "夥伴，下一頁。", start: 45, end: 47 }, { text: "夥伴，現在幾點？", start: 100, end: 102 }];
-  const job = (at: number) => ({ at, heard: "", rule: null, task: null, asked: true });
+  const job = (at: number) => ({ at, heard: "", rule: null, task: null, asked: true, turn: -1, answeredAt: null });
   const r = judgeLecture([48_000, 60_000, 200_000], [job(47_500), job(300_000)], [58_000], cues, 0, 600);
   assert.deepEqual(r.wrongJobs, [300]);
   assert.deepEqual(r.wrongAnswers, [200]);
