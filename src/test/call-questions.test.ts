@@ -287,8 +287,10 @@ test("9 分 59 秒還能回答：下一次通話再問一次，原來的 10 分�
   const asked = t.ask();
   // Connected at 9:40. The answer is complete at 9:59.
   const call = await callAgain(t, 20_000, [...frontSays(1000, `關於把舊報告刪掉，${QUESTION}`), ...says(18_500, "可以", "b")]);
-  assert.deepEqual(call.said, [{ text: ASKED }]);
+  // The 通話 starts with the question, so nobody has to ask for it again (VC-347).
+  assert.ok(call.setup.opening!.endsWith(ASKED));
   await t.pass(19_900);
+  assert.deepEqual(call.said, []);
   assert.equal(asked.answer, undefined); // it is still on its way
   await t.pass(1500);
   assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "可以" });

@@ -34,10 +34,12 @@ export class Conversation {
     this.keep([{ who: "front", text: commandLine(goal, how), at, command: true }]);
   }
 
-  /** The newest lines that a new 通話 can take, oldest first. `open`: the 指令 that did not end yet. */
-  forCall(open: OpenCommand[]): DialogueLine[] {
+  /** The newest lines that a new 通話 can take, oldest first. `open`: the 指令 that did not end yet. `opening`: what the 通話 gets after them. */
+  forCall(open: OpenCommand[], opening?: string): DialogueLine[] {
     const last = open.map(({ goal, running }): DialogueLine => ({ who: "front", text: commandLine(goal, running ? "還在做。" : "還在排隊。") }));
-    return newest([...this.lines, ...last], CALL_LIMITS);
+    const { lines, tokens } = CALL_LIMITS;
+    const left = opening === undefined ? CALL_LIMITS : { lines: lines - 1, tokens: tokens - count(opening) - LINE_TOKENS };
+    return newest([...this.lines, ...last], left);
   }
 
   /** The newest lines for the small model. `now`: what both sides said in this 通話. It gets the 指令 in DispatchWords.commands. */

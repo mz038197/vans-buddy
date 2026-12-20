@@ -100,6 +100,12 @@ export class Transcript {
     return out;
   }
 
+  /** The words of the 前台 (from wordsOf) from `fromMs` on, in the pieces that ended until `toMs`. `at`: the time of the word. */
+  frontWords(fromMs: number, toMs: number): { word: string; at: number }[] {
+    const pieces = this.pieces.front.filter((p) => p.endMs >= fromMs && p.endMs <= toMs);
+    return unitsOf(pieces).flatMap(({ key, at }) => (at >= fromMs ? [{ word: key, at }] : []));
+  }
+
   /**
    * The newest sentences of both sides that started before `toMs`, at most `limit`, in the order of the times. The echo
    * and an unclear rest of a sentence are not in it. A long 通話 has thousands of sentences, so it does not look at all of them.

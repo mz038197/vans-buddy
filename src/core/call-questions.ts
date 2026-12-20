@@ -1,9 +1,10 @@
 // 反問 and 確認點 of the 新版 (ADR 0007, 0008): the 前台 reads a question aloud, and the teacher answers with a 派工.
 // The words of the teacher are never enough without a 派工: the microphone is open, so a 「好」 for a student is heard too.
 import type { BuddyPorts } from "./ports";
+import { isLongEnough, isReading } from "./read-aloud";
 import { classifyAnswer, NOT_CLEAR, type TeacherAnswer, type TeacherQuestion, type Verdict } from "./teacher-question";
 import { TEXT } from "./text";
-import { wordsOf, type TeacherSentence, type Transcript } from "./transcript";
+import type { TeacherSentence, Transcript } from "./transcript";
 
 /** A question waits this long, from the moment that the teacher could first see or hear it (ADR 0008). */
 export const CALL_ANSWER_LIMIT_MS = 10 * 60_000;
@@ -17,7 +18,7 @@ const BELONGS_MS = 5000;
 /** In one 通話, the 夥伴 asks again without any 派工 at most this many times. The bubble still shows the question. */
 const MAX_SILENT_ASKS = 3;
 
-/** The connected 通話, for the questions. All its times count from its start, as in the events. */
+/** The connected 通話, for the questions and the 待回報. All its times count from its start, as in the events. */
 export interface QuestionCall {
   readonly transcript: Transcript;
   now(): number;
@@ -49,14 +50,16 @@ export interface CallQuestion<Source> {
 /** Words of a 派工 that came while `question` was open. `sure`: the teacher said them after the question was read aloud. */
 export interface PossibleAnswer<Source> { question: CallQuestion<Source>; sure: boolean }
 
-/** How often the 夥伴 asked the open question in this 通話. `firstMs` and `lastMs`: when. */
-interface Asked { times: number; silent: number; firstMs: number; lastMs: number; readMs: number | null }
+/** How often the 夥伴 asked the open question in this 通話. `firstMs` and `lastMs`: when. `opening`: only the start of the 通話 had it. */
+interface Asked { times: number; silent: number; firstMs: number; lastMs: number; readMs: number | null; opening?: true }
 
 export class CallQuestions<Source> {
   private waiting: CallQuestion<Source>[] = [];
   private current: CallQuestion<Source> | null = null;
   private call: QuestionCall | null = null;
   private asked: Asked | null = null;
+  /** The question that the next 通話 starts with. */
+  private opened: CallQuestion<Source> | null = null;
   /** What the 前台 starts to say before this belongs to a 派工 or to other words that it got. */
   private belongsMs = -Infinity;
   private limitTimer: unknown = null;
@@ -97,12 +100,25 @@ export class CallQuestions<Source> {
     for (const one of all) one.end(CANCELLED);
   }
 
-  /** A 通話 connected. The 前台 of this 通話 does not know the open question yet. */
+  /** A 通話 starts. Its 前台 gets this question with the start, and reads it first. */
+  opening(): string | null {
+    this.opened = this.current;
+    return this.current?.text ?? null;
+  }
+  /** The 前台 did not read the open question aloud in this 通話. */
+  get unread(): boolean {
+    return this.current !== null && this.readAloud() === null;
+  }
+
+  /** A 通話 connected. A question that came after its start is new for the 前台. */
   connected(call: QuestionCall): void {
     this.call = call;
     this.belongsMs = -Infinity;
     this.asked = null;
-    if (this.current) this.pose();
+    if (this.current && this.current === this.opened) {
+      this.asked = { times: 1, silent: 0, firstMs: 0, lastMs: 0, readMs: null, opening: true };
+      this.frontSpoke();
+    } else this.pose();
   }
   /** The 通話 is over. The open question waits for the next one, and its time goes on. */
   disconnected(): void {
@@ -223,6 +239,11 @@ export class CallQuestions<Source> {
   private checkDispatch() {
     const { call, asked } = this;
     if (!call || !asked || call.frontSpeaks()) return;
+    if (asked.opening) {
+      delete asked.opening;
+      // Nothing promises that the 前台 reads the start of a 通話 aloud (VC-337).
+      if (this.unread) return this.pose();
+    }
     const last = call.transcript.front(asked.lastMs).at(-1);
     if (!last || last.startMs <= this.belongsMs) return;
     const readMs = this.findRead(asked.lastMs, isReading) ?? this.findRead(asked.lastMs, isLongEnough);
@@ -232,20 +253,3 @@ export class CallQuestions<Source> {
 }
 
 const CANCELLED: TeacherAnswer = { kind: "disagree", reason: "cancelled" };
-
-/** Is `said` the question? It needs almost all words of the text with the name, and most words of the question itself. */
-const isReading = (question: string, text: string, said: string) => shareIn(text, said) >= 0.8 && shareIn(question, said) >= 0.7;
-/** The same for other words or another language: English needs fewer words than Chinese has characters. */
-const isLongEnough = (question: string, _text: string, said: string) => wordsOf(said).length * 2 >= wordsOf(question).length;
-
-/** How much of `text` is in `said`, in the same order: 0 to 1 (the longest common subsequence). */
-function shareIn(text: string, said: string): number {
-  const a = wordsOf(text);
-  let row = new Array<number>(a.length + 1).fill(0);
-  for (const word of wordsOf(said)) {
-    const above = row;
-    row = [0];
-    for (let i = 0; i < a.length; i++) row.push(a[i] === word ? above[i] + 1 : Math.max(above[i + 1], row[i]));
-  }
-  return a.length ? row[a.length] / a.length : 0;
-}

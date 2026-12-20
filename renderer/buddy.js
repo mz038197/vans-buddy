@@ -51,17 +51,25 @@ window.buddy.onBubble((text) => {
 
 // ---- cues ----
 let audioCtx = null;
-function beep(freq, ms) {
+function beep(freq, ms, afterMs = 0) {
   audioCtx ??= new AudioContext();
   const o = audioCtx.createOscillator();
   const g = audioCtx.createGain();
   o.frequency.value = freq;
   g.gain.value = 0.15;
   o.connect(g).connect(audioCtx.destination);
-  o.start();
-  o.stop(audioCtx.currentTime + ms / 1000);
+  const at = audioCtx.currentTime + afterMs / 1000;
+  o.start(at);
+  o.stop(at + ms / 1000);
 }
-window.buddy.onCue((cue) => (cue === "start" ? beep(988, 90) : beep(660, 90)));
+// A result goes down and ends. A question goes up two times, like a voice that asks.
+const CUES = {
+  start: [[988, 90, 0]],
+  stop: [[660, 90, 0]],
+  result: [[784, 140, 0], [523, 220, 170]],
+  question: [[659, 110, 0], [1047, 160, 130], [659, 110, 400], [1047, 160, 530]],
+};
+window.buddy.onCue((cue) => CUES[cue].forEach((tone) => beep(...tone)));
 
 // ---- recorder ----
 let stream = null;
