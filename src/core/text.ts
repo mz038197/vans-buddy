@@ -46,6 +46,8 @@ export const TEXT = {
   inCall: (time: string) => `通話中 ${time}`,
   /** The 前台 says it when a 派工 has no words, or when an echo can have hidden a part of them. */
   sayAgain: "我沒有聽清楚，請再說一次。",
+  /** The same, when the 派工 can also be for the sentence before it. The teacher must not say that one again: it would run twice. */
+  sayOnlyNew: "前一件事我收到了，不用再說。如果是別的事，請再說一次。",
   /** The 通話 ended before the words of a 派工 were complete. */
   lastWordsLost: "最後那句話沒有聽完，所以沒有做。",
   /** Claude Code stopped after a step that did not work, and did not say why. */

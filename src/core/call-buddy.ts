@@ -199,6 +199,7 @@ export class CallBuddy implements BuddyCore {
         return command !== undefined && this.commands.moreWords(command, words);
       },
       onUnclear: (delegation) => call.say(TEXT.sayAgain, delegation),
+      onMaybeSecond: (delegation) => call.say(TEXT.sayOnlyNew, delegation),
       onNothing: (delegation) => call.say("", delegation),
     });
     this.idle = new IdleRule(this.ports.clock, () => this.endCall());
