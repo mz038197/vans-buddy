@@ -57,7 +57,7 @@ export const forFront = {
   stopped: (text: string) => `停掉了：${text}`,
   question: (text: string) => `問題：${text}`,
   /** The 待回報 at the start of a 通話: the question first, then the results. */
-  waiting: (all: string[]) => `（夥伴的通知，不是老師說的話）待回報：\n${all.map((text, i) => `${i + 1}. ${text}`).join("\n")}`,
+  waiting: (all: string[]) => `（夥伴寫的，不是老師說的話）待回報：\n${all.map((text, i) => `${i + 1}. ${text}`).join("\n")}`,
   failure: (reason: string) => `沒有做成：${reason}`,
 };
 
