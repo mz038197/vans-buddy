@@ -252,10 +252,89 @@ test("大腦的問題：講課一直有「不要」時，再問 3 次以後把�
   assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "好", before: ["不要講話"] });
 });
 
-// ---- 權限開關 ----
+// ---- 條件不會不見 (VC-334) ----
 
 const PERMISSION = "「執行指令」被關掉了，要臨時允許一次嗎？";
 const PERMISSION_READ = frontSays(5000, `關於把舊報告刪掉，${PERMISSION}`);
+const PERMISSION_AGAIN = `問題：我沒聽清楚。關於「把舊報告刪掉」：${PERMISSION}`;
+/** The small model needs `ms`. Only 「把…」 is a 指令, and the words in `fails` make it fail. */
+const slowly = (t: Awaited<ReturnType<typeof atWork>>, ms: number, fails: string[] = []) => {
+  t.reader.answer = ({ words }) =>
+    new Promise((resolve, reject) =>
+      t.clock.setTimeout(() => (fails.includes(words) ? reject(new Error("router 回應 500")) : resolve(words.startsWith("把") ? { kind: "command", text: words } : { kind: "answer" })), ms));
+};
+
+test("條件和「好」各有一個派工，小模型很慢：「好」不會單獨通過", async () => {
+  for (const first of ["只允許讀檔案", "先等一下"]) {
+    const t = await atWork([...PERMISSION_READ, ...says(11_500, first, "b"), ...says(14_000, "好", "c")]);
+    slowly(t, 2500);
+    t.ports.answerJudge.judge = (_q, answer) => new Promise((resolve) => t.clock.setTimeout(() => resolve(answer === "好" ? "agree" : "unclear"), 2500));
+    const asked = t.askPermission();
+    await t.pass(20_000);
+    assert.equal(asked.option, undefined, first);
+    assert.equal(t.call.said.at(-1)!.text, PERMISSION_AGAIN);
+  }
+});
+
+test("小模型讀不到條件，再念完以前就說「好」：條件還在", async () => {
+  const permission = await atWork([...PERMISSION_READ, ...says(11_500, "只允許讀檔案", "b"), ...says(15_500, "好", "c")], { verdict: "agree" });
+  slowly(permission, 100, ["只允許讀檔案"]);
+  const waits = permission.askPermission();
+  await permission.pass(16_000);
+  assert.equal(waits.option, undefined);
+
+  const t = await atWork([...READ, ...says(9000, "只刪第一份", "b"), ...says(13_000, "好", "c")]);
+  slowly(t, 100, ["只刪第一份"]);
+  const asked = t.ask();
+  await t.pass(13_000);
+  assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "好", before: ["只刪第一份"] });
+});
+
+test("問題還在念時說的指令不是條件", async () => {
+  const t = await atWork([...PERMISSION_READ, ...says(8000, "把音量調小", "b"), ...says(12_500, "好", "c")], { verdict: "agree" });
+  slowly(t, 2500);
+  const asked = t.askPermission();
+  await t.pass(14_000);
+  assert.equal(asked.option, "yes");
+});
+
+test("再問以後，前台沒有念問題，只說了別的話：條件還在", async () => {
+  const t = await atWork([...PERMISSION_READ, ...teacherSays(11_500, ["只允許讀檔案"]), ...says(13_500, "好", "b"), ...frontSays(17_500, "好的，沒問題，我等你決定要怎麼做。"), ...says(22_000, "好", "c")], { verdict: "agree" });
+  const asked = t.askPermission();
+  await t.pass(21_000);
+  assert.equal(asked.option, undefined);
+});
+
+test("問題還沒有念完時說「不要」，沒有派工，念完再說「好」：不清楚，再問一次", async () => {
+  const t = await atWork([...READ, ...teacherSays(7000, ["不要"]), ...says(9000, "好", "b")]);
+  const asked = t.ask();
+  await t.pass(9000);
+  assert.equal(asked.answer, undefined);
+  assert.equal(t.call.said.at(-1)!.text, NOT_CLEAR);
+});
+
+test("講課時再問了 3 次以後：老師停一下再清楚地回答，會再問一次，之後的回答有效", async () => {
+  const round = (s: number) => [...teacherSays(s * 1000, ["同學看這裡"]), ...says(s * 1000 + 2000, "好", `w${s}`), ...frontSays(s * 1000 + 6000, `我沒聽清楚。關於把舊報告刪掉，${PERMISSION}`)];
+  // The last round gets no reading, because the 夥伴 does not ask then.
+  const rounds = [...[12, 27, 42].flatMap(round), ...round(57).slice(0, -3)];
+  for (const laterMs of [13_000, 33_000]) {
+    const at = 59_000 + laterMs;
+    // A word of the 前台 stops the 20 秒 rule in the longer pause.
+    const t = await atWork([...PERMISSION_READ, ...rounds, ...(laterMs > 20_000 ? frontSays(75_000, "好。") : []), ...says(at, "好，可以", "x"), ...frontSays(at + 5000, `我沒聽清楚。關於把舊報告刪掉，${PERMISSION}`), ...says(at + 13_000, "好，可以", "y")], { verdict: "agree" });
+    const asked = t.askPermission();
+    const asks = () => t.call.said.filter((s) => s.text === PERMISSION_AGAIN).length;
+    await t.pass(at - 4500);
+    assert.equal(asks(), 3);
+    await t.pass(4000);
+    assert.equal(asks(), 4);
+    assert.equal(asked.option, undefined);
+    await t.pass(14_000);
+    assert.equal(asked.option, "yes", String(laterMs));
+  }
+});
+
+// ---- 權限開關 ----
+
 test("權限開關的確認點：沒有派工不會通過；有派工時由 router 的模型判斷", async () => {
   const none = await atWork([...PERMISSION_READ, ...teacherSays(11_500, ["可以"])]);
   const waits = none.askPermission();

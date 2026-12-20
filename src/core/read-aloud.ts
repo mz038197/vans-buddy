@@ -9,7 +9,9 @@ const LAST_WORDS = 3;
 
 /** Is `said` the text? */
 export const isReading = (core: string, text: string, said: string): boolean => shareIn(text, said) >= TEXT_SHARE && shareIn(core, said) >= CORE_SHARE;
-/** The same for other words or another language: English needs fewer words than Chinese has characters. */
+/** The same, and it came to the end of the text. */
+export const isWholeReading = (core: string, text: string, said: string): boolean => isReading(core, text, said) && readingEnd(core, text, wordsOf(said)) !== null;
+/** The same as isReading for other words or another language: English needs fewer words than Chinese has characters. */
 export const isLongEnough = (core: string, _text: string, said: string): boolean => wordsOf(said).length * 2 >= wordsOf(core).length;
 
 /** The place in `said` (from wordsOf) of the first word where the text is read to its end, or null. */

@@ -502,7 +502,7 @@ export class CallBuddy implements BuddyCore {
 
   /** Nobody could read the words of this 派工. When a question waits, they can be its answer. */
   private askAgain(source: Source) {
-    if (this.questions.open) this.questions.askAgain(source);
+    if (this.questions.open) this.questions.askAgain(source, source.answer);
     else this.tellFront(source, fixed(TEXT.sayAgain), "call");
   }
 
