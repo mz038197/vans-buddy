@@ -115,28 +115,36 @@ export interface BuddyPorts {
  * `startMs`, `endMs` and `atMs` count from the start of the 通話, not from the arrival of the event.
  */
 export type CallEvent =
-  /** Both sides can talk now. Comes at most one time. */
-  | { type: "connected" }
+  /** Both sides can talk now. Comes at most one time. `expiresAt`: when OpenAI ends this 通話 by itself, as a time of `Clock.now()`. */
+  | { type: "connected"; expiresAt?: number }
   /** A piece of the 逐字稿, exactly as it came. It can be a part of a word, or only spaces. */
   | { type: "words"; who: Speaker; text: string; startMs: number; endMs: number }
-  /** A sound starts or stops. A sound of the teacher can be noise or the speaker, also before `connected`. */
-  | { type: "sound"; who: Speaker; on: boolean }
+  /** A sound starts or stops. A sound of the teacher can be noise or the speaker, also before `connected`. Without `atMs`, the 通話 has no start yet. */
+  | { type: "sound"; who: Speaker; on: boolean; atMs?: number }
   /** The 前台 gives a 派工. It has no words: they are in the 逐字稿. */
   | { type: "delegation"; id: string; atMs: number }
   /** The 通話 is over, or it could not start. `problem`: the reason in plain words for the teacher, when there is one. */
   | { type: "ended"; problem?: string };
 export type Speaker = "teacher" | "front";
 
+/** The router answered, and the answer is a clear no. The message is the reason in plain words for the teacher. */
+export class CallRefused extends Error {}
+
 /** One 通話. The 夥伴核心 decides when to use each method; the 通話 only does it. */
 export interface Call {
   /**
    * Let the 前台 say `text` in its own words. `delegation`: the 派工 that it answers.
    * With "" as the text, the 前台 says nothing more about that 派工.
+   * Without a 派工, it can break into what the 前台 says now. The 通話 cuts a text after 400 characters, because OpenAI limits it.
+   * Nothing promises that the 前台 says it: only its `words` tell.
    */
   say(text: string, delegation?: string): void;
   /** false: the 前台 does not hear the teacher (聽寫). The 通話 goes on. */
   setHearing(on: boolean): void;
-  /** Tell the router that this 通話 is still in use. Rejects when the router did not take the report. */
+  /**
+   * Tell the router that this 通話 is still in use. Rejects with CallRefused when the router said no: the 通話 is over.
+   * Any other error means that nobody knows, for example because the network is gone.
+   */
   report(): Promise<void>;
   /**
    * End the 通話 everywhere, also when it is not connected yet or already over on the other side.

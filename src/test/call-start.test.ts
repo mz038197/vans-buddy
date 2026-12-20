@@ -6,10 +6,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createBuddy } from "../core/buddy-core";
 import type { Speaker } from "../core/ports";
-import { noCallYet } from "../main/no-call";
 import { SettingsStore } from "../main/settings";
 import { inAnyOrder, makeCallFakes, MESSY, teacherSays, type CallPlan, type TimedEvent } from "./fake-call";
-import { flush } from "./fakes";
 
 function tempDir(t: TestContext): string {
   const dir = mkdtempSync(path.join(tmpdir(), "vans-buddy-test-"));
@@ -161,16 +159,6 @@ test("通話不能開始時，用白話說原因，然後回到待命；還在�
   clock.advance(8000);
   assert.equal(view.state, "idle");
   assert.equal(view.bubble, null);
-});
-
-test("真的夥伴還沒有接上通話：打開新版點圖案，用白話說通話還不能用", async () => {
-  const f = makeCallFakes();
-  const buddy = createBuddy(true, { ...f.ports, call: noCallYet });
-  buddy.click();
-  await flush();
-  assert.equal(f.view.state, "error");
-  assert.equal(f.view.bubble, "通話功能還沒做好，現在不能用。要下指令時，請在設定關掉「新版（通話）」，再重新開啟夥伴。");
-  assert.deepEqual(f.log, []);
 });
 
 // ---- 假通話要夠亂 (VC-329 經驗 20) ----

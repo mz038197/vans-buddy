@@ -10,6 +10,7 @@ import { AcpAgent, type McpServer, type PermissionHandler } from "./acp";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
 import { aiWindowTools } from "./ai-window";
+import { wireCalls } from "./call-page";
 import { commandContext, wireBuddyMcp } from "./buddy-mcp-wiring";
 import { buddyGroupName, buddyTabTools } from "./buddy-tab";
 import { wireEarphoneKey } from "./earphone-key-ipc";
@@ -26,7 +27,6 @@ import { RouterTranslator } from "./translator";
 import { RouterAnswerJudge } from "./answer-judge";
 import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog, timed } from "./log";
-import { noCallYet } from "./no-call";
 import { PageVoice } from "./page-voice";
 import { clipboardPaste } from "./paste";
 import { listOpenWindows } from "./windows";
@@ -136,7 +136,7 @@ function start() {
       hideBubble: () => send("buddy:bubble", null),
       playCue: (cue) => send("buddy:cue", cue),
     },
-    call: noCallYet,
+    call: wireCalls({ apiKey: () => apiKeys.get(), clock, log }),
   };
   // 新版（通話）: read one time here, so a change in the settings window applies when the 夥伴 starts again.
   const buddy = createBuddy(settings.load().newVersion, ports);
