@@ -1,5 +1,6 @@
-import { Buddy, type Recording } from "./buddy";
+import { Buddy } from "./buddy";
 import { CallBuddy } from "./call-buddy";
+import type { Recording } from "./dictation";
 import type { HeardWords } from "./heard";
 import type { CommandRecord } from "./history";
 import type { BuddyLanguage } from "./language";
