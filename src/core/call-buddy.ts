@@ -2,6 +2,7 @@ import { BUBBLE_MS, ERROR_MS } from "./buddy";
 import type { BuddyCore } from "./buddy-core";
 import { CallCommands, reasonOf, type CallCommand } from "./call-commands";
 import { CallDictation } from "./call-dictation";
+import { CallGuard } from "./call-guard";
 import type { Recording } from "./dictation";
 import { Dispatches } from "./dispatches";
 import { HANG_UP } from "./fixed-phrases";
@@ -39,6 +40,8 @@ export class CallBuddy implements BuddyCore {
   private dispatches: Dispatches | null = null;
   /** Ends `call` when the 前台 does nothing for 20 seconds. */
   private idle: IdleRule | null = null;
+  /** Reports `call` to the router while it is connected, and ends it when it is dead. */
+  private guard: CallGuard | null = null;
   /** Shows the next second of the 通話. */
   private secondTimer: unknown = null;
   private notice: Notice | null = null;
@@ -52,6 +55,8 @@ export class CallBuddy implements BuddyCore {
   /** The last values of the 聽寫 that the 通話 knows. */
   private recording = false;
   private hearing = true;
+  /** The computer sleeps, or goes to sleep now. */
+  private asleep = false;
   /** A short message of the 聽寫. It covers the bubble of the 通話 and the 大腦, until one of them has a newer notice. */
   private dictationNotice: { text: string; timer: unknown } | null = null;
   /** The errors of the 喚醒鍵 and the 耳機鍵 that the teacher did not see yet, oldest first. */
@@ -160,17 +165,36 @@ export class CallBuddy implements BuddyCore {
 
   /** The 前台 hears nothing until the text is pasted. The 20 秒 rule waits only until the release. */
   private dictationChanged() {
-    const { recording, active } = this.dictation;
+    const { recording } = this.dictation;
     if (recording !== this.recording) {
       this.recording = recording;
       if (recording) this.idle?.pause("dictation");
       else this.idle?.resume("dictation");
     }
-    if (active === this.hearing) {
-      this.hearing = !active;
-      this.call?.setHearing(this.hearing);
-    }
+    this.updateHearing();
     this.render();
+  }
+
+  private updateHearing() {
+    const hearing = !this.dictation.active && !this.asleep;
+    if (hearing === this.hearing) return;
+    this.hearing = hearing;
+    this.call?.setHearing(hearing);
+  }
+
+  /** No sound goes out from here on. So after the sleep, nothing is sent before the 夥伴 knows how long it was. */
+  computerSleeps(): void {
+    this.asleep = true;
+    this.guard?.sleeps();
+    this.updateHearing();
+  }
+
+  computerWoke(): void {
+    // A 通話 that was not connected yet has no good report. The teacher starts it again.
+    if (this.guard) this.guard.woke();
+    else if (this.call) this.endCall(TEXT.callSlept);
+    this.asleep = false;
+    this.updateHearing();
   }
 
   private startCall() {
@@ -215,6 +239,7 @@ export class CallBuddy implements BuddyCore {
       this.connectedAt = this.ports.clock.now();
       this.nextSecond();
       this.idle?.restart();
+      if (this.call) this.guard = new CallGuard(this.ports.clock, this.call, event.expiresAt, (problem) => this.endCall(problem));
     } else if (event.type === "words") {
       this.transcript?.hear(event);
       this.dispatches?.update();
@@ -240,6 +265,8 @@ export class CallBuddy implements BuddyCore {
     this.transcript = null;
     this.idle?.close();
     this.idle = null;
+    this.guard?.close();
+    this.guard = null;
     void call?.end();
     if (problem !== undefined) this.show(problem, true);
     else if (wordsLost) this.show(TEXT.lastWordsLost, false);

@@ -67,6 +67,14 @@ export class LiveRouter {
     return { callId: reply.call_id, sdp: String(reply.sdp) };
   }
 
+  /** The 通話 of this month, in 換算分鐘. `limit`: null when this person has none. */
+  async usage(): Promise<{ minutes: number; limit: number | null }> {
+    const reply = (await this.send(this.short, "GET", "/v1/live/usage")) as { converted_minutes?: unknown; monthly_limit_minutes?: unknown } | null;
+    const { converted_minutes: minutes, monthly_limit_minutes: limit } = reply ?? {};
+    if (typeof minutes !== "number" || (typeof limit !== "number" && limit !== null)) throw new Error(TEXT.liveUsageUnknown);
+    return { minutes, limit };
+  }
+
   async heartbeat(callId: string): Promise<void> {
     await this.send(this.short, "POST", `/v1/live/sessions/${encodeURIComponent(callId)}/heartbeat`);
   }

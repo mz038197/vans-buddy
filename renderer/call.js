@@ -39,7 +39,8 @@ const call = {
     channel.onclose = () => emit({ type: "lost" });
     pc.onconnectionstatechange = () => {
       ready();
-      // Not "disconnected": that one can recover.
+      // This one can recover.
+      if (pc.connectionState === "disconnected") emit({ type: "interrupted" });
       if (["failed", "closed"].includes(pc.connectionState)) emit({ type: "lost" });
     };
     pc.ontrack = ({ track }) => {

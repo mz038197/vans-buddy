@@ -144,8 +144,9 @@ export interface Call {
   /** false: the 前台 does not hear the teacher (聽寫). The 通話 goes on. */
   setHearing(on: boolean): void;
   /**
-   * Tell the router that this 通話 is still in use. Rejects with CallRefused when the router said no: the 通話 is over.
+   * Tell the router that this 通話 is still in use. Does not tell it while the connection to the 前台 is interrupted. Rejects with CallRefused when the router said no: the 通話 is over.
    * Any other error means that nobody knows, for example because the network is gone.
+   * It always settles, also without a network: the 夥伴核心 waits for it before the next report.
    */
   report(): Promise<void>;
   /**

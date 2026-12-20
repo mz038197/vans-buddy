@@ -58,6 +58,9 @@ export const TEXT = {
   callNoMicrophone: "麥克風打不開，不能通話。請檢查麥克風。",
   callNotOpened: "通話沒有打開，請再按一下試試。",
   callLost: "通話中斷了。要繼續時，請再按一下。",
+  callExpired: "這次通話到了 OpenAI 的時間上限，已經結束。要繼續時，請再按一下。",
+  callSlept: "電腦剛才睡眠，所以通話結束了。要繼續時，請再按一下。",
+  callNotReported: "已經 45 秒沒辦法確認連線，所以結束通話了。請檢查網路，再按一下。",
   callKeyInvalid: "API Key 無效，請在設定輸入正確的。",
   callKeyExpired: "這個 API Key 過期了，請在設定輸入新的。",
   callKeyNotStarted: "這個 API Key 還不能用，要等到它的開始時間。",
@@ -71,6 +74,10 @@ export const TEXT = {
   /** `code`: the code of OpenAI, for example insufficient_quota. */
   callOpenAiRefused: (code: string) => `OpenAI 沒有接受這個通話（${code}）。`,
   callRouterError: (status: number) => `router 出錯（${status}），請再按一下試試。`,
+  /** `limit`: the limit of this person, or null when there is none. */
+  liveUsage: (minutes: number, limit: number | null) => `本月用了 ${minutes} 換算分鐘，${limit === null ? "沒有個人的上限" : `上限是 ${limit} 分鐘`}。`,
+  liveUsageRefused: (reason: string) => `讀不到本月用量：${reason}`,
+  liveUsageUnknown: "讀不到本月用量。請檢查網路，再打開設定看看。",
   // ---- error messages ----
   desktopUnavailable: (error: string) => `agent-desktop 無法使用，夥伴不能操作畫面：${error}`,
   claudeCodeFailed: (reason: string) => `Claude Code 連線失敗：${reason}`,

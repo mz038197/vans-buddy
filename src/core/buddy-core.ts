@@ -16,6 +16,9 @@ export interface BuddyCore {
   click(): void;
   /** The teacher pressed the 耳機鍵 two times: 聽寫. Only the 新版 has it; in the old core a double press does nothing. */
   dictate?(): void;
+  /** The computer goes to sleep, and it woke again. Only the 新版 has them, for its 通話. */
+  computerSleeps?(): void;
+  computerWoke?(): void;
   wakeKeyDown(): void;
   wakeKeyUp(): void;
   wakeKeyLost(): void;

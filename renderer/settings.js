@@ -17,6 +17,7 @@ $("save").addEventListener("click", async () => {
   $("result").textContent = r.ok ? T.keySaved : r.error;
   $("result").className = r.ok ? "" : "error";
   showSource();
+  showLiveUsage();
 });
 
 
@@ -67,7 +68,16 @@ $("clearKey").addEventListener("click", clearKey);
 // ---- 新版（通話） ----
 $("newVersion").addEventListener("change", async (e) => {
   e.target.checked = await window.buddy.setNewVersion(e.target.checked);
+  showLiveUsage();
 });
+/** Only the newest answer counts: the teacher can change the switch or the key before the router answers. */
+let usageAsked = 0;
+async function showLiveUsage() {
+  const asked = ++usageAsked;
+  $("liveUsage").textContent = $("newVersion").checked ? T.html.loading : "";
+  const text = await window.buddy.getLiveUsage();
+  if (asked === usageAsked) $("liveUsage").textContent = text;
+}
 // ---- 耳機鍵 ----
 $("earphoneKey").addEventListener("change", async (e) => {
   e.target.checked = await window.buddy.setEarphoneKey(e.target.checked);
@@ -202,7 +212,10 @@ window.buddy.getSettingsText().then((text) => {
   showSource();
   showKey();
   window.buddy.getLanguage().then((language) => ($("language").value = language));
-  window.buddy.getNewVersion().then((on) => ($("newVersion").checked = on));
+  window.buddy.getNewVersion().then((on) => {
+    $("newVersion").checked = on;
+    showLiveUsage();
+  });
   window.buddy.getEarphoneKey().then((on) => ($("earphoneKey").checked = on));
   window.buddy.getCursorOverlay().then((on) => ($("cursorOverlay").checked = on));
   window.buddy.getPermissions().then(showPermissions);
