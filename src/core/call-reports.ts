@@ -32,6 +32,8 @@ export interface ReportEvents<Source> {
 
 interface Report<Source> {
   readonly source: Source;
+  /** The result itself. */
+  readonly full: string;
   /** The whole text, for the bubble. */
   readonly text: string;
   /** What the 前台 reads, and the same without the name of the 指令. */
@@ -65,13 +67,21 @@ export class WaitingReports<Source> {
     return this.waiting.at(-1)?.text ?? null;
   }
 
-  /** A 指令 ended. In a connected 通話, the 前台 gets the result at the same time. `about`: the 指令, in the words of the teacher. */
-  add(source: Source, about: string, end: CommandEnd): void {
+  /** A 指令 ended. In a connected 通話, the 前台 gets the result at the same time. `about`: the 指令, in the words of the teacher. `later`: a 聽寫 goes on, so it gets the result at told(). */
+  add(source: Source, about: string, end: CommandEnd, later = false): void {
     const letters = [...end.text];
     const core = letters.length > READ_LETTERS ? `${letters.slice(0, READ_LETTERS).join("")}…` : end.text;
     const how = end.ok ? forFront.result : forFront.failure;
-    const given = this.call && { fromMs: this.call.now(), text: end.text, core: end.text, enough: Math.min(half(end.text), SHORT_SENTENCE) };
-    this.waiting.push({ source, text: TEXT.questionAbout(about, end.text), aloud: how(TEXT.questionAbout(about, core)), core, given, said: given !== null });
+    const given = later ? null : this.call && { fromMs: this.call.now(), text: end.text, core: end.text, enough: enoughFor(end.text) };
+    this.waiting.push({ source, full: end.text, text: TEXT.questionAbout(about, end.text), aloud: how(TEXT.questionAbout(about, core)), core, given, said: this.call !== null });
+  }
+
+  /** The 聽寫 is over, and the 前台 gets the result of `source` now. Its words before this were about something else. */
+  told(source: Source): void {
+    const { call } = this;
+    if (!call) return;
+    for (const report of this.waiting)
+      if (report.source === source && !report.given) report.given = { fromMs: call.now(), text: report.full, core: report.full, enough: enoughFor(report.full) };
   }
 
   /** What the 前台 of a new 通話 reads first, or undefined when nothing waits. `question`: the open one. */
@@ -162,4 +172,5 @@ export class WaitingReports<Source> {
   }
 }
 
+const enoughFor = (text: string) => Math.min(half(text), SHORT_SENTENCE);
 const half = (text: string) => Math.ceil(wordsOf(text).length / 2);

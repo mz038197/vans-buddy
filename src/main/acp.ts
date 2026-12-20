@@ -36,6 +36,10 @@ export interface AcpAgentOptions {
   onPermission?: PermissionHandler;
   /** Called with the id of each new session (a new 對話): at start() and at newConversation(). */
   onSession?: (sessionId: string) => void;
+  /** Claude Code sent a tool call. `by`: the tool call of the subagent that did it. Maybe the tool never runs. */
+  onToolCall?: (id: string, by?: string) => void;
+  /** A tool call is over. `ok` false: it failed, or it did not run. */
+  onToolEnd?: (id: string, ok: boolean) => void;
 }
 
 /** JSON-RPC error code of ACP authRequired. */
@@ -188,6 +192,9 @@ export class AcpAgent implements AgentPort {
     if (!turn || params.sessionId !== this.sessionId) return;
     const u = params.update;
     if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") turn.text += u.content.text;
+    // The adapter also makes tool calls of its own, for example for a compaction. Those never are "pending".
+    if (u.sessionUpdate === "tool_call" && u.status === "pending") this.opts.onToolCall?.(u.toolCallId, u._meta?.claudeCode?.parentToolUseId);
+    if (u.sessionUpdate === "tool_call_update" && (u.status === "completed" || u.status === "failed")) this.opts.onToolEnd?.(u.toolCallId, u.status === "completed");
     if (u.sessionUpdate === "tool_call") {
       const narration = lastLineIn(turn.text, turn.language);
       turn.text = "";
