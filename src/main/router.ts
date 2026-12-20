@@ -15,7 +15,7 @@ export interface RouterOptions {
   timeoutMs?: number;
 }
 
-/** A POST to the router with the Classroom API Key and a time limit. */
+/** A request to the router with the Classroom API Key and a time limit. */
 export class RouterClient {
   private readonly baseUrl: string;
   private readonly fetch: typeof globalThis.fetch;
@@ -33,14 +33,19 @@ export class RouterClient {
    * Fails with TEXT.noApiKey before the request when there is no key.
    * Fails with TEXT.routerTimeout when the router does not answer in time.
    */
-  async post(path: string, body: RequestInit["body"], headers: Record<string, string> = {}): Promise<{ res: Response; body: string }> {
+  post(path: string, body: RequestInit["body"], headers: Record<string, string> = {}): Promise<{ res: Response; body: string }> {
+    return this.request("POST", path, body, headers);
+  }
+
+  /** Like post(), for any method. */
+  async request(method: "GET" | "POST", path: string, body?: RequestInit["body"], headers: Record<string, string> = {}): Promise<{ res: Response; body: string }> {
     const key = this.options.apiKey();
     if (!key) throw new Error(TEXT.noApiKey);
     const limit = this.options.timeoutMs ?? this.defaultTimeoutMs;
     const signal = AbortSignal.timeout(limit);
     try {
       const res = await this.fetch(`${this.baseUrl}${path}`, {
-        method: "POST",
+        method,
         headers: { ...headers, Authorization: `Bearer ${key}` },
         body,
         signal,
