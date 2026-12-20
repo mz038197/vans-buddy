@@ -18,8 +18,10 @@ export interface CallCommand<Source> {
   said: DispatchWords;
   /** What the teacher wants from the whole 指令, for the small model. */
   goal: string;
-  /** The answer of the small model, while an earlier one is still open. */
-  dispatch: Dispatch | null;
+  /** The question that waited for the teacher at the 派工. Then this can be its answer, and not a 指令. */
+  readonly question?: string;
+  /** The answer of the small model, while an earlier one is still open. `unread`: it failed while a question waits. */
+  dispatch: Reading | null;
   /** What Claude Code gets, or null while the small model reads the words. */
   text: string | null;
   /** Where its entries start in the record. */
@@ -27,6 +29,9 @@ export interface CallCommand<Source> {
   /** The 指令 that 「停」 stopped while the small model still read this one. As a 補充 to one of them, it stops too. */
   readonly stoppedSince: Set<number>;
 }
+
+/** With a question that waits, the words as heard must not become a 指令 when the small model fails. */
+type Reading = Dispatch | { kind: "unread" };
 
 /** How a 指令 ended. `text`: the result, the reason that it failed, or how far it was when the teacher stopped it. Only the 大腦 decides this, not the words of the 前台. */
 export interface CommandEnd { ok: boolean; text: string; stopped?: true }
@@ -39,6 +44,12 @@ export interface CommandEvents<Source> {
   onEnd(command: CallCommand<Source>, end: CommandEnd): void;
   /** Nobody has to hear more about this 派工. */
   onNothing(command: CallCommand<Source>): void;
+  /** It is not a 指令 but the answer to `command.question`. */
+  onAnswer(command: CallCommand<Source>): void;
+  /** It can be an answer or a 指令, and nobody could read it. It does not become a 指令. */
+  onUnread(command: CallCommand<Source>): void;
+  /** Claude Code stops or ended its turn, so it does not wait for an answer of the teacher any more. */
+  onTurnOver(): void;
 }
 
 /** The longest wait for the small model. After it, the words as heard are the 指令. */
@@ -73,6 +84,15 @@ export class CallCommands<Source> {
     return this.running !== null || (this.ready && this.waiting.length > 0);
   }
 
+  /** The 指令 that can ask the teacher now. One that stops cannot. */
+  get asking(): CallCommand<Source> | null {
+    return this.stopping ? null : this.running;
+  }
+  /** The small model still reads words that can be an answer. */
+  get readsAnswer(): boolean {
+    return this.waiting.some((command) => command.question !== undefined && command.text === null);
+  }
+
   /** The words of the 指令 that wait for the running one, in their order. */
   get queue(): string[] {
     return this.running ? this.waiting.map((command) => command.said.words) : [];
@@ -91,9 +111,9 @@ export class CallCommands<Source> {
     for (const command of waiting) this.end(command, { ok: false, text: problem });
   }
 
-  add(source: Source, said: DispatchWords, language: BuddyLanguage): CallCommand<Source> {
+  add(source: Source, said: DispatchWords, language: BuddyLanguage, question?: string): CallCommand<Source> {
     const command: CallCommand<Source> = {
-      source, language, said, id: this.nextId++, addition: false, goal: said.words, dispatch: null, text: null, from: Infinity, stoppedSince: new Set(),
+      source, language, said, question, id: this.nextId++, addition: false, goal: said.words, dispatch: null, text: null, from: Infinity, stoppedSince: new Set(),
       record: this.records.begin(said.words, this.ports.clock.now()),
     };
     if (this.problem !== null) this.end(command, { ok: false, text: this.problem });
@@ -149,7 +169,12 @@ export class CallCommands<Source> {
     if (first !== this.running) return this.end(first, this.stopped(first, dropped));
     const { stopping } = this;
     this.stopping = { dropped: dropped + (stopping && stopping !== "addition" ? stopping.dropped : 0) };
-    if (!stopping) this.ports.agent.cancel();
+    if (!stopping) this.cancel();
+  }
+
+  private cancel() {
+    this.events.onTurnOver();
+    this.ports.agent.cancel();
   }
 
   /** How far the 指令 was. It does not use the last words of Claude Code: they can be half a sentence. */
@@ -174,7 +199,7 @@ export class CallCommands<Source> {
   /** Let the small model make a clear 指令 of the words. When it fails or is too slow, the words are the 指令. */
   private async read(command: CallCommand<Source>) {
     let said: DispatchWords;
-    let dispatch: Dispatch;
+    let dispatch: Reading;
     do {
       said = command.said;
       dispatch = await this.ask(command);
@@ -193,7 +218,12 @@ export class CallCommands<Source> {
     this.next();
   }
 
-  private use(command: CallCommand<Source>, dispatch: Dispatch) {
+  private use(command: CallCommand<Source>, dispatch: Reading) {
+    if (dispatch.kind === "answer" || dispatch.kind === "unread") {
+      this.records.remove(command.record);
+      this.waiting = this.waiting.filter((c) => c !== command);
+      return dispatch.kind === "answer" ? this.events.onAnswer(command) : this.events.onUnread(command);
+    }
     if (dispatch.kind === "addition" && this.addTo(command, dispatch)) return;
     command.text = command.goal = dispatch.text;
     this.tellQueued(command);
@@ -235,7 +265,7 @@ export class CallCommands<Source> {
       this.waiting.unshift(command);
       if (!this.stopping) {
         this.stopping = "addition";
-        this.ports.agent.cancel();
+        this.cancel();
       }
     } else {
       const place = this.waiting.findIndex((c) => !c.addition);
@@ -254,18 +284,20 @@ export class CallCommands<Source> {
     return [...known.values()];
   }
 
-  private async ask(command: CallCommand<Source>): Promise<Dispatch> {
-    const { said } = command;
+  private async ask(command: CallCommand<Source>): Promise<Reading> {
+    const { said, question } = command;
+    const asHeard: Reading = question === undefined ? { kind: "command", text: said.words } : { kind: "unread" };
     const commands = this.known(command);
     const { clock, dispatchReader, log } = this.ports;
     let timer: unknown;
     try {
       const limit = new Promise<never>((_, reject) => (timer = clock.setTimeout(() => reject(new Error(TEXT.routerTimeout(READ_LIMIT_MS / 1000))), READ_LIMIT_MS)));
-      const dispatch = await Promise.race([dispatchReader.read(commands.length ? { ...said, commands } : said), limit]);
-      return dispatch.text.trim() ? dispatch : { kind: "command", text: said.words };
+      const dispatch = await Promise.race([dispatchReader.read({ ...said, ...(commands.length && { commands }), ...(question !== undefined && { question }) }), limit]);
+      if (dispatch.kind === "answer") return question === undefined ? asHeard : dispatch;
+      return dispatch.text.trim() ? dispatch : asHeard;
     } catch (err) {
-      log?.(`dispatch: the words as heard, because ${reasonOf(err)}`);
-      return { kind: "command", text: said.words };
+      log?.(`dispatch: ${question === undefined ? "the words as heard" : "ask the teacher again"}, because ${reasonOf(err)}`);
+      return asHeard;
     } finally {
       clock.clearTimeout(timer);
     }
@@ -310,6 +342,7 @@ export class CallCommands<Source> {
     } catch (err) {
       end = { ok: false, text: TEXT.claudeCodeError(reasonOf(err)) };
     }
+    this.events.onTurnOver();
     this.running = null;
     const { stopping } = this;
     this.stopping = null;

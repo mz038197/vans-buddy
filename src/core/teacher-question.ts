@@ -49,8 +49,8 @@ export function classifyAnswer(text: string): Verdict {
   return "unclear";
 }
 
-/** The text that ask_teacher gives back to Claude Code. */
-export function answerForAgent(answer: TeacherAnswer): string {
+/** The text that ask_teacher gives back to Claude Code. `limit`: how long the teacher had. */
+export function answerForAgent(answer: TeacherAnswer, limit = "60 秒"): string {
   switch (answer.kind) {
     case "agree":
       return "老師同意。請繼續這一步。";
@@ -63,7 +63,7 @@ export function answerForAgent(answer: TeacherAnswer): string {
         "回答不明確時，再用 ask_teacher（kind: \"confirm\"）問一次，不要猜。"
       );
     case "disagree":
-      if (answer.reason === "timeout") return "老師 60 秒沒有回答，當作不同意。不要做這一步，停下來，用一句話告訴老師你沒有做。";
+      if (answer.reason === "timeout") return `老師 ${limit}沒有回答，當作不同意。不要做這一步，停下來，用一句話告訴老師你沒有做。`;
       if (answer.reason === "cancelled") return "這個問題已取消，當作不同意。不要做這一步。";
       return "老師不同意。不要做這一步，停下來，用一句話告訴老師你沒有做。";
   }

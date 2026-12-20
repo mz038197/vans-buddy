@@ -88,6 +88,18 @@ export class Transcript {
     return out;
   }
 
+  /** What the 前台 said in pieces that started at `fromMs` or later, oldest first. */
+  front(fromMs: number): { text: string; startMs: number; endMs: number }[] {
+    const list = this.pieces.front.filter((p) => p.startMs >= fromMs);
+    const out: { text: string; startMs: number; endMs: number }[] = [];
+    for (let i = 0; i < list.length; ) {
+      const words = sentenceAround(list, list[i]);
+      i += words.length;
+      out.push({ text: textOf(words), startMs: words[0].startMs, endMs: endOf(words) });
+    }
+    return out;
+  }
+
   /** No sentence comes after this. */
   close(): void {
     for (const timer of this.timers) this.clock.clearTimeout(timer);
@@ -144,10 +156,14 @@ function sentenceAround(list: Piece[], piece: Piece): Piece[] {
   return list.slice(from, to);
 }
 
+/** The words of a text (Chinese: the characters), ready to compare. */
+export const wordsOf = (text: string): string[] => [...text.matchAll(WORD)].map((m) => plain(m[0]));
+const WORD = /[\p{Script=Latin}\p{N}]+|\p{L}/gu;
+
 function unitsOf(words: Piece[]): Unit[] {
   const text = words.map((p) => p.text).join("");
   const times = words.flatMap((p) => Array.from({ length: p.text.length }, (_, i) => p.startMs + ((p.endMs - p.startMs) * i) / p.text.length));
-  return [...text.matchAll(/[\p{Script=Latin}\p{N}]+|\p{L}/gu)].map((m) => ({ key: plain(m[0]), at: times[m.index], from: m.index, to: m.index + m[0].length }));
+  return [...text.matchAll(WORD)].map((m) => ({ key: plain(m[0]), at: times[m.index], from: m.index, to: m.index + m[0].length }));
 }
 
 /**
