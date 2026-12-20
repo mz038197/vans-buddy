@@ -24,6 +24,8 @@ export interface CallCommand<Source> {
   text: string | null;
   /** Where its entries start in the record. */
   from: number;
+  /** The 指令 that 「停」 stopped while the small model still read this one. As a 補充 to one of them, it stops too. */
+  readonly stoppedSince: Set<number>;
 }
 
 /** How a 指令 ended. `text`: the result, the reason that it failed, or how far it was when the teacher stopped it. Only the 大腦 decides this, not the words of the 前台. */
@@ -51,6 +53,8 @@ export class CallCommands<Source> {
   /** The last 指令 that ended, oldest first. */
   private recent: { known: KnownCommand; record: CommandRecord }[] = [];
   private nextId = 1;
+  /** A 補充 that became a part of a 指令: from its first id to the id of the 指令. A later 補充 can still name the first one. */
+  private readonly partOf = new Map<number, number>();
   /** Claude Code stops the running 指令, for its 補充 or for 「停」. `dropped`: how many waiting ones stopped with it. */
   private stopping: "addition" | { dropped: number } | null = null;
   private ready = false;
@@ -89,7 +93,7 @@ export class CallCommands<Source> {
 
   add(source: Source, said: DispatchWords, language: BuddyLanguage): CallCommand<Source> {
     const command: CallCommand<Source> = {
-      source, language, said, id: this.nextId++, addition: false, goal: said.words, dispatch: null, text: null, from: Infinity,
+      source, language, said, id: this.nextId++, addition: false, goal: said.words, dispatch: null, text: null, from: Infinity, stoppedSince: new Set(),
       record: this.records.begin(said.words, this.ports.clock.now()),
     };
     if (this.problem !== null) this.end(command, { ok: false, text: this.problem });
@@ -115,6 +119,7 @@ export class CallCommands<Source> {
     if (!first) return false;
     // A 補充 that waits belongs to the 指令, so it stops too.
     this.drop((command) => command.id === first.id);
+    for (const command of this.waiting) if (command.text === null) command.stoppedSince.add(first.id);
     this.stopFirst(first, 0);
     this.settle();
     return true;
@@ -153,7 +158,8 @@ export class CallCommands<Source> {
     const narration = entries.flatMap((e) => (e.kind === "narration" ? [e.text] : [])).at(-1);
     const steps = entries.filter((e) => e.kind === "step").length;
     const far = narration ? TEXT.stoppedAt(narration) : steps ? TEXT.stoppedAfterSteps(steps) : command.addition ? TEXT.stoppedBeforeAddition : TEXT.stoppedBeforeStart;
-    const next = this.waiting[0];
+    // One that the small model still reads can be a 補充 to this 指令. Then it does not come next.
+    const next = this.waiting.find((c) => !c.stoppedSince.has(command.id) || c.text !== null);
     const rest = dropped ? TEXT.stoppedQueue(dropped) : next ? TEXT.nextCommand(next.said.words) : "";
     return { ok: false, text: `${TEXT.stopped}${far}${rest}`, stopped: true };
   }
@@ -199,7 +205,8 @@ export class CallCommands<Source> {
   }
 
   /** Make `command` a 補充 to the 指令 `to`. Returns false when nobody knows that 指令. */
-  private addTo(command: CallCommand<Source>, { to, text }: Extract<Dispatch, { kind: "addition" }>): boolean {
+  private addTo(command: CallCommand<Source>, { to: named, text }: Extract<Dispatch, { kind: "addition" }>): boolean {
+    const to = this.partOf.get(named) ?? named;
     const waiting = this.waiting.find((c) => c.id === to && c.text !== null);
     const running = this.running?.id === to ? this.running : undefined;
     const target = waiting ?? running;
@@ -210,6 +217,11 @@ export class CallCommands<Source> {
     this.records.remove(command.record);
     (record.additions ??= []).push({ text: command.said.words, at: this.ports.clock.now() });
     this.waiting = this.waiting.filter((c) => c !== command);
+    this.partOf.set(command.id, to);
+    if (command.stoppedSince.has(to)) {
+      this.events.onNothing(command);
+      return true;
+    }
     const prompt = TEXT.addition(goal, text);
     if (waiting) {
       // It did not start yet, so Claude Code gets both together.

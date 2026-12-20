@@ -15,18 +15,22 @@ export interface FixedPhrases {
   find(sentence: string): string | null;
 }
 
-export function fixedPhrases(ways: string[]): FixedPhrases {
+/** `repeated`: the same command more than one time is still one command: 「停！停！」. Without it, 「下一頁，下一頁」 is not the command: it can mean two pages. */
+export function fixedPhrases(ways: string[], { repeated = false } = {}): FixedPhrases {
   // plain() leaves only letters and numbers, so nothing here needs an escape.
-  const whole = new RegExp(`^(?:夥伴|請|先|好)*(${ways.map(plain).join("|")})[吧了]*$`);
+  const way = ways.map(plain).join("|");
+  const before = "(?:夥伴|請|先|好)*";
+  const more = repeated ? `(?:${before}(?:${way})[吧了]*)*` : "";
+  const whole = new RegExp(`^${before}(${way})[吧了]*${more}$`);
   return { find: (sentence) => whole.exec(plain(sentence))?.[1] ?? null };
 }
 
 /** 「先這樣」 and hang up need no 派工: the 夥伴 ends the 通話 when it sees the words. */
-export const HANG_UP = fixedPhrases(["掛斷", "先這樣", "hang up"]);
+export const HANG_UP = fixedPhrases(["掛斷", "先這樣", "hang up"], { repeated: true });
 /** 「停」: the 大腦 stops the 指令 that it does now. It needs no 派工 either. */
 export const STOP = fixedPhrases([
   "停", "停止", "停下", "停下來", "停一下", "停掉", "中止", "取消", "算了", "不要做了", "別做了", "不用做了",
   "stop", "cancel", "never mind", "forget it",
-]);
+], { repeated: true });
 /** 「全部停」: every 指令 stops, also the ones that wait. */
-export const STOP_ALL = fixedPhrases(["全部停", "全部停止", "stop all"]);
+export const STOP_ALL = fixedPhrases(["全部停", "全部停止", "stop all"], { repeated: true });
