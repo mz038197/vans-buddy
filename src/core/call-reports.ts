@@ -7,6 +7,7 @@ import { endForFront, forFront } from "./front";
 import type { Clock } from "./ports";
 import { ofEnd, type Output, shown } from "./privacy";
 import { hasWordsOf, readingEnd } from "./read-aloud";
+import { isPlainYes } from "./teacher-question";
 import { TEXT } from "./text";
 
 /** The 前台 said nothing for this time, so it does not read the 待回報 by itself. Then the 夥伴 gives it the next one. */
@@ -19,9 +20,9 @@ const OPENING_REPORTS = 10;
 const QUESTION_LETTERS = 400;
 /** The last sound of a sentence is heard, also when the times of the events are a little off. */
 const SLACK_MS = 500;
-/** A longer break in the voice of the 前台 ends what it was telling. So does a word of the teacher in a break. */
+/** A longer break in the voice of the 前台 ends what it was telling. So do words of the teacher in a break. */
 const SAME_TELLING_MS = 2000;
-/** The 前台 ended by itself when the teacher said nothing, and the 通話 went on, for this time after its last word. */
+/** The 前台 ended by itself when the teacher said no more than a plain yes, and the 通話 went on, for this time after its last word. */
 const ENDED_MS = 700;
 
 export interface ReportEvents<Source> {
@@ -124,7 +125,7 @@ export class WaitingReports<Source> {
     this.wait();
   }
 
-  /** The 通話 ends now. What the 前台 did not read to its end waits for the next one. */
+  /** The 通話 ends now. What the 前台 did not read to its end waits for the next one, but see checkPartlyTold(). */
   disconnected(): void {
     this.check();
     this.checkPartlyTold();
@@ -214,7 +215,7 @@ export class WaitingReports<Source> {
       if (!given || given.alone) return true;
       const heard = call.transcript.frontWords(given.fromMs, Infinity).filter((w) => w.at > this.readMs);
       const told = this.tellings(given.fromMs).some(({ startMs, endMs }, i, all) => {
-        const cutOff = call.now() < endMs + ENDED_MS || (call.frontSpeaks() && i === all.length - 1) || call.transcript.between(startMs, endMs + ENDED_MS).some((s) => s.text);
+        const cutOff = call.now() < endMs + ENDED_MS || (call.frontSpeaks() && i === all.length - 1) || this.teacherTalks(startMs, endMs + ENDED_MS);
         return !cutOff && hasWordsOf(given.texts[0].core, heard.filter((w) => w.at >= startMs && w.at <= endMs).map((w) => w.word));
       });
       const again = !told || !report.partlyTold;
@@ -228,10 +229,15 @@ export class WaitingReports<Source> {
     const out: Telling[] = [];
     for (const { startMs, endMs } of call?.transcript.front(fromMs) ?? []) {
       const last = out.at(-1);
-      const goesOn = last && startMs - last.endMs < SAME_TELLING_MS && !call!.transcript.between(last.endMs - SLACK_MS, startMs).some((s) => s.text);
+      const goesOn = last && startMs - last.endMs < SAME_TELLING_MS && !this.teacherTalks(last.endMs - SLACK_MS, startMs);
       if (goesOn) last.endMs = endMs;
       else out.push({ startMs, endMs });
     }
     return out;
+  }
+
+  /** A plain yes does not stop the 前台. */
+  private teacherTalks(fromMs: number, toMs: number): boolean {
+    return this.call?.transcript.between(fromMs, toMs).some((s) => s.text && !isPlainYes(s.text)) ?? false;
   }
 }

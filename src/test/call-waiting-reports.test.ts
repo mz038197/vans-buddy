@@ -346,6 +346,16 @@ test("聽寫時通話斷了，問題又被「全部停止」取消：放開以�
   assert.equal(t.cues().some((c) => c === "cue:question" || c === "cue:result"), false);
 });
 
+test("老師只回一聲「好」或「嗯」：不算打斷，也不會把一次念的分成兩次", async () => {
+  for (const yes of ["好", "嗯"]) {
+    const short = "我找到三個檔案，最新的是五月的成績。";
+    assert.deepEqual(await timesBack(LONG, (at) => [...frontSays(at, short), ...teacherSays(at + short.length * 150 + 400, [yes])]), { back: 1, rings: 1 }, yes);
+    const [first, rest] = [LONG.slice(0, 20), LONG.slice(20)];
+    const restMs = 5000 + first.length * 150 + 1200;
+    assert.equal(await comesBack(LONG, [...frontSays(5000, first), ...teacherSays(restMs - 900, [yes]), ...frontSays(restMs, rest)], 14_000), false, yes);
+  }
+});
+
 // ---- 掛斷時還沒聽到的事 (VC-334) ----
 
 test("結果還沒有念就掛斷：只響一聲結果的提示音；念完的不響", async () => {
