@@ -11,7 +11,12 @@ export interface DispatchEvents {
   onMoreWords(id: string, words: string): boolean;
   /** The 前台 must ask the teacher: there are no words, or not all of them. */
   onUnclear(id: string): void;
-  /** A second 派工 for the same sentence, or one for an echo. The 前台 must say nothing about it. */
+  /**
+   * There are no new words, and the 派工 can be for the sentence before it, which is a 指令 already, or for a new one.
+   * The 前台 must ask, but only for something new.
+   */
+  onMaybeSecond(id: string): void;
+  /** A second 派工 for the same sentence, or one for the echo of a question. The 前台 must say nothing about it. */
   onNothing(id: string): void;
 }
 
@@ -21,8 +26,15 @@ const WORDS_LIMIT_MS = 2000;
 const SOON_MS = 1400;
 /** When no other words come, a sentence that ended at most this long before the 派工 is the one. */
 const LATE_MS = 3000;
-/** A 派工 without new words, this soon after the one before it, is for the same sentence. */
-const SAME_SENTENCE_MS = 2000;
+/**
+ * A 派工 without new words, this soon after the one before it or after its sentence, is for the same sentence: a new
+ * sentence needs 700 of quiet and some words.
+ */
+const SAME_SENTENCE_MS = 1200;
+/** Until this long after the one before it, it can be for the same sentence or for a new one. */
+const MAYBE_SAME_MS = 4000;
+/** An echo that starts this soon after a 派工 that made the 前台 ask is the echo of that question. */
+const QUESTION_MS = 8000;
 /** How old the sentences in DispatchWords.before can be. */
 const BEFORE_MS = 10_000;
 
@@ -32,9 +44,9 @@ export class Dispatches {
   private readonly ids = new Set<string>();
   private waiting: Waiting[] = [];
   /** The last 派工 that got words, and its sentence. Every sentence that starts before `untilMs` has its 派工 already. */
-  private last = { id: "", atMs: -Infinity, text: "", fromMs: -Infinity, untilMs: -Infinity };
-  /** The 前台 asked because of an echo. It must not ask again for the echo of its own question. */
-  private askedForEcho = false;
+  private last = { id: "", atMs: -Infinity, text: "", fromMs: -Infinity, untilMs: -Infinity, unclear: false };
+  /** The time of the last 派工 that made the 前台 ask. It must not ask again for the echo of its own question. */
+  private askedMs = -Infinity;
 
   constructor(private readonly clock: Clock, private readonly transcript: Transcript, private readonly events: DispatchEvents) {}
 
@@ -80,7 +92,7 @@ export class Dispatches {
   }
 
   private isSecond({ atMs }: Waiting) {
-    return atMs <= this.last.atMs + SAME_SENTENCE_MS;
+    return atMs <= Math.max(this.last.atMs, this.last.untilMs, this.askedMs) + SAME_SENTENCE_MS;
   }
 
   private check(one: Waiting) {
@@ -100,21 +112,26 @@ export class Dispatches {
     if (more) {
       // The first part is at work already. Do not do the sentence twice, and do not lose the rest.
       this.last = { ...this.last, text: more.text, untilMs: more.endMs };
-      return this.events.onUnclear(one.id);
+      return this.ask(one);
     }
-    if (this.isSecond(one)) return this.events.onNothing(one.id);
-    if (newest?.text === "") {
-      if (this.askedForEcho) return this.events.onNothing(one.id);
-      this.askedForEcho = true;
-    }
-    this.events.onUnclear(one.id);
+    if (newest?.text === "" && newest.startMs > this.askedMs && newest.startMs <= this.askedMs + QUESTION_MS) return this.events.onNothing(one.id);
+    // Something was said after the 派工 before this one. It looks like an echo, but the teacher can have said the same words.
+    const maybeNew = afterEcho && newest.endMs > Math.max(this.last.atMs, this.askedMs);
+    if (this.isSecond(one) && !maybeNew) return this.events.onNothing(one.id);
+    this.ask(one, !this.last.unclear && one.atMs <= this.last.atMs + MAYBE_SAME_MS);
+  }
+
+  private ask({ id, atMs }: Waiting, maybeSecond = false) {
+    this.askedMs = atMs;
+    if (maybeSecond) this.events.onMaybeSecond(id);
+    else this.events.onUnclear(id);
   }
 
   private take(one: Waiting, words: TeacherSentence, sentences: TeacherSentence[]) {
     this.done(one);
-    this.last = { id: one.id, atMs: one.atMs, text: words.text, fromMs: words.startMs, untilMs: words.endMs };
-    if (words.unclear) return this.events.onUnclear(one.id);
-    this.askedForEcho = false;
+    this.last = { id: one.id, atMs: one.atMs, text: words.text, fromMs: words.startMs, untilMs: words.endMs, unclear: words.unclear };
+    if (words.unclear) return this.ask(one);
+    this.askedMs = -Infinity;
     const before = sentences.filter((s) => s.text && !s.unclear && s.endMs < words.startMs && s.endMs >= words.startMs - BEFORE_MS);
     this.events.onWords(one.id, { words: words.text, before: before.map((s) => s.text) });
   }

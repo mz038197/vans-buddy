@@ -31,8 +31,10 @@ const NEW_SENTENCE_MS = 700;
 const SETTLE_MS = 700;
 /** Until this long after the 前台 spoke, the same words are its echo. */
 const ECHO_MS = 1000;
-/** The microphone hears the speaker at most this much later (200 to 400 in VC-329). */
+/** The times of a word and of its echo differ at most this much (200 to 400 in VC-329). */
 const ECHO_DELAY_MS = 500;
+/** A match of this many words (Chinese: characters) is an echo, also in a long sentence. Shorter ones are common: 「把」, 「打開」. */
+const ECHO_WORDS = 3;
 /** The short answers of the 前台. A 指令 without one of them is still the full 指令. */
 const SHORT_ANSWER = /^(好的?|收到|沒問題|嗯|ok|okay|sure)+$/;
 
@@ -94,7 +96,7 @@ export class Transcript {
     const { startMs } = words[0];
     const endMs = endOf(words);
     const front = this.frontNear(startMs, endMs);
-    const { text, unclear } = withoutEcho(words, front);
+    const { text, rest, unclear } = withoutEcho(words, front);
     return {
       text,
       startMs,
@@ -102,7 +104,7 @@ export class Transcript {
       complete: words.every((p) => p.settled),
       unclear,
       says: (command) => {
-        if (command.find(text)) return true;
+        if (command.find(rest)) return true;
         const way = command.find(textOf(words));
         return way !== null && !front.some((f) => f.startMs <= startMs && plain(f.text).includes(way));
       },
@@ -147,35 +149,56 @@ function unitsOf(words: Piece[]): Unit[] {
 
 /**
  * Leave out the words that the 前台 said itself. The echo is before or after the words of the teacher, not inside them,
- * so a word that both sides use stays in the middle of a sentence. A teacher who starts after the 前台 stopped can also
- * begin with one of its words, so then only a sentence that is all the same is echo.
+ * so a word that both sides use stays in the middle of a sentence.
+ * `rest`: all of the possible echo is out. `text`: a few words that both sides use stay in, because the teacher can have
+ * said them. They are an echo only when nothing else is left, when they are a short answer, when one match is
+ * ECHO_WORDS long, or when they are more than half of the sentence.
  */
-function withoutEcho(words: Piece[], front: FrontSentence[]): { text: string; unclear: boolean } {
+function withoutEcho(words: Piece[], front: FrontSentence[]): { text: string; rest: string; unclear: boolean } {
   const text = words.map((p) => p.text).join("");
-  let units = unitsOf(words);
-  const before = units.length;
-  let unclear = false;
-  const cut = (run: Unit[]) => void (unclear ||= !SHORT_ANSWER.test(run.map((u) => u.key).join("")));
-  const isEcho = (run: Unit[], lateMs: number) =>
-    run.length > 0 &&
-    front.some((f) => run.length <= f.units.length && run[0].at >= f.startMs && run[0].at <= f.endMs + lateMs && joined(f.units).includes(joined(run)));
-  for (let left = -1; left !== units.length; ) {
-    left = units.length;
-    if (isEcho(units, ECHO_MS)) {
-      cut(units);
-      return { text: "", unclear };
-    }
-    for (let n = units.length - 1; n > 0; n--) {
-      if (isEcho(units.slice(0, n), ECHO_DELAY_MS)) {
-        cut(units.slice(0, n));
-        units = units.slice(n);
-      } else if (isEcho(units.slice(-n), ECHO_DELAY_MS)) {
-        cut(units.slice(-n));
-        units = units.slice(0, -n);
+  const units = unitsOf(words);
+  const part = (from: number, to: number) => (from === 0 && to === units.length ? text.trim() : text.slice(units[from].from, units[to - 1].to));
+  let from = 0;
+  let to = units.length;
+  // The same, but only the short answers at the two ends are out.
+  let keepFrom = 0;
+  let keepTo = to;
+  /** The length of each match that is not a short answer. */
+  const cuts: number[] = [];
+  const cut = (start: number, end: number) => {
+    if (!isShortAnswer(units.slice(start, end))) cuts.push(end - start);
+    else if (start === keepFrom) keepFrom = end;
+    else if (end === keepTo) keepTo = start;
+  };
+  for (let left = -1; left !== to - from; ) {
+    left = to - from;
+    const now = units.slice(from, to);
+    if (isAllEcho(now, front)) return { text: "", rest: "", unclear: cuts.length > 0 || !isShortAnswer(now) };
+    for (let n = left - 1; n > 0; n--) {
+      if (isEchoAtEnd(now.slice(0, n), front)) {
+        cut(from, from + n);
+        from += n;
+      } else if (isEchoAtEnd(now.slice(-n), front)) {
+        cut(to - n, to);
+        to -= n;
       } else continue;
       break;
     }
   }
-  return { text: units.length === before ? text.trim() : text.slice(units[0].from, units[units.length - 1].to), unclear };
+  const rest = part(from, to);
+  const unclear = cuts.some((n) => n >= ECHO_WORDS) || cuts.reduce((sum, n) => sum + n, 0) * 2 > units.length;
+  return { text: unclear ? rest : part(keepFrom, keepTo), rest, unclear };
 }
+
 const joined = (units: Unit[]) => `|${units.map((u) => u.key).join("|")}|`;
+const isShortAnswer = (units: Unit[]) => SHORT_ANSWER.test(units.map((u) => u.key).join(""));
+
+/** Did the 前台 say all of this? Then the time of each word does not matter. */
+const isAllEcho = (units: Unit[], front: FrontSentence[]) =>
+  units.length > 0 && front.some((f) => units[0].at >= f.startMs && units[0].at <= f.endMs + ECHO_MS && joined(f.units).includes(joined(units)));
+
+/** Did the 前台 say these words at almost the same time? When the teacher uses them later, they are not an echo. */
+const isEchoAtEnd = (units: Unit[], front: FrontSentence[]) =>
+  front.some(
+    (f) => units[0].at >= f.startMs && f.units.some((u, i) => Math.abs(units[0].at - u.at) <= ECHO_DELAY_MS && units.every((own, n) => own.key === f.units[i + n]?.key)),
+  );

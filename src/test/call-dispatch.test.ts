@@ -18,6 +18,7 @@ import { delegation, frontSays, frontSaysWithEcho, inAnyOrder, makeCallFakes, ME
 import { FakeAgent, flush } from "./fakes";
 
 const SAY_AGAIN = "我沒有聽清楚，請再說一次。";
+const MAYBE_AGAIN = "前一件事我收到了，不用再說。如果是別的事，請再說一次。";
 
 /** The 新版 in a 通話 that is connected now, and that gets the events of `script`. The test plays the 大腦 with `agent`. */
 async function inCall(script: TimedEvent[] = [], { ready = true, language = "zh-TW" as BuddyLanguage } = {}) {
@@ -248,6 +249,83 @@ test("老師用幾乎一樣的話打斷前台：剩下的「小」不送給大�
   await t.pass(5000);
   assert.deepEqual(t.agent.prompts, ["把音量調小"]);
   assert.deepEqual(t.reader.got, [{ words: "把音量調小", before: [] }]);
+});
+
+test("老師的話和前台的話只有幾個字一樣時，整句照樣送給大腦", async () => {
+  for (const [front, startMs, words] of [
+    ["正在把音量調大一點", 1400, "把燈關掉"], // 「把」 at the same time
+    ["正在打開小畫家", 1500, "打開瀏覽器"],
+    ["小畫家已經打開了", 2500, "打開瀏覽器"], // 0.3 s after the 前台
+    ["已經把音量調大了", 2500, "把音量調小"], // the same 4 characters, but too late for an echo of them
+  ] as const) {
+    const endMs = startMs + words.length * 150;
+    const t = await inCall([...frontSays(1000, front), ...said(startMs, words), ...delegation(endMs + 500)]);
+    await t.pass(7000);
+    assert.deepEqual(t.agent.prompts, [words], front);
+    assert.deepEqual(t.call.said, [], front);
+  }
+});
+
+test("老師的話的開頭和前台有一個字一樣，後面黏著前台的「好」：只拿掉「好」", async () => {
+  const t = await inCall([...frontSays(1000, "把音量調大"), ...said(1100, "把燈關掉"), ...frontSays(1800, "好。"), ...said(1900, "好"), ...delegation(2600)]);
+  await t.pass(7000);
+  assert.deepEqual(t.agent.prompts, ["把燈關掉"]);
+});
+
+test("真的回音，只有一部分、切成好幾段、晚一點或有一個字聽錯，都不會變成指令", async () => {
+  for (const pieces of [["水果簡報打開了"], ["水果", "簡報", "打開了"], ["簡報打", "開"], ["打開了"], ["開了"], ["了"], ["水果檢報", "打開了"]])
+    for (const lateMs of [0, 200, 400]) {
+      const startMs = 1000 + Math.max(0, "水果簡報打開了".indexOf(pieces[0])) * 150 + lateMs;
+      const t = await inCall([...frontSays(1000, "水果簡報打開了。"), ...said(startMs, ...pieces), ...delegation(3000)]);
+      await t.pass(8000);
+      assert.deepEqual(t.agent.prompts, [], `${pieces} ${lateMs}`);
+      assert.deepEqual(t.call.said.map((s) => s.text), [SAY_AGAIN], `${pieces} ${lateMs}`);
+    }
+});
+
+// ---- 沒有字的第二個派工 ----
+
+test("第二個派工沒有字，又不像是馬上重複的：前台說前一件事收到了，並問是不是別的事", async () => {
+  // 1.5 s: it can be another request without words. 2.6 s: it can also be the same sentence again.
+  for (const afterMs of [1500, 2600]) {
+    const t = await inCall([...said(500, "打開小畫家"), ...delegation(1500), ...delegation(1500 + afterMs), ...said(9000, "把燈關掉"), ...delegation(10_000)]);
+    await t.pass(8000);
+    assert.deepEqual(t.agent.prompts, ["打開小畫家"]);
+    assert.deepEqual(t.call.said, [{ text: MAYBE_AGAIN, delegation: `work-${1500 + afterMs}` }]);
+    await t.agent.reply("打開了。");
+    await t.pass(5000);
+    assert.deepEqual(t.agent.prompts, ["打開小畫家", "把燈關掉"]);
+  }
+});
+
+test("第二個沒有字的派工很晚才來，或前一句本來就沒有聽清楚：前台請老師再說一次", async () => {
+  const late = await inCall([...said(500, "打開小畫家"), ...delegation(1500), ...delegation(6500)]);
+  await late.pass(9000);
+  assert.deepEqual(late.call.said, [{ text: SAY_AGAIN, delegation: "work-6500" }]);
+
+  const unclear = await inCall([...frontSays(1000, "把音量調大了。"), ...said(1300, "把音量調小"), ...delegation(2300), ...delegation(4300)]);
+  await unclear.pass(8000);
+  assert.deepEqual(unclear.call.said, [{ text: SAY_AGAIN, delegation: "work-2300" }, { text: SAY_AGAIN, delegation: "work-4300" }]);
+});
+
+test("兩個派工都沒有字，而且幾乎同時：只問一次", async () => {
+  const t = await inCall([...MESSY.noWords, ...delegation(3000)]);
+  await t.pass(7000);
+  assert.deepEqual(t.call.said, [{ text: SAY_AGAIN, delegation: "work-2500" }, { text: "", delegation: "work-3000" }]);
+});
+
+test("老師重複前台剛說的話，被當成回音時，前台照樣問；它自己的問題的回音不再問", async () => {
+  const t = await inCall([
+    ...said(500, "打開小畫家"), ...delegation(1300), ...frontSays(1500, "打開小畫家"), ...said(2350, "打開小畫家"), ...delegation(2450),
+    ...frontSaysWithEcho(5500, MAYBE_AGAIN), ...delegation(10_000),
+    // Much later, the same again. A question before does not make the 夥伴 silent for the rest of the 通話.
+    ...frontSays(20_000, "打開小畫家"), ...said(21_000, "打開小畫家"), ...delegation(22_000),
+  ]);
+  await t.pass(26_000);
+  assert.deepEqual(t.agent.prompts, ["打開小畫家"]);
+  assert.deepEqual(t.call.said, [
+    { text: MAYBE_AGAIN, delegation: "work-2450" }, { text: "", delegation: "work-10000" }, { text: SAY_AGAIN, delegation: "work-22000" },
+  ]);
 });
 
 // ---- 小模型 ----
