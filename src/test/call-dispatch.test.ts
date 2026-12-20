@@ -116,6 +116,7 @@ test("第二個指令等第一個做完才給大腦，不會蓋掉它", async ()
   assert.deepEqual(t.agent.prompts, ["打開小畫家", "把音量調小"]);
   await t.agent.reply("音量調小了。");
   assert.deepEqual(t.call.said, [
+    { text: "排隊：這件事在等前面那件事做完，前面還有 1 件。", delegation: "work-5000" },
     { text: "結果：小畫家打開了。", delegation: "work-1500" },
     { text: "結果：音量調小了。", delegation: "work-5000" },
   ]);

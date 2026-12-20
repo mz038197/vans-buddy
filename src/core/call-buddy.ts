@@ -5,7 +5,7 @@ import { CallDictation } from "./call-dictation";
 import { CallGuard } from "./call-guard";
 import type { Recording } from "./dictation";
 import { Dispatches } from "./dispatches";
-import { HANG_UP } from "./fixed-phrases";
+import { HANG_UP, STOP, STOP_ALL } from "./fixed-phrases";
 import { forFront, frontInstructions } from "./front";
 import type { HeardWords } from "./heard";
 import type { CommandRecord } from "./history";
@@ -15,7 +15,7 @@ import type { PermissionSwitches } from "./permissions";
 import type { BuddyState, Call, CallBuddyPorts, CallEvent } from "./ports";
 import type { TeacherAnswer } from "./teacher-question";
 import { TEXT } from "./text";
-import { Transcript } from "./transcript";
+import { Transcript, type TeacherSentence } from "./transcript";
 
 /** Where a 指令 came from: its 通話, and its 派工 in that 通話. */
 interface Source { call: Call; delegation: string }
@@ -42,6 +42,12 @@ export class CallBuddy implements BuddyCore {
   private idle: IdleRule | null = null;
   /** Reports `call` to the router while it is connected, and ends it when it is dead. */
   private guard: CallGuard | null = null;
+  /** The 前台 speaks now. */
+  private frontSpeaks = false;
+  /** The last 派工 of `call` that the 前台 got words for. */
+  private lastTold: Source | null = null;
+  /** The last 「停」 or 「全部停」 of `call`. */
+  private lastStop = { untilMs: -Infinity, all: false };
   /** Shows the next second of the 通話. */
   private secondTimer: unknown = null;
   private notice: Notice | null = null;
@@ -64,16 +70,18 @@ export class CallBuddy implements BuddyCore {
 
   constructor(private readonly ports: CallBuddyPorts) {
     this.commands = new CallCommands<Source>(ports, {
-      onStart: (command) => this.showWork(command.record.text),
+      onStart: (command) => this.showWork(command.said.words),
+      onQueued: (command, ahead) => this.tellFront(command.source, forFront.queued(ahead)),
       onNarration: (command, text) => {
         this.tellFront(command.source, forFront.narration(text));
         this.showWork(text);
       },
       onEnd: (command, end) => {
-        this.tellFront(command.source, end.ok ? forFront.result(end.text) : forFront.failure(end.text));
+        this.tellFront(command.source, (end.ok ? forFront.result : end.stopped ? forFront.stopped : forFront.failure)(end.text));
         this.work = null;
-        this.show(end.text, !end.ok);
+        this.show(end.text, !end.ok && !end.stopped);
       },
+      onNothing: ({ source }) => this.nothingMore(source),
     });
     this.dictation = new CallDictation(ports, {
       changed: () => this.dictationChanged(),
@@ -207,12 +215,14 @@ export class CallBuddy implements BuddyCore {
     }, { instructions: frontInstructions(language) });
     this.call = call;
     const transcript = new Transcript(this.ports.clock, (sentence) => {
-      if (sentence.says(HANG_UP)) this.endCall();
-      else this.dispatches?.update();
+      if (sentence.says(HANG_UP)) return this.endCall();
+      this.stopWhenSaid(sentence);
+      this.dispatches?.update();
     });
     this.transcript = transcript;
     const commands = new Map<string, CallCommand<Source>>();
     this.dispatches = new Dispatches(this.ports.clock, transcript, {
+      isFixed,
       onWords: (delegation, said) => {
         if (this.commands.starting) call.say(TEXT.stillStarting, delegation);
         commands.set(delegation, this.commands.add({ call, delegation }, said, language));
@@ -246,18 +256,49 @@ export class CallBuddy implements BuddyCore {
       if (event.who === "front" && event.text.trim()) this.idle?.restart();
     } else if (event.type === "sound") {
       // Only the 前台 counts. A sound of the teacher can be the lecture, noise or the speaker.
-      if (event.who === "front") event.on ? this.idle?.pause("front") : this.idle?.resume("front");
+      if (event.who !== "front") return;
+      this.frontSpeaks = event.on;
+      if (event.on) this.idle?.pause("front");
+      else this.idle?.resume("front");
     } else if (event.type === "delegation") {
       this.idle?.restart();
       this.dispatches?.add(event.id, event.atMs);
     } else this.endCall(event.problem);
   }
 
+  /** 「停」 and 「全部停」 come without a 派工. The same sentence can come again with more words: never do it twice. */
+  private stopWhenSaid(sentence: TeacherSentence) {
+    const all = sentence.says(STOP_ALL);
+    if (!all && !sentence.says(STOP)) return;
+    const { untilMs, all: wasAll } = this.lastStop;
+    const again = sentence.startMs <= untilMs;
+    this.lastStop = { untilMs: sentence.endMs, all };
+    if (again && (wasAll || !all)) return;
+    if (all) this.dispatches?.drop(sentence.startMs);
+    const stopped = all ? this.commands.stopAll() : this.commands.stop();
+    // No 指令 is at work, so the teacher means the words of the 前台.
+    if (!stopped && this.frontSpeaks && this.lastTold) this.nothingMore(this.lastTold);
+    this.render();
+  }
+
+  /** 「全部停止」 in the menu. It also stops what the teacher said just before. */
+  stopAll(): void {
+    if (this.connectedAt !== null) this.dispatches?.drop(this.ports.clock.now() - this.connectedAt);
+    this.commands.stopAll();
+    this.render();
+  }
+
   /** The only way out of a 通話, so each one ends exactly one time. The 大腦 goes on. `problem`: what the teacher must know. */
   private endCall(problem?: string) {
+    // No more words come, so a last 「停」 does not wait for them.
+    const last = this.transcript?.between(0, Infinity).at(-1);
+    if (last && !last.complete) this.stopWhenSaid(last);
     const call = this.call;
     this.call = null;
     this.connectedAt = null;
+    this.frontSpeaks = false;
+    this.lastTold = null;
+    this.lastStop = { untilMs: -Infinity, all: false };
     this.ports.clock.clearTimeout(this.secondTimer);
     const wordsLost = this.dispatches?.close() ?? false;
     this.dispatches = null;
@@ -274,8 +315,15 @@ export class CallBuddy implements BuddyCore {
   }
 
   /** Give the 前台 something to say. Without a connected 通話, only the bubble tells it. */
-  private tellFront({ call, delegation }: Source, text: string) {
-    if (this.connectedAt !== null) this.call?.say(text, call === this.call ? delegation : undefined);
+  private tellFront(source: Source, text: string) {
+    if (this.connectedAt === null) return;
+    this.lastTold = source;
+    this.call?.say(text, source.call === this.call ? source.delegation : undefined);
+  }
+
+  /** The 前台 says no more about this 派工. Only its own 通話 knows the 派工. */
+  private nothingMore({ call, delegation }: Source) {
+    if (this.connectedAt !== null && call === this.call) call.say("", delegation);
   }
 
   // ---- the look: it comes only from the 聽寫, the 通話 and the 大腦, never from what the 前台 says ----
@@ -340,7 +388,7 @@ export class CallBuddy implements BuddyCore {
 
   /** What the 夥伴 shows without the 聽寫. */
   private look(): { state: BuddyState; bubble: string | null } {
-    const text = this.notice?.text ?? this.work;
+    const text = this.notice?.text ?? this.workAndQueue();
     if (this.connectedAt !== null) {
       const time = callTime(this.ports.clock.now() - this.connectedAt);
       return { state: "in-call", bubble: text === null ? TEXT.inCall(time) : TEXT.inCallWith(time, text) };
@@ -349,6 +397,11 @@ export class CallBuddy implements BuddyCore {
     if (this.notice?.error) return { state: "error", bubble: text };
     if (this.commands.busy) return { state: "processing", bubble: text };
     return { state: this.started && this.commands.starting ? "starting" : "idle", bubble: text };
+  }
+
+  private workAndQueue(): string | null {
+    const { queue } = this.commands;
+    return this.work !== null && queue.length ? TEXT.workAndQueue(this.work, queue[0], queue.length - 1) : this.work;
   }
 
   permissionsChanged(patch: Partial<PermissionSwitches>): void {
@@ -369,6 +422,9 @@ export class CallBuddy implements BuddyCore {
   async newConversation(): Promise<void> {}
   settingsChanged(): void {}
 }
+
+/** The 夥伴 does these when it sees the words, so a 派工 for them has nothing to do. */
+const isFixed = (sentence: TeacherSentence) => [HANG_UP, STOP, STOP_ALL].some((command) => sentence.says(command));
 
 /** 「1:05」, or 「1:01:05」 from one hour on. */
 function callTime(ms: number): string {

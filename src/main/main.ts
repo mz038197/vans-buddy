@@ -191,7 +191,7 @@ function start() {
 
   tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
   tray.setToolTip(TEXT.name);
-  // The tray and the right click on the picture share one menu (設定、隱私模式、開新對話、結束).
+  // The tray and the right click on the picture share one menu (設定、隱私模式、開新對話、結束, and in the 新版 全部停止).
   wireLook({
     root: ROOT,
     buddy,
@@ -199,6 +199,7 @@ function start() {
     buddyWindow,
     tray,
     actions: {
+      ...(buddy.stopAll && { stopAll: () => buddy.stopAll?.() }),
       openSettings,
       // The 夥伴核心 ends a running 指令 or question, opens a new session and tells the teacher.
       newConversation: () => void buddy.newConversation(),
