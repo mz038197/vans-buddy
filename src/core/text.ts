@@ -57,7 +57,9 @@ export const TEXT = {
   stoppedBeforeAddition: "補充的部分還沒有開始做。",
   stoppedQueue: (count: number) => `排隊的 ${count} 件也不做了。`,
   nextCommand: (words: string) => `接著做：${words}`,
-  /** A question and its 指令. A long 指令 must not push the question out of what the 前台 can get. */
+  /** In the bubble: more results wait for the next 通話. */
+  moreReports: (count: number) => `另外有 ${count} 件結果等著告訴你`,
+  /** A question, or a result that waits, and its 指令. A long 指令 must not push the question out of what the 前台 can get. */
   questionAbout: (command: string, question: string) => `關於「${command.length > 30 ? `${command.slice(0, 30)}…` : command}」：${question}`,
   /** Before the question again: the 前台 talked, but gave no 派工. */
   noAnswerYet: "我還沒有收到你的回答。",

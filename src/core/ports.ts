@@ -10,7 +10,8 @@ import type { Verdict } from "./teacher-question";
  * Only in the 新版: `connecting` (正在接通): the 通話 starts, and nobody hears the teacher yet. `in-call` (通話中): the 前台 hears the teacher.
  */
 export type BuddyState = "starting" | "idle" | "listening" | "processing" | "confirming" | "error" | "listening-failed" | "connecting" | "in-call";
-export type Cue = "start" | "stop";
+/** `result` and `question`: one of them waits for the teacher, and no 通話 is on. Only in the 新版. */
+export type Cue = "start" | "stop" | "result" | "question";
 export interface OpenWindow { process: string; title: string }
 export interface TranscribeRequest {
   audio: Uint8Array;
@@ -166,6 +167,11 @@ export interface CallSetup {
   instructions: string;
   /** The 對話 until now, oldest first. It is within the limits of the router and OpenAI. Missing or empty when there is none. */
   history?: DialogueLine[];
+  /**
+   * The 待回報: the 前台 says them first, before the teacher speaks. It is within the same limits, together with `history`.
+   * Nothing promises that the 前台 does it: only its `words` tell. Missing when nothing waits.
+   */
+  opening?: string;
 }
 /** One thing that the teacher or the 前台 said. */
 export interface DialogueLine { who: Speaker; text: string }

@@ -4,6 +4,7 @@ import { CallCommands, reasonOf, type CallCommand } from "./call-commands";
 import { CallDictation } from "./call-dictation";
 import { CallGuard } from "./call-guard";
 import { CallQuestions, type CallQuestion, type PossibleAnswer } from "./call-questions";
+import { WaitingReports } from "./call-reports";
 import { CALL_LIMITS, Conversation, READER_LIMITS } from "./conversation";
 import type { Recording } from "./dictation";
 import { Dispatches } from "./dispatches";
@@ -14,7 +15,7 @@ import type { CommandRecord } from "./history";
 import { IdleRule } from "./idle-rule";
 import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
 import { permissionQuestion, type PermissionAsk, type PermissionSwitches } from "./permissions";
-import type { BuddyState, Call, CallBuddyPorts, CallEvent, DispatchWords, PageTurn } from "./ports";
+import type { BuddyState, Call, CallBuddyPorts, CallEvent, Cue, DispatchWords, PageTurn } from "./ports";
 import type { TeacherAnswer, TeacherQuestion } from "./teacher-question";
 import { TEXT } from "./text";
 import { Transcript, type TeacherSentence } from "./transcript";
@@ -60,6 +61,9 @@ export class CallBuddy implements BuddyCore {
   private language: BuddyLanguage = DEFAULT_LANGUAGE;
   private readonly commands: CallCommands<Source>;
   private readonly questions: CallQuestions<Source>;
+  private readonly reports: WaitingReports<Source>;
+  /** A sound that the teacher did not hear yet: the 夥伴 keeps it while a 通話 starts and during a 聽寫. */
+  private cue: Cue | null = null;
   /** It goes on over many 通話. */
   private conversation = new Conversation();
   private readonly dictation: CallDictation;
@@ -85,7 +89,14 @@ export class CallBuddy implements BuddyCore {
         this.conversation.ended(command.goal, end, ports.clock.now());
         this.tellFront(command.source, (end.ok ? forFront.result : end.stopped ? forFront.stopped : forFront.failure)(end.text));
         this.work = null;
-        this.show(end.text, !end.ok && !end.stopped);
+        // The teacher stopped it, so nothing waits for the teacher.
+        if (!end.stopped) this.reports.add(command.source, command.record.text, end);
+        if (this.connectedAt !== null || end.stopped) return this.show(end.text, !end.ok && !end.stopped);
+        this.ring("result");
+        this.clearNotice();
+        this.clearDictationNotice();
+        if (end.ok) this.render();
+        else this.show(this.reports.newest!, true);
       },
       onNothing: ({ source }) => this.nothingMore(source),
       onAnswer: ({ source, said }) => {
@@ -98,10 +109,19 @@ export class CallBuddy implements BuddyCore {
     this.questions = new CallQuestions<Source>(ports, {
       onAsk: (source, text) => this.tellFront(source, forFront.question(text), true),
       onChange: () => {
-        if (this.questions.open) this.clearNotice();
+        if (this.questions.open) {
+          this.clearNotice();
+          if (this.connectedAt === null) this.ring("question");
+        }
         this.render();
       },
       answering: () => this.commands.readsAnswer || (this.dispatches?.open ?? false),
+    });
+    this.reports = new WaitingReports<Source>(ports.clock, {
+      onSay: (source, text) => this.tellFront(source, text),
+      // These words of the 前台 are not its answer to the teacher.
+      onRead: () => this.connectedAt !== null && this.questions.expectWords(ports.clock.now() - this.connectedAt),
+      mustWait: () => this.questions.unread || this.commands.readsAnswer || (this.dispatches?.open ?? false),
     });
     this.dictation = new CallDictation(ports, {
       changed: () => this.dictationChanged(),
@@ -200,6 +220,7 @@ export class CallBuddy implements BuddyCore {
       else this.idle?.resume("dictation");
     }
     this.updateHearing();
+    this.ring();
     this.render();
   }
 
@@ -229,11 +250,12 @@ export class CallBuddy implements BuddyCore {
     this.clearNotice();
     // A 通話 and its 指令 keep the 夥伴語言 that the 通話 started with: nothing can give the 前台 another one.
     const { language, conversation } = this;
-    const history = conversation.forCall(this.commands.open);
+    const opening = this.reports.opening(this.questions.opening());
+    const history = conversation.forCall(this.commands.open, opening);
     const call = this.ports.call.start((event) => {
       // After its end, a 通話 can still send events. They must not touch the next 通話.
       if (this.call === call) this.callEvent(event);
-    }, { instructions: frontInstructions(language), ...(history.length && { history }) });
+    }, { instructions: frontInstructions(language), ...(history.length && { history }), ...(opening !== undefined && { opening }) });
     this.call = call;
     const transcript = new Transcript(this.ports.clock, (sentence) => {
       if (sentence.says(HANG_UP)) return this.endCall();
@@ -274,17 +296,22 @@ export class CallBuddy implements BuddyCore {
     if (event.type === "connected") {
       // The cue tells the teacher that the 前台 hears now, so it must not sound before this.
       this.ports.view.playCue("start");
+      this.cue = null; // The 前台 tells it now.
       this.connectedAt = this.ports.clock.now();
       this.nextSecond();
       this.idle?.restart();
       if (this.call) this.guard = new CallGuard(this.ports.clock, this.call, event.expiresAt, (problem) => this.endCall(problem));
       const { connectedAt, transcript } = this;
-      if (transcript) this.questions.connected({ transcript, now: () => this.ports.clock.now() - connectedAt, frontSpeaks: () => this.frontSpeaks });
+      if (!transcript) return;
+      const connected = { transcript, now: () => this.ports.clock.now() - connectedAt, frontSpeaks: () => this.frontSpeaks };
+      this.questions.connected(connected);
+      this.reports.connected(connected);
     } else if (event.type === "words") {
       this.transcript?.hear(event);
       this.dispatches?.update();
       if (event.who === "front" && event.text.trim()) {
         this.idle?.restart();
+        this.reports.frontSpoke();
         this.questions.frontSpoke();
       }
     } else if (event.type === "sound") {
@@ -294,6 +321,7 @@ export class CallBuddy implements BuddyCore {
       if (event.on) this.idle?.pause("front");
       else {
         this.idle?.resume("front");
+        this.reports.frontSpoke();
         this.questions.frontSpoke();
       }
     } else if (event.type === "delegation") {
@@ -331,7 +359,10 @@ export class CallBuddy implements BuddyCore {
     if (all) this.dispatches?.drop(sentence.startMs);
     const stopped = all ? this.commands.stopAll() : this.commands.stop();
     // No 指令 is at work, so the teacher means the words of the 前台.
-    if (!stopped && this.frontSpeaks && this.lastTold) this.nothingMore(this.lastTold);
+    if (!stopped) {
+      this.reports.hush();
+      if (this.frontSpeaks && this.lastTold) this.nothingMore(this.lastTold);
+    }
     this.render();
   }
 
@@ -344,6 +375,8 @@ export class CallBuddy implements BuddyCore {
 
   /** 「開新對話」, from the menu or said: the 通話 ends, every 指令 stops, and the next 通話 knows nothing of before. */
   async newConversation(): Promise<void> {
+    this.reports.clear();
+    this.cue = null;
     if (this.call) this.endCall();
     this.stopAll();
     this.conversation = new Conversation();
@@ -361,6 +394,7 @@ export class CallBuddy implements BuddyCore {
     // No more words come, so a last 「停」 does not wait for them.
     const last = this.transcript?.between(0, Infinity).at(-1);
     if (last && !last.complete) this.stopWhenSaid(last);
+    this.reports.disconnected();
     const { call, connectedAt } = this;
     if (connectedAt !== null)
       this.conversation.add((this.transcript?.dialogue(CALL_LIMITS.lines) ?? []).map(({ who, text, startMs }) => ({ who, text, at: connectedAt + startMs })));
@@ -380,6 +414,7 @@ export class CallBuddy implements BuddyCore {
     this.guard?.close();
     this.guard = null;
     void call?.end();
+    this.ring();
     if (problem !== undefined) this.show(problem, true);
     else if (wordsLost) this.show(TEXT.lastWordsLost, false);
     else this.render();
@@ -402,6 +437,14 @@ export class CallBuddy implements BuddyCore {
   /** The 前台 says no more about this 派工. Only its own 通話 knows the 派工. */
   private nothingMore({ call, delegation }: Source) {
     if (this.connectedAt !== null && call === this.call) call.say("", delegation);
+  }
+
+  /** Something waits for the teacher, and no 通話 is on. One sound is enough for all that the 夥伴 kept, and a question goes first. */
+  private ring(cue?: Cue) {
+    if (cue && this.cue !== "question") this.cue = cue;
+    if (!this.cue || this.call || this.dictation.active) return;
+    this.ports.view.playCue(this.cue);
+    this.cue = null;
   }
 
   // ---- the look: it comes only from the 聽寫, the 通話 and the 大腦, never from what the 前台 says ----
@@ -454,7 +497,7 @@ export class CallBuddy implements BuddyCore {
   /** The 聽寫 covers the state of the 通話, because the 前台 hears nothing then. The time and the 旁白 stay in the bubble. */
   private render() {
     const look = this.look();
-    if (look.state === "idle" && look.bubble === null && this.lostKeys.length) return this.show(this.lostKeys.shift()!, true);
+    if (look.state === "idle" && !this.notice && this.lostKeys.length) return this.show(this.lostKeys.shift()!, true);
     const state = this.dictation.look ?? look.state;
     const bubble = this.dictationNotice?.text ?? look.bubble;
     if (state !== this.state) this.ports.view.setState((this.state = state));
@@ -467,7 +510,8 @@ export class CallBuddy implements BuddyCore {
   /** What the 夥伴 shows without the 聽寫. */
   private look(): { state: BuddyState; bubble: string | null } {
     const question = this.questions.open;
-    const text = this.notice?.text ?? question?.text ?? this.workAndQueue();
+    const now = question?.text ?? this.workAndQueue();
+    const text = this.notice?.text ?? (this.call ? now : this.withReports(now, question !== null));
     if (this.connectedAt !== null) {
       const time = callTime(this.ports.clock.now() - this.connectedAt);
       return { state: "in-call", bubble: text === null ? TEXT.inCall(time) : TEXT.inCallWith(time, text) };
@@ -477,6 +521,15 @@ export class CallBuddy implements BuddyCore {
     if (question) return { state: "confirming", bubble: text };
     if (this.commands.busy) return { state: "processing", bubble: text };
     return { state: this.started && this.commands.starting ? "starting" : "idle", bubble: text };
+  }
+
+  /** The 待回報 stay in the bubble until the next 通話. A question is more important than a result, and a result than a 旁白. */
+  private withReports(now: string | null, question: boolean): string | null {
+    const { count, newest } = this.reports;
+    if (newest === null) return now;
+    const more = question ? count : count - 1;
+    const rest = more ? [TEXT.moreReports(more)] : [];
+    return (question ? [now, ...rest] : [newest, ...rest, ...(now === null ? [] : [now])]).join("｜");
   }
 
   private workAndQueue(): string | null {

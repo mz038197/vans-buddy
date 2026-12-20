@@ -509,11 +509,12 @@ test("掛斷以後大腦繼續做，用對話框顯示結果，不再請舊的�
   assert.equal(t.view.bubble, "夥伴，幫我打開水果簡報");
   await t.agent.reply("水果簡報打開了。");
   assert.equal(t.view.state, "idle");
-  assert.equal(t.view.bubble, "水果簡報打開了。");
+  const waits = "關於「夥伴，幫我打開水果簡報」：水果簡報打開了。";
+  assert.equal(t.view.bubble, waits);
   assert.equal(t.agent.cancelCalls, 0);
   assert.deepEqual(t.call.said, []);
   await t.pass(5000);
-  assert.equal(t.view.bubble, null);
+  assert.equal(t.view.bubble, waits); // a 待回報 stays until the next 通話 (VC-347)
 });
 
 test("前一次通話的指令在新的通話中做完：新的前台說結果，但是不用舊的派工編號", async () => {
