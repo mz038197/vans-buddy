@@ -1,7 +1,7 @@
 // 新版（通話）, the first part (VC-336): the switch, and a 通話 that a click on the 夥伴圖案 starts and ends.
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createBuddy } from "../core/buddy-core";
@@ -11,12 +11,16 @@ import { SettingsStore } from "../main/settings";
 import { inAnyOrder, makeCallFakes, MESSY, teacherSays, type CallPlan, type TimedEvent } from "./fake-call";
 import { flush } from "./fakes";
 
-const tempDir = () => mkdtempSync(path.join(tmpdir(), "vans-buddy-test-"));
+function tempDir(t: TestContext): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "vans-buddy-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
 
 // ---- 新版開關 ----
 
-test("新版開關預設關閉；舊設定檔沒有它，或值壞掉時，也是關閉", () => {
-  const dir = tempDir();
+test("新版開關預設關閉；舊設定檔沒有它，或值壞掉時，也是關閉", (t) => {
+  const dir = tempDir(t);
   assert.equal(new SettingsStore(dir).load().newVersion, false);
   writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ privacyMode: true }));
   assert.equal(new SettingsStore(dir).load().newVersion, false);
@@ -32,8 +36,8 @@ test("開關關著：點圖案是舊的聽取，不開始通話", () => {
   assert.equal(f.calls.started.length, 0);
 });
 
-test("改開關以後，開著的夥伴不換核心；重新開啟才換", () => {
-  const settings = new SettingsStore(tempDir());
+test("改開關以後，開著的夥伴不換核心；重新開啟才換", (t) => {
+  const settings = new SettingsStore(tempDir(t));
   const f = makeCallFakes();
   const running = createBuddy(settings.load().newVersion, f.ports);
   settings.update({ newVersion: true });
@@ -47,9 +51,9 @@ test("改開關以後，開著的夥伴不換核心；重新開啟才換", () =>
 
 // ---- 點圖案開始和結束 ----
 
-/** The 新版 at rest, with a 通話 that connects after 1.4 seconds unless the test says otherwise. */
+/** The 新版 at rest, with a 通話 that connects after 1.7 seconds unless the test says otherwise. */
 function newBuddy(call: CallPlan = {}) {
-  const f = makeCallFakes({ call: { connectMs: 1400, ...call } });
+  const f = makeCallFakes({ call: { connectMs: 1700, ...call } });
   return { ...f, buddy: createBuddy(true, f.ports) };
 }
 const MINUTE = 60_000;
@@ -59,7 +63,7 @@ test("點圖案：先「正在接通」，沒有聲音；接通後才播一聲�
   buddy.click();
   assert.equal(view.state, "connecting");
   assert.equal(view.bubble, "正在接通…");
-  clock.advance(1399);
+  clock.advance(1699);
   assert.equal(view.state, "connecting");
   assert.deepEqual(log, []);
   clock.advance(1);
@@ -71,7 +75,7 @@ test("點圖案：先「正在接通」，沒有聲音；接通後才播一聲�
 test("通話時間每秒更新，從接通開始算；很長的通話也不會自己結束", () => {
   const { buddy, clock, view, log, calls } = newBuddy();
   buddy.click();
-  clock.advance(1400 + 999);
+  clock.advance(1700 + 999);
   assert.equal(view.bubble, "通話中 0:00");
   clock.advance(1);
   assert.equal(view.bubble, "通話中 0:01");
@@ -116,7 +120,7 @@ test("取消後馬上再點是新的通話；舊通話晚到的事件不影響�
   clock.advance(1000);
   buddy.click();
   buddy.click();
-  clock.advance(400); // the first 通話 connects now
+  clock.advance(700); // the first 通話 connects now
   assert.equal(view.state, "connecting");
   calls.started[0].emit({ type: "ended" });
   assert.equal(view.state, "connecting");
@@ -172,7 +176,7 @@ test("真的夥伴還沒有接上通話：打開新版點圖案，用白話說�
 // ---- 假通話要夠亂 (VC-329 經驗 20) ----
 
 /** Run one 假通話 without a 夥伴. Returns each event with the time of its arrival, counted from `connected`. */
-function arrivals(script: TimedEvent[], connectMs = 1400) {
+function arrivals(script: TimedEvent[], connectMs = 1700) {
   const { clock, calls } = makeCallFakes({ call: { connectMs, script } });
   const got: TimedEvent[] = [];
   calls.start((event) => got.push({ at: clock.now() - connectMs, event }));
@@ -242,7 +246,7 @@ test("每一種亂的通話都不影響開始和結束：只響一聲、一直�
     for (const seed of [1, 2, 3]) {
       const { buddy, clock, view, log, calls } = newBuddy({ script: inAnyOrder(script, seed) });
       buddy.click();
-      clock.advance(1399);
+      clock.advance(1699);
       assert.equal(view.state, "connecting", name);
       clock.advance(1 + 6000);
       assert.equal(view.state, "in-call", name);

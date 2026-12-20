@@ -6,7 +6,7 @@ import { makeFakes } from "./fakes";
 
 /** How the next 通話 goes. */
 export interface CallPlan {
-  /** From the start to `connected`. The real 通話 of VC-329 needed 1400 to 4200. null: it never connects. */
+  /** From the start to `connected`. The real 通話 of VC-329 needed 1700 to 4200 (ADR 0011). null: it never connects. */
   connectMs?: number | null;
   /** What happens in it. */
   script?: TimedEvent[];
@@ -31,7 +31,7 @@ export class FakeCalls implements CallPort {
   start(onEvent: (event: CallEvent) => void): Call {
     const call = new FakeCall(onEvent);
     this.started.push(call);
-    const { connectMs = 1400, script = [] } = this.plan;
+    const { connectMs = 1700, script = [] } = this.plan;
     if (connectMs === null) return call;
     this.clock.setTimeout(() => call.emit({ type: "connected" }), connectMs);
     for (const { at, event } of script) this.clock.setTimeout(() => call.emit(event), Math.max(0, connectMs + at));
