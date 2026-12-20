@@ -124,6 +124,12 @@ export class CallQuestions<Source> {
     return this.current !== null && this.readAloud() === null;
   }
 
+  /** The teacher did not hear the open question to its end until now. The words can come before the voice ends. */
+  get unheard(): boolean {
+    const readMs = this.readAloud();
+    return this.current !== null && (readMs === null || (this.call !== null && readMs > this.call.now()));
+  }
+
   /** A 通話 connected. A question that came after its start is new for the 前台. */
   connected(call: QuestionCall): void {
     this.call = call;

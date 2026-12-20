@@ -410,6 +410,7 @@ export class CallBuddy implements BuddyCore {
   /** 「開新對話」, from the menu or said: the 通話 ends, every 指令 stops, and the next 通話 knows nothing of before. */
   async newConversation(): Promise<void> {
     this.reports.clear();
+    this.questions.cancelAll(); // Nothing waits after this, so the end of the 通話 makes no sound.
     this.cue = null;
     if (this.call) this.endCall();
     this.stopAll();
@@ -431,6 +432,8 @@ export class CallBuddy implements BuddyCore {
     if (last && !last.complete) this.stopWhenSaid(last);
     this.reports.disconnected();
     const { call, connectedAt } = this;
+    // What the teacher did not hear becomes a 待回報 now. Without a connected 通話, its sound came already.
+    const waits = connectedAt === null ? undefined : this.questions.unheard ? "question" : this.reports.count ? "result" : undefined;
     if (connectedAt !== null)
       this.conversation.add((this.transcript?.dialogue(CALL_LIMITS.lines) ?? []).map(({ who, text, startMs }) => ({ who, text, at: connectedAt + startMs })));
     this.call = null;
@@ -449,7 +452,7 @@ export class CallBuddy implements BuddyCore {
     this.guard?.close();
     this.guard = null;
     void call?.end();
-    this.ring();
+    this.ring(waits);
     // The 待回報 keep the results, and the bubble has the rest.
     const toShow = this.unsaid.filter(({ until }) => until === "call").at(-1);
     this.unsaid = [];

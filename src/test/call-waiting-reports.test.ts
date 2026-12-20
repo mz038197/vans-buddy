@@ -261,7 +261,7 @@ test("通話中的結果，前台念完以前就掛斷：變成待回報；念�
     await t.pass(5000);
     t.buddy.click();
     assert.equal(t.view.bubble, waits ? DRAWN : null);
-    assert.deepEqual(t.cues(), ["cue:start"]);
+    assert.deepEqual(t.cues(), waits ? ["cue:start", "cue:result"] : ["cue:start"]);
     assert.equal(openingOf(await t.callAgain()).includes(DRAWN), waits);
   }
 });
@@ -303,6 +303,86 @@ test("前台說的是別的事：不算說過結果", async () => {
   assert.equal(await comesBack("三角形畫好了。", frontSays(5000, "好的，我來處理。")), true);
   // It belongs to a newer 派工.
   assert.equal(await comesBack("三角形畫好了。", [...asks(5000, "把音量調小", "b"), ...frontSays(7500, "沒問題，音量這件事交給大腦。")]), true);
+});
+
+// ---- 掛斷時還沒聽到的事 (VC-334) ----
+
+test("結果還沒有念就掛斷：只響一聲結果的提示音；念完的不響", async () => {
+  for (const [script, rings] of [[[], true], [frontSays(5000, "三角形畫好了。"), false]] as const) {
+    const t = await inCall([...asks(500, "畫一個三角形", "a"), ...script]);
+    await t.pass(4000);
+    await t.agent.reply("三角形畫好了。");
+    await t.pass(5000);
+    assert.deepEqual(t.cues(), ["cue:start"]);
+    t.buddy.click();
+    await t.pass(10_000);
+    assert.deepEqual(t.cues(), rings ? ["cue:start", "cue:result"] : ["cue:start"]);
+  }
+});
+
+test("問題還沒有念完就掛斷：響一聲問題的提示音；老師聽過的問題不響", async () => {
+  const read = frontSays(5000, `關於畫一個三角形，${QUESTION}`); // 5000 to 7700
+  for (const [script, hangUpMs, rings] of [[[], 5000, true], [read, 2000, true], [read, 5000, false]] as const) {
+    const t = await inCall([...asks(500, "畫一個三角形", "a"), ...script]);
+    await t.pass(4000);
+    t.ask();
+    await t.pass(hangUpMs);
+    t.buddy.click();
+    await t.pass(10_000);
+    assert.deepEqual(t.cues(), rings ? ["cue:start", "cue:question"] : ["cue:start"], String(hangUpMs));
+    assert.equal(t.view.state, "confirming");
+  }
+});
+
+test("問題和結果都還沒有念：只響一聲，是問題的提示音；問題聽過了，就響結果的", async () => {
+  for (const heard of [false, true]) {
+    const t = await inCall([...asks(500, "畫一個三角形", "a"), ...asks(3500, "把音量調小", "b"), ...(heard ? frontSays(8500, "關於把音量調小，要全部靜音嗎？") : [])]);
+    await t.pass(7000);
+    await t.agent.reply("三角形畫好了。");
+    await t.pass(1000);
+    t.ask("要全部靜音嗎？");
+    await t.pass(4000);
+    t.buddy.click();
+    await t.pass(5000);
+    assert.deepEqual(t.cues(), ["cue:start", heard ? "cue:result" : "cue:question"]);
+  }
+});
+
+test("通話出錯結束，或老師正在聽寫時結束：也只響一聲，聽寫時等貼上文字以後", async () => {
+  for (const dictating of [false, true]) {
+    const t = await inCall();
+    await t.pass(4000);
+    await t.agent.reply("三角形畫好了。");
+    await t.pass(1000);
+    if (dictating) t.buddy.wakeKeyDown();
+    await t.pass(1000);
+    t.call.emit({ type: "ended", problem: "通話中斷了。" });
+    if (dictating) {
+      await t.pass(1000);
+      assert.equal(t.cues().includes("cue:result"), false);
+      t.buddy.wakeKeyUp();
+      await t.buddy.recorded({ data: new Uint8Array(8000), mime: "audio/webm" });
+    }
+    await t.pass(10_000);
+    // The 聽寫 has its own two sounds.
+    assert.deepEqual(t.cues(), ["cue:start", ...(dictating ? ["cue:start", "cue:stop"] : []), "cue:result"]);
+    assert.equal(t.view.bubble, DRAWN);
+  }
+});
+
+test("下次通話還是沒有念到就掛斷：再響一聲。開新對話時不響", async () => {
+  const t = await doneAfterHangUp();
+  await t.callAgain();
+  t.buddy.click();
+  assert.deepEqual(t.cues(), ["cue:start", "cue:result", "cue:start", "cue:result"]);
+
+  const fresh = await inCall();
+  await fresh.pass(4000);
+  fresh.ask();
+  await flush();
+  await fresh.buddy.newConversation();
+  await fresh.pass(6000);
+  assert.deepEqual(fresh.cues(), ["cue:start"]);
 });
 
 // ---- 正在接通和聽寫 ----
