@@ -17,6 +17,7 @@ import { permissionQuestion, type PermissionAsk, type PermissionSwitches } from 
 import type { BuddyState, Call, CallBuddyPorts, CallEvent, DispatchWords, PageTurn } from "./ports";
 import type { TeacherAnswer, TeacherQuestion } from "./teacher-question";
 import { TEXT } from "./text";
+import { ToolGate } from "./tool-gate";
 import { Transcript, type TeacherSentence } from "./transcript";
 
 /** Where a 指令 came from: its 通話, and its 派工 in that 通話. */
@@ -63,6 +64,7 @@ export class CallBuddy implements BuddyCore {
   /** It goes on over many 通話. */
   private conversation = new Conversation();
   private readonly dictation: CallDictation;
+  readonly toolGate: ToolGate;
   /** The last values of the 聽寫 that the 通話 knows. */
   private recording = false;
   private hearing = true;
@@ -75,7 +77,10 @@ export class CallBuddy implements BuddyCore {
 
   constructor(private readonly ports: CallBuddyPorts) {
     this.commands = new CallCommands<Source>(ports, {
-      onStart: (command) => this.showWork(command.said.words),
+      onStart: (command) => {
+        this.toolGate.turnOver(); // 開新對話 does not wait for the end of the last turn.
+        this.showWork(command.said.words);
+      },
       onQueued: (command, ahead) => this.tellFront(command.source, forFront.queued(ahead)),
       onNarration: (command, text) => {
         this.tellFront(command.source, forFront.narration(text));
@@ -93,7 +98,10 @@ export class CallBuddy implements BuddyCore {
         if (source.answer) void this.questions.answer(source.answer, said.words, source);
       },
       onUnread: ({ source }) => this.askAgain(source),
-      onTurnOver: () => this.questions.cancelAll(),
+      onTurnOver: () => {
+        this.questions.cancelAll();
+        this.toolGate.turnOver();
+      },
     });
     this.questions = new CallQuestions<Source>(ports, {
       onAsk: (source, text) => this.tellFront(source, forFront.question(text), true),
@@ -103,6 +111,7 @@ export class CallBuddy implements BuddyCore {
       },
       answering: () => this.commands.readsAnswer || (this.dispatches?.open ?? false),
     });
+    this.toolGate = new ToolGate(ports.clock, { working: () => this.commands.asking !== null, dictating: () => this.dictating });
     this.dictation = new CallDictation(ports, {
       changed: () => this.dictationChanged(),
       translationFailed: () => this.showDictationNotice(TEXT.translationFailed),
@@ -200,6 +209,7 @@ export class CallBuddy implements BuddyCore {
       else this.idle?.resume("dictation");
     }
     this.updateHearing();
+    this.toolGate.check();
     this.render();
   }
 

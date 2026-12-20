@@ -28,6 +28,7 @@ import { loggedTranscriber, RouterTranscriber } from "./transcriber";
 import { RouterTranslator } from "./translator";
 import { RouterAnswerJudge } from "./answer-judge";
 import { RouterDispatchReader } from "./dispatch-reader";
+import { ToolGateHook } from "./tool-gate-hook";
 import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog } from "./log";
 import { PageVoice } from "./page-voice";
@@ -96,6 +97,9 @@ function start() {
   const mcpReady = wireBuddyMcp(settings, [askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) }, newVersion), ...tabTools, ...aiWindowTools(desktop.command)])
     .then((mcp) => void (vans = mcp.entry()))
     .catch((err) => console.error("夥伴 MCP did not start:", err));
+  const toolGate = newVersion ? new ToolGateHook(() => buddy.toolGate!) : null;
+  const gateReady = toolGate?.start().catch((err) => console.error("工具關卡 did not start:", err));
+  app.on("will-quit", () => toolGate?.close());
   // agent-desktop (#5) and the 夥伴 MCP (#6) both reach every ACP session.
   // 權限開關 (#9): a permission request becomes a 確認點 in the 夥伴核心.
   const agent = createAgent(
@@ -105,6 +109,7 @@ function start() {
     (req) => buddy.permissionRequest(permissionAsk(req)),
     () => void (groupName = buddyGroupName(clock.now())),
     newVersion ? TEACHER_WAIT_ENV : {},
+    toolGate?.agentOptions,
   );
   app.on("will-quit", () => agent.close());
   const log = fileLog(folder.root);
@@ -155,7 +160,7 @@ function start() {
   wireHeardWords(settings, buddy);
   wireLanguage(settings, buddy);
   // Start Claude Code when the page can show the 準備中 state.
-  buddyWindow.webContents.once("did-finish-load", () => void mcpReady.then(() => buddy.start()));
+  buddyWindow.webContents.once("did-finish-load", () => void Promise.all([mcpReady, gateReady]).then(() => buddy.start()));
 
   ipcMain.on("buddy:click", () => buddy.click());
   ipcMain.on("buddy:speech-ended", () => buddy.speechEnded());
@@ -223,6 +228,7 @@ function createAgent(
   onPermission: PermissionHandler,
   onSession: () => void,
   env: Record<string, string>,
+  gate?: ToolGateHook["agentOptions"],
 ): AcpAgent {
   const adapterDir = path.dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json"));
   return new AcpAgent({
@@ -232,7 +238,12 @@ function createAgent(
     cwd: workDir,
     mcpServers,
     // CHROME_OPTIONS turns on Claude in Chrome (the 瀏覽器 switch).
-    claudeOptions: () => ({ disallowedTools: [...DESKTOP_DISALLOWED_TOOLS], ...CHROME_OPTIONS }),
+    claudeOptions: () => {
+      const { disallowedTools = [], ...gated } = gate?.claudeOptions() ?? {};
+      return { disallowedTools: [...DESKTOP_DISALLOWED_TOOLS, ...disallowedTools], ...CHROME_OPTIONS, ...gated };
+    },
+    onToolCall: gate?.onToolCall,
+    onToolEnd: gate?.onToolEnd,
     onPermission,
     onSession,
     promptContext: commandContext(settings),

@@ -62,10 +62,16 @@ export const TEXT = {
   /** Before the question again: the 前台 talked, but gave no 派工. */
   noAnswerYet: "我還沒有收到你的回答。",
   // ---- for Claude Code ----
+  /** Why the 工具關卡 did not let a step run. */
+  earlierStepFailed: "夥伴擋住這一步：同一批前面的步驟沒有做成。先看前面的結果，再決定怎麼做。",
+  stepsStopped: "夥伴擋住這一步：老師停掉了這個指令，或指令已經結束。",
+  stepTooLate: "夥伴擋住這一步：它等太久，或這一批已經結束。",
   /** A 補充 in the same session. Other 指令 can be between it and its own 指令, so it names that one. */
   addition: (goal: string, text: string) => `這是對「${goal}」的補充，不是新的指令：${text}`,
   /** Claude Code stopped after a step that did not work, and did not say why. */
   stepNotDone: "有一步沒有做成，也沒有說明原因。",
+  /** Claude Code must not work without the 工具關卡, so it does not start. */
+  toolGateNotStarted: "夥伴的工具關卡沒有啟動，請重新啟動夥伴。",
   /** Nobody knows if the slide changed, so the 夥伴 does not try again. */
   pageNotTurned: "PowerPoint 沒有正常回應，投影片可能沒有換頁。請看一下畫面。",
   inCallWith: (time: string, work: string) => `通話中 ${time}｜${work}`,

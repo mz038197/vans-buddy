@@ -8,6 +8,7 @@ import type { PermissionAsk, PermissionSwitches } from "./permissions";
 import type { CallBuddyPorts } from "./ports";
 import type { OutputOptions } from "./presentation";
 import type { TeacherAnswer, TeacherQuestion } from "./teacher-question";
+import type { ToolGate } from "./tool-gate";
 
 /** The interface of a 夥伴核心. The old one (Buddy) and the 新版 (CallBuddy) both have it, so the shell does not know which one runs. */
 export interface BuddyCore {
@@ -30,6 +31,8 @@ export interface BuddyCore {
   newConversation(): Promise<void>;
   /** 「全部停止」 in the menu. It needs no 通話 and no network. Only the 新版 has it. */
   stopAll?(): void;
+  /** Claude Code asks it before each step. Only the 新版 has it. */
+  readonly toolGate?: ToolGate;
   history(): CommandRecord[];
   settingsChanged(patch: Partial<OutputOptions>): void;
   permissionsChanged(patch: Partial<PermissionSwitches>): void;
