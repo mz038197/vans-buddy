@@ -9,13 +9,15 @@ import { CALL_LIMITS, Conversation, READER_LIMITS } from "./conversation";
 import type { Recording } from "./dictation";
 import { Dispatches } from "./dispatches";
 import { HANG_UP, STOP, STOP_ALL } from "./fixed-phrases";
-import { forFront, frontInstructions } from "./front";
+import { endForFront, forFront, frontInstructions } from "./front";
 import type { HeardWords } from "./heard";
 import type { CommandRecord } from "./history";
 import { IdleRule } from "./idle-rule";
 import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
 import { permissionQuestion, type PermissionAsk, type PermissionSwitches } from "./permissions";
 import type { BuddyState, Call, CallBuddyPorts, CallEvent, Cue, DispatchWords, PageTurn } from "./ports";
+import type { OutputOptions } from "./presentation";
+import { failure, fixed, ofEnd, type Output, secret, shown } from "./privacy";
 import type { TeacherAnswer, TeacherQuestion } from "./teacher-question";
 import { TEXT } from "./text";
 import { ToolGate } from "./tool-gate";
@@ -28,9 +30,9 @@ interface Source { call: Call; delegation: string; answer?: PossibleAnswer<Sourc
  * "newer": there is a newer text about the same 派工. "call": the 通話 is over; then the bubble shows it.
  * "said": never, so the next 通話 says it.
  */
-interface Unsaid { source: Source; text: string; until: "newer" | "call" | "said" }
+interface Unsaid { source: Source; text: Output; until: "newer" | "call" | "said" }
 /** What the bubble shows for some seconds. */
-interface Notice { text: string; error: boolean; timer: unknown }
+interface Notice { text: Output; error: boolean; timer: unknown }
 
 /**
  * The 夥伴核心 of the 新版 (ADR 0008 to 0011): the teacher talks with the 前台 in a 通話, and the 大腦 does the 指令.
@@ -67,6 +69,7 @@ export class CallBuddy implements BuddyCore {
   private started = false;
   /** The newest 旁白 of the running 指令, or the words of the teacher before the first one. */
   private work: string | null = null;
+  private privacyMode = false;
   private language: BuddyLanguage = DEFAULT_LANGUAGE;
   private readonly commands: CallCommands<Source>;
   private readonly questions: CallQuestions<Source>;
@@ -94,18 +97,18 @@ export class CallBuddy implements BuddyCore {
         this.dropOlder(command.source); // It does not wait in the queue any more.
         this.showWork(command.said.words);
       },
-      onQueued: (command, ahead) => this.tellFront(command.source, forFront.queued(ahead), "newer"),
+      onQueued: (command, ahead) => this.tellFront(command.source, fixed(forFront.queued(ahead)), "newer"),
       onNarration: (command, text) => {
-        this.tellFront(command.source, forFront.narration(text), "newer");
+        this.tellFront(command.source, secret(forFront.narration(text)), "newer");
         this.showWork(text);
       },
       onEnd: (command, end) => {
         this.conversation.ended(command.goal, end, ports.clock.now());
-        this.tellFront(command.source, (end.ok ? forFront.result : end.stopped ? forFront.stopped : forFront.failure)(end.text), "said");
+        this.tellFront(command.source, endForFront(end), "said");
         this.work = null;
         // The teacher stopped it, so nothing waits for the teacher.
         if (!end.stopped) this.reports.add(command.source, command.record.text, end, this.dictating);
-        if (this.connectedAt !== null || end.stopped) return this.show(end.text, !end.ok && !end.stopped);
+        if (this.connectedAt !== null || end.stopped) return this.show(ofEnd(end), !end.ok && !end.stopped);
         this.ring("result");
         this.clearNotice();
         this.clearDictationNotice();
@@ -124,7 +127,7 @@ export class CallBuddy implements BuddyCore {
       },
     });
     this.questions = new CallQuestions<Source>(ports, {
-      onAsk: (source, text) => this.sayNow(source, forFront.question(text)),
+      onAsk: (source, text) => this.sayNow(source, fixed(forFront.question(text))),
       onChange: () => {
         if (this.questions.open) {
           this.clearNotice();
@@ -140,6 +143,7 @@ export class CallBuddy implements BuddyCore {
       // These words of the 前台 are not its answer to the teacher.
       onRead: () => this.connectedAt !== null && this.questions.expectWords(ports.clock.now() - this.connectedAt),
       mustWait: () => this.quiet || this.questions.unread || this.commands.readsAnswer || (this.dispatches?.open ?? false),
+      privacyMode: () => this.privacyMode,
     });
     this.toolGate = new ToolGate(ports.clock, { working: () => this.commands.asking !== null, dictating: () => this.dictating });
     this.dictation = new CallDictation(ports, {
@@ -166,7 +170,7 @@ export class CallBuddy implements BuddyCore {
       problem = TEXT.claudeCodeFailed(reasonOf(err));
       this.commands.fail(problem);
     }
-    if (problem !== null) this.show(problem, true);
+    if (problem !== null) this.show(failure(problem), true);
     else this.render();
   }
 
@@ -280,7 +284,7 @@ export class CallBuddy implements BuddyCore {
     const { language, conversation } = this;
     // During a 聽寫 the 通話 starts in silence. After it, the 前台 gets them one by one.
     const opening = this.dictating ? undefined : this.reports.opening(this.questions.opening());
-    const history = conversation.forCall(this.commands.open, opening);
+    const history = conversation.forCall(this.commands.open, opening, this.privacyMode);
     const call = this.ports.call.start((event) => {
       // After its end, a 通話 can still send events. They must not touch the next 通話.
       if (this.call === call) this.callEvent(event);
@@ -295,7 +299,7 @@ export class CallBuddy implements BuddyCore {
     const commands = new Map<string, CallCommand<Source>>();
     const add = (delegation: string, said: DispatchWords, sentences: TeacherSentence[]) => {
       const answer = this.questions.possibleAnswer(sentences);
-      if (this.commands.starting) this.tellFront({ call, delegation }, TEXT.stillStarting, "newer");
+      if (this.commands.starting) this.tellFront({ call, delegation }, fixed(TEXT.stillStarting), "newer");
       const dialogue = conversation.forReader(transcript.dialogue(READER_LIMITS.lines, sentences[0].startMs));
       commands.set(delegation, this.commands.add({ call, delegation, answer }, said, language, dialogue, answer?.question.question));
       this.render();
@@ -312,7 +316,7 @@ export class CallBuddy implements BuddyCore {
         return command !== undefined && this.commands.moreWords(command, words);
       },
       onUnclear: (delegation) => this.askAgain({ call, delegation }),
-      onMaybeSecond: (delegation) => (this.questions.open ? this.askAgain({ call, delegation }) : this.tellFront({ call, delegation }, TEXT.sayOnlyNew, "call")),
+      onMaybeSecond: (delegation) => (this.questions.open ? this.askAgain({ call, delegation }) : this.tellFront({ call, delegation }, fixed(TEXT.sayOnlyNew), "call")),
       onNothing: (delegation) => call.say("", delegation),
     });
     this.idle = new IdleRule(this.ports.clock, () => this.endCall());
@@ -369,8 +373,8 @@ export class CallBuddy implements BuddyCore {
       if (!(await this.ports.slides.turn(to))) return noShow();
     } catch (err) {
       this.ports.log?.(`slides: ${reasonOf(err)}`);
-      this.tellFront(source, forFront.failure(TEXT.pageNotTurned), "call");
-      return this.show(TEXT.pageNotTurned, true);
+      this.tellFront(source, fixed(forFront.failure(TEXT.pageNotTurned)), "call");
+      return this.show(fixed(TEXT.pageNotTurned), true);
     }
     if (source.call !== this.call) return;
     this.nothingMore(source);
@@ -413,9 +417,9 @@ export class CallBuddy implements BuddyCore {
     this.work = null;
     try {
       await this.commands.renew();
-      this.show(TEXT.newConversationDone, false);
+      this.show(fixed(TEXT.newConversationDone), false);
     } catch (err) {
-      this.show(TEXT.newConversationFailed(reasonOf(err)), true);
+      this.show(failure(TEXT.newConversationFailed(reasonOf(err))), true);
     }
   }
 
@@ -448,20 +452,21 @@ export class CallBuddy implements BuddyCore {
     // The 待回報 keep the results, and the bubble has the rest.
     const toShow = this.unsaid.filter(({ until }) => until === "call").at(-1);
     this.unsaid = [];
-    if (problem !== undefined) this.show(problem, true);
-    else if (wordsLost) this.show(TEXT.lastWordsLost, false);
+    if (problem !== undefined) this.show(fixed(problem), true);
+    else if (wordsLost) this.show(fixed(TEXT.lastWordsLost), false);
     else if (toShow) this.show(toShow.text, false);
     else this.render();
   }
 
   /** Give the 前台 something to say. During a 聽寫 it waits. Without a connected 通話, only the bubble tells it. */
-  private tellFront(source: Source, text: string, until: Unsaid["until"]) {
+  private tellFront(source: Source, text: Output, until: Unsaid["until"]) {
     if (this.connectedAt === null) return;
     if (this.dictating) {
       this.dropOlder(source);
       this.unsaid.push({ source, text, until });
       return;
     }
+    if (shown(text, this.privacyMode) === null) return;
     this.questions.expectWords(this.ports.clock.now() - this.connectedAt);
     this.sayNow(source, text);
   }
@@ -482,7 +487,10 @@ export class CallBuddy implements BuddyCore {
     if (this.questions.speakAgain() || waited.length) this.idle?.restart();
   }
 
-  private sayNow(source: Source, text: string) {
+  /** The only way for words to the 前台 of a 通話 that is connected. */
+  private sayNow(source: Source, output: Output) {
+    const text = shown(output, this.privacyMode);
+    if (text === null) return;
     this.lastTold = source;
     this.call?.say(text, source.call === this.call ? source.delegation : undefined);
   }
@@ -490,7 +498,7 @@ export class CallBuddy implements BuddyCore {
   /** Nobody could read the words of this 派工. When a question waits, they can be its answer. */
   private askAgain(source: Source) {
     if (this.questions.open) this.questions.askAgain(source);
-    else this.tellFront(source, TEXT.sayAgain, "call");
+    else this.tellFront(source, fixed(TEXT.sayAgain), "call");
   }
 
   /** The 前台 says no more about this 派工. Only its own 通話 knows the 派工. */
@@ -516,7 +524,7 @@ export class CallBuddy implements BuddyCore {
   }
 
   /** Show a text for some seconds. */
-  private show(text: string, error: boolean) {
+  private show(text: Output, error: boolean) {
     this.clearNotice();
     this.clearDictationNotice();
     const timer = this.ports.clock.setTimeout(() => {
@@ -558,7 +566,7 @@ export class CallBuddy implements BuddyCore {
   /** The 聽寫 covers the state of the 通話, because the 前台 hears nothing then. The time and the 旁白 stay in the bubble. */
   private render() {
     const look = this.look();
-    if (look.state === "idle" && !this.notice && this.lostKeys.length) return this.show(this.lostKeys.shift()!, true);
+    if (look.state === "idle" && !this.notice && this.lostKeys.length) return this.show(fixed(this.lostKeys.shift()!), true);
     const state = this.dictation.look ?? look.state;
     const bubble = this.dictationNotice?.text ?? look.bubble;
     if (state !== this.state) this.ports.view.setState((this.state = state));
@@ -571,8 +579,9 @@ export class CallBuddy implements BuddyCore {
   /** What the 夥伴 shows without the 聽寫. */
   private look(): { state: BuddyState; bubble: string | null } {
     const question = this.questions.open;
-    const now = question?.text ?? this.workAndQueue();
-    const text = this.notice?.text ?? (this.call ? now : this.withReports(now, question !== null));
+    const output = question ? fixed(question.text) : this.workAndQueue();
+    const now = output && shown(output, this.privacyMode);
+    const text = this.notice ? shown(this.notice.text, this.privacyMode) : this.call ? now : this.withReports(now, question !== null);
     if (this.connectedAt !== null) {
       const time = callTime(this.ports.clock.now() - this.connectedAt);
       return { state: "in-call", bubble: text === null ? TEXT.inCall(time) : TEXT.inCallWith(time, text) };
@@ -590,12 +599,12 @@ export class CallBuddy implements BuddyCore {
     if (newest === null) return now;
     const more = question ? count : count - 1;
     const rest = more ? [TEXT.moreReports(more)] : [];
-    return (question ? [now, ...rest] : [newest, ...rest, ...(now === null ? [] : [now])]).join("｜");
+    return (question ? [now, ...rest] : [shown(newest, this.privacyMode), ...rest, ...(now === null ? [] : [now])]).join("｜");
   }
 
-  private workAndQueue(): string | null {
+  private workAndQueue(): Output | null {
     const { queue } = this.commands;
-    return this.work !== null && queue.length ? TEXT.workAndQueue(this.work, queue[0], queue.length - 1) : this.work;
+    return this.work === null ? null : secret(queue.length ? TEXT.workAndQueue(this.work, queue[0], queue.length - 1) : this.work);
   }
 
   permissionsChanged(patch: Partial<PermissionSwitches>): void {
@@ -622,7 +631,12 @@ export class CallBuddy implements BuddyCore {
     return this.questions.ask(question, command.record.text, command.source, readBy);
   }
 
-  settingsChanged(): void {}
+  /** 隱私模式 applies from the next output. The bubble changes at once. */
+  settingsChanged({ privacyMode }: Partial<OutputOptions>): void {
+    if (privacyMode === undefined) return;
+    this.privacyMode = privacyMode;
+    this.render();
+  }
 }
 
 /** The 夥伴 does these when it sees the words, so a 派工 for them has nothing to do. */

@@ -1,5 +1,7 @@
 // What the 夥伴 writes for the 前台: its instructions, and the words that it gives the 前台 to say.
+import type { CommandEnd } from "./call-commands";
 import type { BuddyLanguage } from "./language";
+import { around, ofEnd, type Output } from "./privacy";
 
 const LANGUAGES: Record<BuddyLanguage, string> = {
   "zh-TW": "一律用台灣的繁體中文說話，用台灣的說法。英文的名稱照原文念，例如 Chrome、Python、PowerPoint。",
@@ -28,6 +30,7 @@ Delegation policy:
 - 大腦給你的「還在做：」是進度。用一句短話告訴老師正在做什麼，不要說做好了。
 - 大腦給你的「結果：」是真正的結果。照它的意思告訴老師，保留裡面的名稱。
 - 大腦給你的「沒有做成：」是失敗。告訴老師沒有做成和原因。
+- 大腦只給你「完成」或「失敗」時，照樣只說這兩個字（English: "Done" or "Failed"）。不要說是哪件事，也不要說或猜內容和原因。
 - 老師只說「停」、「全部停」或類似的話時，不用派工，也不要說話。夥伴會自己停，再給你「停掉了：」。
 - 大腦給你的「停掉了：」是停在哪裡。照它的意思告訴老師。不要說已經復原：做完的步驟還在。
 - 大腦給你的「問題：」是大腦要問老師的事。馬上照原文念一次，先念它是關於哪件事，再念問題，然後安靜等老師。不要自己回答，也不要猜。
@@ -57,3 +60,6 @@ export const forFront = {
   waiting: (all: string[]) => `（夥伴的通知，不是老師說的話）待回報：\n${all.map((text, i) => `${i + 1}. ${text}`).join("\n")}`,
   failure: (reason: string) => `沒有做成：${reason}`,
 };
+
+/** How a 指令 ended, for the 前台. */
+export const endForFront = (end: CommandEnd): Output => around(ofEnd(end), end.ok ? forFront.result : end.stopped ? forFront.stopped : forFront.failure);
