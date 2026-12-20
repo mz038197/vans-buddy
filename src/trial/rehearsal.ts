@@ -31,11 +31,12 @@ export interface Rehearsal {
 }
 
 const READY: Desk = { powerPointOpen: false, chromeOpen: true, playing: [], output: "耳機 (AirPods Pro)", microphone: [] };
-/** Short waits end at once. Only the wait for a press that never comes takes real time. */
+/** Short waits end at once. The wait for a press that never comes takes real time. A longer limit must not end before the
+ *  fake slide show: Electron is slow here, and 40 ms were sometimes not enough. */
 const clock: FlowPorts["clock"] = {
   now: () => Date.now(),
   setTimeout: (fn, ms) => {
-    if (ms >= WAIT_MS) return { late: setTimeout(fn, 40) };
+    if (ms >= WAIT_MS) return { late: setTimeout(fn, ms > WAIT_MS ? 5000 : 40) };
     return { soon: setImmediate(fn) };
   },
   clearTimeout: (h) => {
