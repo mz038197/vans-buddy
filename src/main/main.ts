@@ -7,6 +7,7 @@ import { createBuddy } from "../core/buddy-core";
 import { TEXT } from "../core/text";
 import type { CallBuddyPorts, Clock, MicrophoneEvents } from "../core/ports";
 import { AcpAgent, type McpServer, type PermissionHandler } from "./acp";
+import { loggedAgent } from "./logged-agent";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
 import { aiWindowTools } from "./ai-window";
@@ -24,13 +25,15 @@ import { askTeacherTool } from "./teacher-tools";
 import { loggedTranscriber, RouterTranscriber } from "./transcriber";
 import { RouterTranslator } from "./translator";
 import { RouterAnswerJudge } from "./answer-judge";
+import { RouterDispatchReader } from "./dispatch-reader";
 import { wireWakeKey } from "./wake-key-ipc";
-import { fileLog, timed } from "./log";
+import { fileLog } from "./log";
 import { noCallYet } from "./no-call";
 import { PageVoice } from "./page-voice";
 import { clipboardPaste } from "./paste";
 import { listOpenWindows } from "./windows";
 import { buddyFolderPaths, ensureBuddyFolder } from "./buddy-folder";
+import { CALL_RULES, ensureWorkspace } from "./workspace";
 
 const ROOT = path.join(__dirname, "..", "..");
 const ICON = path.join(ROOT, "assets", "fadou-superhero.png");
@@ -54,8 +57,12 @@ else app.whenReady().then(start);
 
 function start() {
   let copyError: Error | undefined;
+  // 新版（通話）: read one time here, so a change in the settings window applies when the 夥伴 starts again.
+  let newVersion: boolean;
   try {
     copyError = ensureBuddyFolder(folder, oldUserData);
+    newVersion = new SettingsStore(folder.root).load().newVersion; // ensureBuddyFolder can bring the old settings.json
+    if (newVersion) ensureWorkspace(folder.workspace, CALL_RULES);
   } catch (err) {
     dialog.showErrorBox(TEXT.startFailed, TEXT.cannotCreateFolder(folder.root, (err as Error).message));
     app.quit();
@@ -115,15 +122,7 @@ function start() {
     translator: new RouterTranslator({ apiKey: () => apiKeys.get() }),
     answerJudge: new RouterAnswerJudge({ apiKey: () => apiKeys.get() }),
     windows: { list: () => listOpenWindows(() => app.getAppMetrics().map((m) => m.pid)) },
-    agent: {
-      start: () => timed(log, "agent.start", () => agent.start()),
-      prompt: (text, progress) =>
-        timed(log, "agent.prompt", () =>
-          agent.prompt(text, { ...progress, onStep: (step) => (log(`step ${step.title}`), progress.onStep(step)) }),
-        ),
-      cancel: () => (log("agent.cancel"), agent.cancel()),
-      newConversation: () => timed(log, "agent.newConversation", () => agent.newConversation()),
-    },
+    agent: loggedAgent(log, agent, newVersion),
     desktop,
     permissions: askRulesFile(folder.workspace),
     speech: voice,
@@ -137,9 +136,9 @@ function start() {
       playCue: (cue) => send("buddy:cue", cue),
     },
     call: noCallYet,
+    dispatchReader: new RouterDispatchReader({ apiKey: () => apiKeys.get() }),
   };
-  // 新版（通話）: read one time here, so a change in the settings window applies when the 夥伴 starts again.
-  const buddy = createBuddy(settings.load().newVersion, ports);
+  const buddy = createBuddy(newVersion, ports);
   wireWakeKey(ROOT, buddy, settings);
   wireEarphoneKey(ROOT, buddy, settings);
   wirePermissions(settings, buddy);

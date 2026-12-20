@@ -141,12 +141,31 @@ AI 窗是 Orca 裡的一格。
 - 永遠不要輸入密碼或信用卡號。需要時，停下來請老師自己輸入。
 `;
 
+/** What is different in the 新版: the 前台 gives the 指令 and says the words of Claude Code. */
+const CALL_CHANGES: [old: string, now: string][] = [
+  [
+    "老師站在投影幕前，用語音給你指令，你操作這台 Windows 教室電腦。",
+    "老師站在投影幕前，和「前台」通話。前台把老師的話交給你，你操作這台 Windows 教室電腦。你不直接跟老師說話：你的旁白、結果和問題，都由前台念給老師聽。",
+  ],
+  ["因為這句話會用電腦語音念出來。", "因為這句話由前台念給老師聽。"],
+  [
+    "- 做完了就說結果，例如「LINE 已關掉。」。做不到就說原因。",
+    `- 真的做完了才說結果，例如「LINE 已關掉。」。做不到就說原因，不要說做完了。
+- 指令來自語音轉錄，名稱可能聽錯。找不到檔案、程式或其他名稱時，結果要說出你找的名稱，例如「找不到「雷尼」這個檔案。」，老師才能改正。`,
+  ],
+  ["夥伴會一邊念旁白，一邊做那件事。", "前台會念旁白，你同時做那件事。"],
+  ["夥伴會用語音念給老師聽。", "前台會念給老師聽。"],
+];
+
+/** The rules of the 新版（通話）. All other rules are the same as in BUDDY_RULES. */
+export const CALL_RULES = CALL_CHANGES.reduce((rules, [old, now]) => rules.replace(old, () => now), BUDDY_RULES);
+
 /**
  * Make the 工作資料夾 and write its CLAUDE.md. Returns the folder.
  * It also makes .claude/skills, the folder for the teacher's 技能, when it is missing. It never touches the files in it.
  */
-export function ensureWorkspace(dir: string): string {
+export function ensureWorkspace(dir: string, rules = BUDDY_RULES): string {
   mkdirSync(path.join(dir, ".claude", "skills"), { recursive: true });
-  writeFileSync(path.join(dir, "CLAUDE.md"), BUDDY_RULES);
+  writeFileSync(path.join(dir, "CLAUDE.md"), rules);
   return dir;
 }

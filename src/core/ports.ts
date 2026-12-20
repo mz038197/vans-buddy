@@ -35,6 +35,8 @@ export interface AgentStep { title: string }
 export interface AgentProgress {
   onStep(step: AgentStep): void;
   onNarration(text: string): void;
+  /** A step that onStep reported did not work. Only the 新版 listens to it. */
+  onStepFailed?(step: AgentStep): void;
 }
 /** The connection to Claude Code (the agent connection). One 對話 lives inside it. */
 export interface AgentPort {
@@ -131,7 +133,8 @@ export type Speaker = "teacher" | "front";
 export interface Call {
   /**
    * Let the 前台 say `text` in its own words. `delegation`: the 派工 that it answers.
-   * With "" as the text, the 前台 says nothing more about that 派工.
+   * Without it, the text belongs to the whole 通話, and it is not sure that the 前台 says it (VC-337).
+   * With "" as the text, the 前台 says nothing more about that 派工. One text has at most 500 tokens.
    */
   say(text: string, delegation?: string): void;
   /** false: the 前台 does not hear the teacher (聽寫). The 通話 goes on. */
@@ -147,7 +150,29 @@ export interface Call {
 /** The connection to the 前台. WebRTC, the router and the event format of OpenAI are behind it. */
 export interface CallPort {
   /** Start a 通話 and return it at once. No event comes before this returns. Events can still come after end(). */
-  start(onEvent: (event: CallEvent) => void): Call;
+  start(onEvent: (event: CallEvent) => void, setup: CallSetup): Call;
+}
+/** What the 前台 gets when a 通話 starts. Nothing can replace it during the 通話. */
+export interface CallSetup {
+  /** How the 前台 behaves, and the language that it speaks. */
+  instructions: string;
+}
+
+/** What the teacher said for one 派工. */
+export interface DispatchWords {
+  /** The sentence of the 派工, as heard. */
+  words: string;
+  /** The sentences just before it, oldest first. They can be its start, or a lecture. */
+  before: string[];
+}
+/** What the small model makes of one 派工. Later tickets add more kinds. */
+export type Dispatch =
+  /** A new 指令. `text`: what the teacher wants, in clear words. */
+  { kind: "command"; text: string };
+/** The small text model of the router. It reads the words of a 派工. */
+export interface DispatchReader {
+  /** Rejects when it fails. The 夥伴核心 has its own time limit. */
+  read(said: DispatchWords): Promise<Dispatch>;
 }
 /** The ports of the 新版: the 通話 on top of the ports that both cores use. */
-export interface CallBuddyPorts extends BuddyPorts { call: CallPort }
+export interface CallBuddyPorts extends BuddyPorts { call: CallPort; dispatchReader: DispatchReader }

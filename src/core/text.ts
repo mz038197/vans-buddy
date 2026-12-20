@@ -44,6 +44,13 @@ export const TEXT = {
   // ---- 通話 (新版) ----
   connecting: "正在接通…",
   inCall: (time: string) => `通話中 ${time}`,
+  /** The 前台 says it when a 派工 has no words, or when an echo can have hidden a part of them. */
+  sayAgain: "我沒有聽清楚，請再說一次。",
+  /** The 通話 ended before the words of a 派工 were complete. */
+  lastWordsLost: "最後那句話沒有聽完，所以沒有做。",
+  /** Claude Code stopped after a step that did not work, and did not say why. */
+  stepNotDone: "有一步沒有做成，也沒有說明原因。",
+  inCallWith: (time: string, work: string) => `通話中 ${time}｜${work}`,
   noCallYet: "通話功能還沒做好，現在不能用。要下指令時，請在設定關掉「新版（通話）」，再重新開啟夥伴。",
   // ---- error messages ----
   desktopUnavailable: (error: string) => `agent-desktop 無法使用，夥伴不能操作畫面：${error}`,
@@ -66,6 +73,8 @@ export const TEXT = {
   translationNotJson: "router 的翻譯回覆不是 JSON",
   emptyTranslation: "router 的翻譯回覆沒有譯文",
   judgmentNotJson: "router 的判斷回覆不是 JSON",
+  dispatchNotJson: "router 的派工回覆不是 JSON",
+  noDispatch: "router 的派工回覆沒有指令",
   noVerdict: "router 的判斷回覆不是 agree、disagree 或 unclear",
   emptyCallWords: "呼叫詞不能是空的，請至少填一個。",
   endPhraseTwice: (word: string) => `「${word}」放在兩個結尾口令裡，請只放在一個。`,
