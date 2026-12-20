@@ -40,6 +40,8 @@ contextBridge.exposeInMainWorld("buddy", {
   setWakeKey: (vk: number | null): Promise<number | null> => ipcRenderer.invoke("settings:set-wake-key", vk),
   getEarphoneKey: (): Promise<boolean> => ipcRenderer.invoke("settings:earphone-key"),
   setEarphoneKey: (on: boolean): Promise<boolean> => ipcRenderer.invoke("settings:set-earphone-key", on),
+  getNewVersion: (): Promise<boolean> => ipcRenderer.invoke("settings:new-version"),
+  setNewVersion: (on: boolean): Promise<boolean> => ipcRenderer.invoke("settings:set-new-version", on),
   getCursorOverlay: (): Promise<boolean> => ipcRenderer.invoke("settings:cursor-overlay"),
   setCursorOverlay: (on: boolean): Promise<boolean> => ipcRenderer.invoke("settings:set-cursor-overlay", on),
   getShortcuts: (): Promise<{ name: string; target: string }[]> => ipcRenderer.invoke("settings:shortcuts"),

@@ -64,6 +64,10 @@ async function clearKey() {
 $("detect").addEventListener("click", () => setDetecting(!detecting));
 $("useKey").addEventListener("click", useSeenKey);
 $("clearKey").addEventListener("click", clearKey);
+// ---- 新版（通話） ----
+$("newVersion").addEventListener("change", async (e) => {
+  e.target.checked = await window.buddy.setNewVersion(e.target.checked);
+});
 // ---- 耳機鍵 ----
 $("earphoneKey").addEventListener("change", async (e) => {
   e.target.checked = await window.buddy.setEarphoneKey(e.target.checked);
@@ -198,6 +202,7 @@ window.buddy.getSettingsText().then((text) => {
   showSource();
   showKey();
   window.buddy.getLanguage().then((language) => ($("language").value = language));
+  window.buddy.getNewVersion().then((on) => ($("newVersion").checked = on));
   window.buddy.getEarphoneKey().then((on) => ($("earphoneKey").checked = on));
   window.buddy.getCursorOverlay().then((on) => ($("cursorOverlay").checked = on));
   window.buddy.getPermissions().then(showPermissions);

@@ -2,7 +2,7 @@
 // to the 夥伴核心, the settings JSON, the 夥伴 page and the settings window.
 import { BrowserWindow, dialog, ipcMain, Menu, type Tray } from "electron";
 import path from "node:path";
-import type { Buddy } from "../core/buddy";
+import type { BuddyCore } from "../core/buddy-core";
 import { loadLook } from "./look";
 import { TEXT } from "../core/text";
 import { buddyMenu, type MenuActions } from "./menu";
@@ -14,7 +14,7 @@ const isSlot = (s: unknown): s is PictureSlot => s === "main" || (PICTURE_STATES
 
 export interface LookWiring {
   root: string;
-  buddy: Buddy;
+  buddy: BuddyCore;
   settings: SettingsStore;
   buddyWindow: BrowserWindow;
   tray: Tray;

@@ -7,8 +7,9 @@ import type { Verdict } from "./teacher-question";
  * `listening` (聽取中): the one look of every listening. `processing` (處理中): a 指令 runs.
  * `confirming` (確認中): a 確認點 or 反問 waits for the teacher's answer. `error`: something failed; the bubble tells what.
  * `listening-failed`: a short, silent look after a failed listening from rest.
+ * Only in the 新版: `connecting` (正在接通): the 通話 starts, and nobody hears the teacher yet. `in-call` (通話中): the 前台 hears the teacher.
  */
-export type BuddyState = "starting" | "idle" | "listening" | "processing" | "confirming" | "error" | "listening-failed";
+export type BuddyState = "starting" | "idle" | "listening" | "processing" | "confirming" | "error" | "listening-failed" | "connecting" | "in-call";
 export type Cue = "start" | "stop";
 export interface OpenWindow { process: string; title: string }
 export interface TranscribeRequest {
@@ -108,3 +109,45 @@ export interface BuddyPorts {
     playCue(cue: Cue): void;
   };
 }
+
+/**
+ * What happens in a 通話. The events come in any order: words can come late, come after their 派工, or not come at all.
+ * `startMs`, `endMs` and `atMs` count from the start of the 通話, not from the arrival of the event.
+ */
+export type CallEvent =
+  /** Both sides can talk now. Comes at most one time. */
+  | { type: "connected" }
+  /** A piece of the 逐字稿, exactly as it came. It can be a part of a word, or only spaces. */
+  | { type: "words"; who: Speaker; text: string; startMs: number; endMs: number }
+  /** A sound starts or stops. A sound of the teacher can be noise or the speaker, also before `connected`. */
+  | { type: "sound"; who: Speaker; on: boolean }
+  /** The 前台 gives a 派工. It has no words: they are in the 逐字稿. */
+  | { type: "delegation"; id: string; atMs: number }
+  /** The 通話 is over, or it could not start. `problem`: the reason in plain words for the teacher, when there is one. */
+  | { type: "ended"; problem?: string };
+export type Speaker = "teacher" | "front";
+
+/** One 通話. The 夥伴核心 decides when to use each method; the 通話 only does it. */
+export interface Call {
+  /**
+   * Let the 前台 say `text` in its own words. `delegation`: the 派工 that it answers.
+   * With "" as the text, the 前台 says nothing more about that 派工.
+   */
+  say(text: string, delegation?: string): void;
+  /** false: the 前台 does not hear the teacher (聽寫). The 通話 goes on. */
+  setHearing(on: boolean): void;
+  /** Tell the router that this 通話 is still in use. Rejects when the router did not take the report. */
+  report(): Promise<void>;
+  /**
+   * End the 通話 everywhere, also when it is not connected yet or already over on the other side.
+   * The 夥伴核心 calls it exactly one time for each 通話. Resolves when nothing can cost money any more; it never rejects.
+   */
+  end(): Promise<void>;
+}
+/** The connection to the 前台. WebRTC, the router and the event format of OpenAI are behind it. */
+export interface CallPort {
+  /** Start a 通話 and return it at once. No event comes before this returns. Events can still come after end(). */
+  start(onEvent: (event: CallEvent) => void): Call;
+}
+/** The ports of the 新版: the 通話 on top of the ports that both cores use. */
+export interface CallBuddyPorts extends BuddyPorts { call: CallPort }

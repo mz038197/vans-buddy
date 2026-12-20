@@ -1,11 +1,11 @@
 // Electron shell: wires the 夥伴核心 (src/core) to the real windows, tray, microphone and router.
-// No behaviour lives here. Behaviour belongs in src/core/buddy.ts.
+// No behaviour lives here. Behaviour belongs in src/core/buddy.ts, and for the 新版 in src/core/call-buddy.ts.
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, safeStorage, screen, Tray } from "electron";
 import { homedir } from "node:os";
 import path from "node:path";
-import { Buddy } from "../core/buddy";
+import { createBuddy } from "../core/buddy-core";
 import { TEXT } from "../core/text";
-import type { BuddyPorts, Clock, MicrophoneEvents } from "../core/ports";
+import type { CallBuddyPorts, Clock, MicrophoneEvents } from "../core/ports";
 import { AcpAgent, type McpServer, type PermissionHandler } from "./acp";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
@@ -26,6 +26,7 @@ import { RouterTranslator } from "./translator";
 import { RouterAnswerJudge } from "./answer-judge";
 import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog, timed } from "./log";
+import { noCallYet } from "./no-call";
 import { PageVoice } from "./page-voice";
 import { clipboardPaste } from "./paste";
 import { listOpenWindows } from "./windows";
@@ -101,7 +102,7 @@ function start() {
   const transcriber = new RouterTranscriber({ apiKey: () => apiKeys.get() });
   // The page reports when the microphone of the current listening opens or fails (buddy:mic-ready, buddy:mic-failed).
   let microphone: MicrophoneEvents | null = null;
-  const ports: BuddyPorts = {
+  const ports: CallBuddyPorts = {
     clock,
     recorder: {
       start: (mic) => {
@@ -135,8 +136,10 @@ function start() {
       hideBubble: () => send("buddy:bubble", null),
       playCue: (cue) => send("buddy:cue", cue),
     },
+    call: noCallYet,
   };
-  const buddy = new Buddy(ports);
+  // 新版（通話）: read one time here, so a change in the settings window applies when the 夥伴 starts again.
+  const buddy = createBuddy(settings.load().newVersion, ports);
   wireWakeKey(ROOT, buddy, settings);
   wireEarphoneKey(ROOT, buddy, settings);
   wirePermissions(settings, buddy);
@@ -170,6 +173,8 @@ function start() {
   ipcMain.handle("settings:history", () => buddy.history());
   // The settings window (renderer/settings.js) asks for its text.
   ipcMain.handle("text:settings", () => TEXT.settingsWindow);
+  ipcMain.handle("settings:new-version", () => settings.load().newVersion);
+  ipcMain.handle("settings:set-new-version", (_e, on: unknown) => settings.update({ newVersion: on === true }).newVersion);
   ipcMain.handle("settings:key-source", () => apiKeys.source());
   ipcMain.handle("settings:save-key", (_e, key: string) => {
     try {
