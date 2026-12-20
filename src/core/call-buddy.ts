@@ -1,9 +1,12 @@
 import { ERROR_MS } from "./buddy";
 import type { BuddyCore } from "./buddy-core";
+import { HANG_UP } from "./fixed-phrases";
 import type { CommandRecord } from "./history";
+import { IdleRule } from "./idle-rule";
 import type { BuddyState, Call, CallBuddyPorts, CallEvent } from "./ports";
 import type { TeacherAnswer } from "./teacher-question";
 import { TEXT } from "./text";
+import { Transcript } from "./transcript";
 
 /**
  * The 夥伴核心 of the 新版 (ADR 0008 to 0011): the teacher talks with the 前台 in a 通話.
@@ -13,6 +16,10 @@ export class CallBuddy implements BuddyCore {
   private state: BuddyState = "idle";
   /** The 通話 that starts or goes on now, or null. */
   private call: Call | null = null;
+  /** The 逐字稿 of `call`. */
+  private transcript: Transcript | null = null;
+  /** Ends `call` when the 前台 does nothing for 20 seconds. */
+  private idle: IdleRule | null = null;
   /** The one timer of the bubble: the next second of the 通話, or the end of an error. */
   private bubbleTimer: unknown = null;
 
@@ -31,6 +38,10 @@ export class CallBuddy implements BuddyCore {
       if (this.call === call) this.callEvent(event);
     });
     this.call = call;
+    this.transcript = new Transcript(this.ports.clock, (sentence) => {
+      if (sentence.says(HANG_UP)) this.endCall();
+    });
+    this.idle = new IdleRule(this.ports.clock, () => this.endCall());
   }
 
   private callEvent(event: CallEvent) {
@@ -38,13 +49,25 @@ export class CallBuddy implements BuddyCore {
       // The cue tells the teacher that the 前台 hears now, so it must not sound before this.
       this.ports.view.playCue("start");
       this.showCallTime(this.ports.clock.now());
-    } else if (event.type === "ended") this.endCall(event.problem);
+      this.idle?.restart();
+    } else if (event.type === "words") {
+      this.transcript?.hear(event);
+      if (event.who === "front" && event.text.trim()) this.idle?.restart();
+    } else if (event.type === "sound") {
+      // Only the 前台 counts. A sound of the teacher can be the lecture, noise or the speaker.
+      if (event.who === "front") event.on ? this.idle?.pause("front") : this.idle?.resume("front");
+    } else if (event.type === "delegation") this.idle?.restart();
+    else this.endCall(event.problem);
   }
 
   /** The only way out of a 通話, so each one ends exactly one time. `problem`: what the teacher must know. */
   private endCall(problem?: string) {
     const call = this.call;
     this.call = null;
+    this.transcript?.close();
+    this.transcript = null;
+    this.idle?.close();
+    this.idle = null;
     void call?.end();
     if (problem === undefined) return this.rest();
     this.show("error", problem);
