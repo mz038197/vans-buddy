@@ -66,6 +66,7 @@ export const TEXT = {
   // ---- for Claude Code ----
   /** Why the 工具關卡 did not let a step run. */
   earlierStepFailed: "夥伴擋住這一步：同一批前面的步驟沒有做成。先看前面的結果，再決定怎麼做。",
+  afterAskTeacher: "夥伴擋住這一步：同一批前面有問老師。先讀老師的回答，再決定要不要做；還要做的話，再呼叫一次。",
   stepsStopped: "夥伴擋住這一步：老師停掉了這個指令，或指令已經結束。",
   stepTooLate: "夥伴擋住這一步：它等太久，或這一批已經結束。",
   /** A 補充 in the same session. Other 指令 can be between it and its own 指令, so it names that one. */

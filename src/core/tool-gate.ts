@@ -1,6 +1,7 @@
 // The 工具關卡 of the 新版 (ADR 0010): Claude Code asks it before each step (tool call), so a rule here does not depend on the model.
-// It has two rules: when a step of a batch did not work, the later ones of that batch do not run; and a step that
-// uses the 畫面 waits for the 聽寫 of the teacher. A batch is what Claude Code sends in one message.
+// It has three rules: when a step of a batch did not work, the later ones of that batch do not run; when a step of a
+// batch asks the teacher (ask_teacher), the later ones of that batch do not run either, so Claude Code reads the answer
+// first; and a step that uses the 畫面 waits for the 聽寫 of the teacher. A batch is what Claude Code sends in one message.
 import { switchForTool } from "./permissions";
 import type { Clock } from "./ports";
 import { TEXT } from "./text";
@@ -17,6 +18,8 @@ interface Step {
   state: "open" | "done" | "failed";
   /** Claude Code asked for it. One that it refuses itself never asks. */
   known: boolean;
+  /** The tool, from the time that Claude Code asked for it. */
+  tool: string | null;
   /** Claude Code waits for the answer. */
   asked: { tool: string; answer(blocked: string | null): void } | null;
 }
@@ -36,6 +39,8 @@ const FRONT_TOOLS = new Set([
   ...["tabs_context_mcp", "tabs_create_mcp"].map((tool) => `mcp__claude-in-chrome__${tool}`),
 ]);
 const usesScreen = (tool: string) => switchForTool(tool) === "desktop" || FRONT_TOOLS.has(tool);
+/** A 確認點 or a 反問. The answer of the teacher can change the later steps of the batch. */
+const ASK_TEACHER = "mcp__vans__ask_teacher";
 
 export class ToolGate {
   /** null: its batch is over, so a late event of it must not go into the next batch. */
@@ -57,6 +62,7 @@ export class ToolGate {
       if (step?.state !== "open") return answer(TEXT.stepTooLate);
       step.asked = { tool, answer };
       step.known = true;
+      step.tool = tool;
       const maybeLost = step.lane.slice(0, step.lane.indexOf(step)).filter((s) => s.state === "open" && !s.known);
       if (maybeLost.length) this.clock.setTimeout(() => maybeLost.forEach((s) => s.known || this.ended(s.id, false)), LOST_MS);
       this.check();
@@ -103,6 +109,8 @@ export class ToolGate {
     if (!this.state.working()) return TEXT.stepsStopped;
     const before = step.lane.slice(0, step.lane.indexOf(step));
     if (before.some(({ state }) => state === "failed")) return TEXT.earlierStepFailed;
+    // At once, also while the teacher did not answer yet.
+    if (before.some((s) => s.tool === ASK_TEACHER)) return TEXT.afterAskTeacher;
     if (before.some(({ state }) => state === "open")) return "wait";
     return usesScreen(tool) && this.state.dictating() ? "wait" : null;
   }
@@ -120,7 +128,7 @@ export class ToolGate {
     if (known !== undefined) return known;
     const lane = this.lanes.get(by) ?? [];
     this.lanes.set(by, lane);
-    const step: Step = { id, lane, state: "open", known: false, asked: null };
+    const step: Step = { id, lane, state: "open", known: false, tool: null, asked: null };
     lane.push(step);
     this.steps.set(id, step);
     return step;
