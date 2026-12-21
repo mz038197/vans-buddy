@@ -157,7 +157,7 @@ export const TEXT = {
       callVoiceBailin: "中文女聲",
       callVoiceTanyang: "中文男聲",
       callVoiceMarin: "OpenAI 預設的聲音（講中文可能有口音）",
-      callVoiceHint: "新版（通話）用的聲音。從下一通電話開始生效，正在講的電話不會變。",
+      callVoiceHint: "新版（通話）用的聲音。從下一次通話開始生效，正在進行的通話不會變。",
       wakeKeyTitle: "喚醒鍵",
       wakeKeyHint: "按住說話、放開結束，或短按一下、說完自動結束。以呼叫詞開頭是指令，其他的話打到游標位置。說的是另一種語言時，夥伴先翻成夥伴語言再打。",
       detect: "偵測按鍵",
