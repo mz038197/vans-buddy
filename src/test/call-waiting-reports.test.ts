@@ -517,7 +517,7 @@ test("真的通話程式把待回報放在 `input` 的最後一則，角色是 r
   }) as typeof globalThis.fetch;
   const page: CallPage = { open: async () => "offer", answer: async () => {}, send: () => {}, hear: () => {}, silence: () => {}, close: () => {} };
   const { clock } = makeCallFakes();
-  const calls = new LiveCalls({ baseUrl: "https://router.test", apiKey: () => "k", fetch, clock, log: () => {}, newPage: () => page });
+  const calls = new LiveCalls({ baseUrl: "https://router.test", apiKey: () => "k", fetch, clock, log: () => {}, newPage: () => page, voice: () => "bailin" });
   t.after(() => calls.endAll());
   calls.start(() => {}, { instructions: "只回應老師。", history: [{ who: "front", text: "好。" }], opening: "待回報：1. 結果" });
   for (let i = 0; i < 20; i++) await flush();

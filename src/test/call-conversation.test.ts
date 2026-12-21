@@ -202,7 +202,7 @@ test("真的通話程式用 router 的 `input` 帶對話；沒有對話時不送
   }) as typeof globalThis.fetch;
   const page: CallPage = { open: async () => "offer", answer: async () => {}, send: () => {}, hear: () => {}, silence: () => {}, close: () => {} };
   const { clock } = makeCallFakes();
-  const calls = new LiveCalls({ baseUrl: "https://router.test", apiKey: () => "k", fetch, clock, log: () => {}, newPage: () => page });
+  const calls = new LiveCalls({ baseUrl: "https://router.test", apiKey: () => "k", fetch, clock, log: () => {}, newPage: () => page, voice: () => "bailin" });
   t.after(() => calls.endAll());
   for (const history of [[{ who: "teacher", text: "打開水果簡報" }, { who: "front", text: "好。" }], []] satisfies CallSetup["history"][]) {
     calls.start(() => {}, { instructions: "只回應老師。", history });

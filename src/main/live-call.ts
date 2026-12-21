@@ -1,6 +1,7 @@
 // The `call` port of the 新版 (ADR 0011): the router starts and ends a 通話, and the 通話頁 carries the sound and the
 // events between the 夥伴 and OpenAI. One rule is above the others: a 通話 that started must end, because it costs money.
 import { type Call, type CallEvent, type CallPort, CallRefused, type CallSetup, type Clock, type Speaker } from "../core/ports";
+import type { CallVoice } from "../core/call-voice";
 import { SILENCE_MS } from "../core/call-guard";
 import { TEXT } from "../core/text";
 import { LiveRouter } from "./live-router";
@@ -46,6 +47,8 @@ export interface LiveCallOptions extends RouterOptions {
   clock: Clock;
   log: Log;
   newPage: () => CallPage;
+  /** 夥伴的聲音. Each 通話 reads it one time, when it starts. */
+  voice: () => CallVoice;
 }
 
 export class LiveCalls implements CallPort {
@@ -81,6 +84,7 @@ export class LiveCalls implements CallPort {
 class LiveCall implements Call {
   private readonly page: CallPage;
   private readonly router: LiveRouter;
+  private readonly voice: CallVoice;
   private readonly pressedAt: number;
   private readonly limit: unknown;
   /** Settles when the router answered the request that starts the 通話. It never rejects. */
@@ -109,6 +113,7 @@ class LiveCall implements Call {
     // The 通話 belongs to the key that started it. So it also ends with that key, when the teacher changes the key in between.
     const key = options.apiKey();
     this.router = new LiveRouter({ ...options, apiKey: () => key }, log);
+    this.voice = options.voice();
     this.page = newPage();
     this.pressedAt = clock.now();
     this.limit = clock.setTimeout(() => this.stop(TEXT.callTooSlow), CONNECT_LIMIT_MS);
@@ -127,7 +132,7 @@ class LiveCall implements Call {
     // Nothing stops this request, and close() waits for it: the router starts the 通話 also when the 夥伴 hangs up the request.
     // When no answer comes at all, nobody has the id, and the router ends the 通話 after 45 seconds without a report.
     const sentAt = this.options.clock.now();
-    const start = this.router.start(model, offer, this.setup);
+    const start = this.router.start(model, offer, this.voice, this.setup);
     this.starting = start.then(({ callId, secondsLeft }) => {
       this.callId = callId;
       this.minutesLeft(sentAt, secondsLeft);

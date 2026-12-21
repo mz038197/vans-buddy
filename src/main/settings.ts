@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Shortcut } from "../core/shortcuts";
 import { TEXT } from "../core/text";
+import { type CallVoice, DEFAULT_CALL_VOICE, knownCallVoice } from "../core/call-voice";
 import { cleanLanguage, DEFAULT_LANGUAGE, knownLanguage, type BuddyLanguage } from "../core/language";
 import { cleanSwitches, DEFAULT_PERMISSION_SWITCHES, type PermissionSwitch, type PermissionSwitches } from "../core/permissions";
 import { DEFAULT_HEARD_WORDS, END_ACTIONS, endPhrasesOf, type EndAction, type EndPhrases, type HeardWords } from "../core/heard";
@@ -34,6 +35,8 @@ export interface Settings {
   language: BuddyLanguage;
   /** 新版（通話）. Off by default. The 夥伴 reads it only when it starts. */
   newVersion: boolean;
+  /** 夥伴的聲音 in a 通話. The 舊版 does not use it. */
+  callVoice: CallVoice;
 }
 
 /** The states that can have their own picture: 待命、聽取中、處理中、確認中、出錯. */
@@ -57,6 +60,7 @@ export const DEFAULT_SETTINGS: Settings = {
   heardWords: DEFAULT_HEARD_WORDS,
   language: DEFAULT_LANGUAGE,
   newVersion: false,
+  callVoice: DEFAULT_CALL_VOICE,
 };
 
 /** Trimmed rows with a name and a target. A repeated name keeps only the first row. */
@@ -98,6 +102,7 @@ export class SettingsStore {
         heardWords: cleanSavedHeardWords(saved.heardWords),
         language: cleanLanguage(saved.language),
         newVersion: saved.newVersion === true,
+        callVoice: knownCallVoice(saved.callVoice) ?? DEFAULT_CALL_VOICE,
       };
     } catch {
       return { ...DEFAULT_SETTINGS, permissions: { ...DEFAULT_PERMISSION_SWITCHES } };
@@ -129,6 +134,15 @@ export class SettingsStore {
 
   /** The saved 夥伴語言. An arrow property, not a method, so that it can be passed as a function and `this` stays bound. */
   language = (): BuddyLanguage => this.load().language;
+
+  /** Set 夥伴的聲音 from the settings window. Returns the voice as saved: an unknown value changes nothing. */
+  setCallVoice(voice: unknown): CallVoice {
+    const known = knownCallVoice(voice);
+    return known ? this.update({ callVoice: known }).callVoice : this.callVoice();
+  }
+
+  /** The saved voice. An arrow property for the same reason as `language`. */
+  callVoice = (): CallVoice => this.load().callVoice;
 
   update(patch: Partial<Settings>): Settings {
     const next = { ...this.load(), ...patch };

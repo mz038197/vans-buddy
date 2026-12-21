@@ -147,7 +147,7 @@ function start() {
       hideBubble: () => send("buddy:bubble", null),
       playCue: (cue) => send("buddy:cue", cue),
     },
-    call: wireCalls({ apiKey: () => apiKeys.get(), clock, log }),
+    call: wireCalls({ apiKey: () => apiKeys.get(), clock, log, voice: settings.callVoice }),
     dispatchReader: new RouterDispatchReader({ apiKey: () => apiKeys.get() }),
     slides,
   };
@@ -189,6 +189,8 @@ function start() {
   ipcMain.handle("text:settings", () => TEXT.settingsWindow);
   ipcMain.handle("settings:new-version", () => settings.load().newVersion);
   ipcMain.handle("settings:set-new-version", (_e, on: unknown) => settings.update({ newVersion: on === true }).newVersion);
+  ipcMain.handle("settings:call-voice", settings.callVoice);
+  ipcMain.handle("settings:set-call-voice", (_e, voice: unknown) => settings.setCallVoice(voice));
   // Only the 新版 has a 通話. Without it, the settings window does not ask the router.
   ipcMain.handle("settings:live-usage", () => (settings.load().newVersion ? monthlyUsageText({ apiKey: () => apiKeys.get() }, log) : ""));
   ipcMain.handle("settings:key-source", () => apiKeys.source());

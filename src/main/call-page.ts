@@ -64,7 +64,7 @@ export class WindowCallPage implements CallPage {
 }
 
 /** The real `call` port. 結束夥伴 waits until its 通話 ended. */
-export function wireCalls(options: Pick<LiveCallOptions, "apiKey" | "clock" | "log">): LiveCalls {
+export function wireCalls(options: Pick<LiveCallOptions, "apiKey" | "clock" | "log" | "voice">): LiveCalls {
   const calls = new LiveCalls({ ...options, newPage: () => new WindowCallPage() });
   endCallsBeforeQuit(app, calls);
   return calls;

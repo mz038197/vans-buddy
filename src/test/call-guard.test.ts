@@ -148,7 +148,7 @@ async function throughRouter() {
     silence: () => void did.push("silence"),
     close: () => void did.push("close"),
   };
-  const calls = new LiveCalls({ baseUrl: "https://router.test", apiKey: () => "k", fetch, clock: f.clock, log: () => {}, newPage: () => page });
+  const calls = new LiveCalls({ baseUrl: "https://router.test", apiKey: () => "k", fetch, clock: f.clock, log: () => {}, newPage: () => page, voice: () => "bailin" });
   const buddy = createBuddy(true, { ...f.ports, call: calls });
   const pass = stepper(f.clock);
   buddy.click();

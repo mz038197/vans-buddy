@@ -2,6 +2,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { HeardWords } from "../core/heard";
 import type { SettingsText } from "../core/text";
+import type { CallVoice } from "../core/call-voice";
 import type { BuddyLanguage } from "../core/language";
 import type { HeardWordsFields, HeardWordsResult } from "./settings";
 
@@ -42,6 +43,8 @@ contextBridge.exposeInMainWorld("buddy", {
   setEarphoneKey: (on: boolean): Promise<boolean> => ipcRenderer.invoke("settings:set-earphone-key", on),
   getNewVersion: (): Promise<boolean> => ipcRenderer.invoke("settings:new-version"),
   setNewVersion: (on: boolean): Promise<boolean> => ipcRenderer.invoke("settings:set-new-version", on),
+  getCallVoice: (): Promise<CallVoice> => ipcRenderer.invoke("settings:call-voice"),
+  setCallVoice: (voice: CallVoice): Promise<CallVoice> => ipcRenderer.invoke("settings:set-call-voice", voice),
   /** The line about the 通話 of this month, or "" when the 新版 is off. */
   getLiveUsage: (): Promise<string> => ipcRenderer.invoke("settings:live-usage"),
   getCursorOverlay: (): Promise<boolean> => ipcRenderer.invoke("settings:cursor-overlay"),

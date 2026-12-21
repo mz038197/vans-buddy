@@ -433,7 +433,7 @@ test("真的通話程式把前台的指示交給 router", async (t) => {
   }) as typeof globalThis.fetch;
   const page: CallPage = { open: async () => "offer", answer: async () => {}, send: () => {}, hear: () => {}, silence: () => {}, close: () => {} };
   const clock = { now: () => Date.now(), setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout: (h: unknown) => clearTimeout(h as NodeJS.Timeout) };
-  const calls = new LiveCalls({ baseUrl: "https://router.test", apiKey: () => "k", fetch, clock, log: () => {}, newPage: () => page });
+  const calls = new LiveCalls({ baseUrl: "https://router.test", apiKey: () => "k", fetch, clock, log: () => {}, newPage: () => page, voice: () => "bailin" });
   t.after(() => calls.endAll());
   calls.start(() => {}, { instructions: "只回應老師。" });
   for (let i = 0; i < 20 && !bodies.length; i++) await flush();

@@ -1,12 +1,11 @@
 // The Live endpoints of vans_coding_router (its README, 「Live Calls」, and its ADR 0115).
 // No error text and no log line here has the key, the SDP or a reply of the router.
+import type { CallVoice } from "../core/call-voice";
 import { CallRefused, type CallSetup } from "../core/ports";
 import { TEXT } from "../core/text";
 import type { Log } from "./log";
 import { RouterClient, type RouterOptions } from "./router";
 
-/** The voice that the teacher heard and scored 4 of 5 in the trial (VC-329). */
-const VOICE = "bailin";
 /** The router can need 35 seconds: 5 to end an old 通話, and 30 for OpenAI. */
 const START_TIMEOUT_MS = 45_000;
 const TIMEOUT_MS = 10_000;
@@ -61,7 +60,7 @@ export class LiveRouter {
   }
 
   /** Start a 通話. It costs money from here on, also when nobody waits for the answer. `secondsLeft`: until a monthly limit is reached. */
-  async start(model: string, sdp: string, { instructions, history = [], opening }: Partial<CallSetup> = {}): Promise<{ callId: string; sdp: string; secondsLeft?: number }> {
+  async start(model: string, sdp: string, voice: CallVoice, { instructions, history = [], opening }: Partial<CallSetup> = {}): Promise<{ callId: string; sdp: string; secondsLeft?: number }> {
     const input: object[] = history.map(({ who, text }) =>
       who === "teacher"
         ? { type: "message", role: "user", content: [{ type: "input_text", text }] }
@@ -69,7 +68,7 @@ export class LiveRouter {
     );
     // OpenAI proposes a developer message for this (VC-337), but the router takes only the roles user and assistant.
     if (opening) input.push({ type: "message", role: "user", content: [{ type: "input_text", text: opening }] });
-    const reply = (await this.send(this.long, "POST", "/v1/live/sessions", { model, sdp, voice: VOICE, instructions, ...(input.length && { input }) })) as { call_id?: unknown; sdp?: unknown } | null;
+    const reply = (await this.send(this.long, "POST", "/v1/live/sessions", { model, sdp, voice, instructions, ...(input.length && { input }) })) as { call_id?: unknown; sdp?: unknown } | null;
     if (typeof reply?.call_id !== "string") throw new Error(TEXT.callNotOpened);
     return { callId: reply.call_id, sdp: String(reply.sdp), secondsLeft: secondsLeft(reply) };
   }
