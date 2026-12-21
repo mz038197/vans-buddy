@@ -1,7 +1,8 @@
 // The 工具關卡 of the 新版 (ADR 0010): Claude Code asks it before each step (tool call), so a rule here does not depend on the model.
-// It has three rules: when a step of a batch did not work, the later ones of that batch do not run; when a step of a
-// batch asks the teacher (ask_teacher), the later ones of that batch do not run either, so Claude Code reads the answer
-// first; and a step that uses the 畫面 waits for the 聽寫 of the teacher. A batch is what Claude Code sends in one message.
+// A batch is what Claude Code sends in one message. The gate has three rules:
+// - When a step of a batch did not work, the later steps of that batch do not run.
+// - When a step of a batch asks the teacher (ask_teacher), the later steps of that batch do not run. Claude Code reads the answer, then calls them again if they are still needed.
+// - A step that uses the 畫面 waits for the 聽寫 of the teacher.
 import { switchForTool } from "./permissions";
 import type { Clock } from "./ports";
 import { TEXT } from "./text";

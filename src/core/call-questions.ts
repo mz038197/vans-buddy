@@ -72,7 +72,7 @@ export interface PossibleAnswer<Source> {
   judged?: { words: string; verdict: Promise<Judged> };
 }
 
-/** How often the 夥伴 asked the open question in this 通話. `unsure`: how often because of other words before the answer. `firstMs` and `lastMs`: when. `opening`: only the start of the 通話 had it. */
+/** How often the 夥伴 asked the open question in this 通話. `unsure`: how often because of other words before the answer, or because the answer judge failed. `firstMs` and `lastMs`: when. `opening`: only the start of the 通話 had it. */
 interface Asked { times: number; silent: number; unsure: number; firstMs: number; lastMs: number; readMs: number | null; opening?: true }
 
 export class CallQuestions<Source> {
