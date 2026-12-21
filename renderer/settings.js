@@ -78,6 +78,9 @@ async function showLiveUsage() {
   const text = await window.buddy.getLiveUsage();
   if (asked === usageAsked) $("liveUsage").textContent = text;
 }
+$("callVoice").addEventListener("change", async (e) => {
+  e.target.value = await window.buddy.setCallVoice(e.target.value);
+});
 // ---- 耳機鍵 ----
 $("earphoneKey").addEventListener("change", async (e) => {
   e.target.checked = await window.buddy.setEarphoneKey(e.target.checked);
@@ -217,6 +220,7 @@ window.buddy.getSettingsText().then((text) => {
     $("newVersion").checked = on;
     showLiveUsage();
   });
+  window.buddy.getCallVoice().then((voice) => ($("callVoice").value = voice));
   window.buddy.getEarphoneKey().then((on) => ($("earphoneKey").checked = on));
   window.buddy.getCursorOverlay().then((on) => ($("cursorOverlay").checked = on));
   window.buddy.getPermissions().then(showPermissions);

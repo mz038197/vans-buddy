@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createBuddy } from "../core/buddy-core";
+import type { CallVoice } from "../core/call-voice";
 import { CallRefused, type CallEvent } from "../core/ports";
 import { type CallPage, endCallsBeforeQuit, LiveCalls, type PageEvent } from "../main/live-call";
 import { makeCallFakes } from "./fake-call";
@@ -80,10 +81,12 @@ function world({ key = KEY as string | null, opening = Promise.resolve(OFFER) } 
   const router = new FakeRouter();
   const pages: FakePage[] = [];
   const keys = { now: key };
+  const voices: { now: CallVoice } = { now: "bailin" };
   opening.catch(() => {}); // a test can give a page that does not open
   const options = {
     baseUrl: "https://router.test",
     apiKey: () => keys.now,
+    voice: () => voices.now,
     fetch: router.fetch,
     clock: f.clock,
     log: f.ports.log!,
@@ -109,7 +112,7 @@ function world({ key = KEY as string | null, opening = Promise.resolve(OFFER) } 
     pages.at(-1)!.connect();
     await flush();
   };
-  return { ...f, router, pages, keys, calls, buddy, pass, connect };
+  return { ...f, router, pages, keys, voices, calls, buddy, pass, connect };
 }
 
 // ---- 接通和掛斷 ----
@@ -137,6 +140,23 @@ test("按一下接通，再按一下掛斷：用清單的第一個模型、夥�
   assert.equal(w.view.state, "idle");
   assert.equal(w.router.count(CLOSE), 1);
   assert.deepEqual(w.pages[0].did, ["answer", "silence", "close"]); // no session.close to OpenAI
+});
+
+test("換了聲音：正在講的通話不變，下一通用新的聲音，不用重新開啟夥伴", async () => {
+  const w = world();
+  const sent = () => w.router.calls.filter((c) => c.route === SESSIONS).map((c) => (c.body as { voice: string }).voice);
+  await w.connect();
+  for (const voice of ["tanyang", "marin"] as const) {
+    const before = { requests: w.router.calls.length, events: w.pages.at(-1)!.sent.length };
+    w.voices.now = voice;
+    await flush();
+    assert.deepEqual({ requests: w.router.calls.length, events: w.pages.at(-1)!.sent.length }, before);
+    assert.equal(w.view.state, "in-call");
+    w.buddy.click();
+    await w.pass(1000);
+    await w.connect();
+  }
+  assert.deepEqual(sent(), ["bailin", "tanyang", "marin"]);
 });
 
 test("老師一直點：同一個通話只結束一次，晚到的中斷也不會再結束一次", async () => {
