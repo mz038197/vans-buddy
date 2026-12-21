@@ -499,6 +499,38 @@ test("權限開關的確認點：前面那句的模型失敗了，以後也不�
   assert.equal(t.call.said.filter((s) => s.text.startsWith("問題：我沒聽清楚")).length, 2);
 });
 
+test("權限開關的確認點：模型一直失敗，老師一直回答：最多再問 3 次，不會同意；模型好了以後的回答照樣有效", async () => {
+  const answers = [11_500, 15_500, 19_500, 23_500, 27_500].flatMap((s, i) => says(s, "可以", `w${i}`));
+  const t = await atWork([...PERMISSION_READ, ...answers, ...says(31_500, "可以", "ok")]);
+  let fail = true;
+  t.ports.answerJudge.judge = async () => {
+    if (fail) throw new Error("router 回應 500");
+    return "agree";
+  };
+  const asked = t.askPermission();
+  await t.pass(25_000);
+  assert.equal(asked.option, undefined);
+  assert.equal(t.call.said.filter((s) => s.text.startsWith("問題：我沒聽清楚")).length, 3);
+  assert.match(t.view.bubble!, /要臨時允許一次嗎/);
+  fail = false;
+  await t.pass(4000);
+  assert.equal(asked.option, "yes");
+});
+
+test("權限開關的確認點：模型一直失敗：再問 3 次以後問題還在，10 分鐘到了當作不同意", async () => {
+  const answers = [11_500, 15_500, 19_500, 23_500, 27_500].flatMap((s, i) => says(s, "可以", `w${i}`));
+  const t = await atWork([...PERMISSION_READ, ...answers], { failJudge: "router 回應 500" });
+  const asked = t.askPermission();
+  await t.pass(25_000);
+  assert.equal(t.call.said.filter((s) => s.text.startsWith("問題：我沒聽清楚")).length, 3);
+  await t.pass(570_000);
+  assert.equal(asked.option, undefined);
+  assert.match(t.view.bubble!, /要臨時允許一次嗎/);
+  await t.pass(10_000);
+  assert.equal(asked.option, "no");
+  assert.equal(t.call.said.filter((s) => s.text.startsWith("問題：我沒聽清楚")).length, 3);
+});
+
 test("模型還在判斷「好」時，老師又說「不要」：以後面的為準", async () => {
   const t = await atWork([...PERMISSION_READ, ...says(11_500, "好", "b"), ...says(15_000, "不要", "c")]);
   const verdicts: (() => void)[] = [];

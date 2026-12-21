@@ -18,10 +18,13 @@ const NO_DISPATCH_MS = 3000;
 const BELONGS_MS = 5000;
 /** In one 通話, the 夥伴 asks again without any 派工 at most this many times. The bubble still shows the question. */
 const MAX_SILENT_ASKS = 3;
-/** The same, when the teacher said other words before the answer. A lecture has such words all the time. */
+/** The same, when the teacher said other words before the answer, or when the judge failed. A lecture has such words all the time. */
 const MAX_UNSURE_ASKS = 3;
 /** After those, the 夥伴 asks a permission request again only when the teacher was quiet for this time before the answer: then it is not the lecture. */
 const QUIET_BEFORE_MS = 5000;
+
+/** What the judge read in an answer. `failed`: the model failed or was too slow, so nobody read it. */
+type Judged = Verdict | "failed";
 
 /** The connected 通話, for the questions and the 待回報. All its times count from its start, as in the events. */
 export interface QuestionCall {
@@ -66,7 +69,7 @@ export interface PossibleAnswer<Source> {
   readonly before: TeacherSentence[];
   readonly others: PossibleAnswer<Source>[];
   noCommand?: true;
-  judged?: { words: string; verdict: Promise<Verdict> };
+  judged?: { words: string; verdict: Promise<Judged> };
 }
 
 /** How often the 夥伴 asked the open question in this 通話. `unsure`: how often because of other words before the answer. `firstMs` and `lastMs`: when. `opening`: only the start of the 通話 had it. */
@@ -245,10 +248,11 @@ export class CallQuestions<Source> {
       if (!before.length) to.end({ kind: "agree" });
       else if (this.mayAskOver(one.sentence!.startMs - before.at(-1)!.endMs)) this.askAgain(source);
     } else if (verdict === "disagree") to.end({ kind: "disagree", reason: "said" });
-    else this.askAgain(source);
+    // Nobody read a failed answer. Ask again, but not without end: after that, the question stays open until its time limit.
+    else if (verdict === "unclear" || this.mayAskOver()) this.askAgain(source);
   }
 
-  /** Counts one more time that the 夥伴 asks because of other words before the answer. False: it was too often, and the teacher was not quiet for long enough. */
+  /** Counts one more time that the 夥伴 asks because of other words before the answer, or because the judge failed. False: it was too often, and the teacher was not quiet for long enough. */
   private mayAskOver(quietMs = 0): boolean {
     return this.asked === null || ++this.asked.unsure <= MAX_UNSURE_ASKS || quietMs >= QUIET_BEFORE_MS;
   }
@@ -259,13 +263,13 @@ export class CallQuestions<Source> {
     this.pose(NOT_CLEAR, source);
   }
 
-  /** The model reads the answer. When it fails, the answer is not clear: the 夥伴 asks again and never guesses with the word list (VC-334). */
-  private async judge(question: string, words: string): Promise<Verdict> {
+  /** The model reads the answer. When it fails, nobody read it: the 夥伴 never guesses with the word list (VC-334). */
+  private async judge(question: string, words: string): Promise<Judged> {
     try {
       return await this.ports.answerJudge.judge(question, words);
     } catch (err) {
       this.ports.log?.(`answer judge failed: ${err instanceof Error ? err.message : String(err)}`);
-      return "unclear";
+      return "failed";
     }
   }
 
