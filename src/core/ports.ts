@@ -7,9 +7,11 @@ import type { Verdict } from "./teacher-question";
  * `listening` (聽取中): the one look of every listening. `processing` (處理中): a 指令 runs.
  * `confirming` (確認中): a 確認點 or 反問 waits for the teacher's answer. `error`: something failed; the bubble tells what.
  * `listening-failed`: a short, silent look after a failed listening from rest.
+ * Only in the 新版: `connecting` (正在接通): the 通話 starts, and nobody hears the teacher yet. `in-call` (通話中): the 前台 hears the teacher.
  */
-export type BuddyState = "starting" | "idle" | "listening" | "processing" | "confirming" | "error" | "listening-failed";
-export type Cue = "start" | "stop";
+export type BuddyState = "starting" | "idle" | "listening" | "processing" | "confirming" | "error" | "listening-failed" | "connecting" | "in-call";
+/** `result` and `question`: one of them waits for the teacher, and no 通話 is on. Only in the 新版. */
+export type Cue = "start" | "stop" | "result" | "question";
 export interface OpenWindow { process: string; title: string }
 export interface TranscribeRequest {
   audio: Uint8Array;
@@ -34,6 +36,8 @@ export interface AgentStep { title: string }
 export interface AgentProgress {
   onStep(step: AgentStep): void;
   onNarration(text: string): void;
+  /** A step that onStep reported did not work. Only the 新版 listens to it. */
+  onStepFailed?(step: AgentStep): void;
 }
 /** The connection to Claude Code (the agent connection). One 對話 lives inside it. */
 export interface AgentPort {
@@ -108,3 +112,114 @@ export interface BuddyPorts {
     playCue(cue: Cue): void;
   };
 }
+
+/**
+ * What happens in a 通話. The events come in any order: words can come late, come after their 派工, or not come at all.
+ * `startMs`, `endMs` and `atMs` count from the start of the 通話, not from the arrival of the event.
+ */
+export type CallEvent =
+  /** Both sides can talk now. Comes at most one time. `expiresAt`: when OpenAI ends this 通話 by itself, as a time of `Clock.now()`. */
+  | { type: "connected"; expiresAt?: number }
+  /** A piece of the 逐字稿, exactly as it came. It can be a part of a word, or only spaces. */
+  | { type: "words"; who: Speaker; text: string; startMs: number; endMs: number }
+  /** A sound starts or stops. A sound of the teacher can be noise or the speaker, also before `connected`. Without `atMs`, the 通話 has no start yet. */
+  | { type: "sound"; who: Speaker; on: boolean; atMs?: number }
+  /** The 前台 gives a 派工. It has no words: they are in the 逐字稿. */
+  | { type: "delegation"; id: string; atMs: number }
+  /** The 通話 is over, or it could not start. `problem`: the reason in plain words for the teacher, when there is one. */
+  | { type: "ended"; problem?: string };
+export type Speaker = "teacher" | "front";
+
+/** The router answered, and the answer is a clear no. The message is the reason in plain words for the teacher. */
+export class CallRefused extends Error {}
+
+/** One 通話. The 夥伴核心 decides when to use each method; the 通話 only does it. */
+export interface Call {
+  /**
+   * Let the 前台 say `text` in its own words. `delegation`: the 派工 that it answers.
+   * With "" as the text, the 前台 says nothing more about that 派工.
+   * Without a 派工, it can break into what the 前台 says now. The 通話 cuts a text after 400 characters, because OpenAI limits it.
+   * Nothing promises that the 前台 says it: only its `words` tell.
+   */
+  say(text: string, delegation?: string): void;
+  /** false: the 前台 does not hear the teacher (聽寫). The 通話 goes on. */
+  setHearing(on: boolean): void;
+  /**
+   * Tell the router that this 通話 is still in use. Does not tell it while the connection to the 前台 is interrupted. Rejects with CallRefused when the router said no: the 通話 is over.
+   * Any other error means that nobody knows, for example because the network is gone.
+   * It always settles, also without a network: the 夥伴核心 waits for it before the next report.
+   */
+  report(): Promise<void>;
+  /**
+   * End the 通話 everywhere, also when it is not connected yet or already over on the other side.
+   * The 夥伴核心 calls it exactly one time for each 通話. Resolves when nothing can cost money any more; it never rejects.
+   */
+  end(): Promise<void>;
+}
+/** The connection to the 前台. WebRTC, the router and the event format of OpenAI are behind it. */
+export interface CallPort {
+  /** Start a 通話 and return it at once. No event comes before this returns. Events can still come after end(). */
+  start(onEvent: (event: CallEvent) => void, setup: CallSetup): Call;
+}
+/** What the 前台 gets when a 通話 starts. Nothing can replace it during the 通話. */
+export interface CallSetup {
+  /** How the 前台 behaves, and the language that it speaks. */
+  instructions: string;
+  /** The 對話 until now, oldest first. It is within the limits of the router and OpenAI. Missing or empty when there is none. */
+  history?: DialogueLine[];
+  /**
+   * The 待回報: the 前台 says them first, before the teacher speaks. It is within the same limits, together with `history`.
+   * Nothing promises that the 前台 does it: only its `words` tell. Missing when nothing waits.
+   */
+  opening?: string;
+}
+/** One thing that the teacher or the 前台 said. */
+export interface DialogueLine { who: Speaker; text: string }
+
+/** What the teacher said for one 派工. */
+export interface DispatchWords {
+  /** The sentence of the 派工, as heard. */
+  words: string;
+  /** The sentences just before it, oldest first. They can be its start, or a lecture. */
+  before: string[];
+  /** The 指令 that a 補充 can belong to, oldest first: those that just ended, the running one and the waiting ones. Missing when there are none. */
+  commands?: KnownCommand[];
+  /** The question that waited for the teacher at the 派工. Missing when there was none. */
+  question?: string;
+}
+/** A 指令 that the small model can find for a 補充. */
+export interface KnownCommand {
+  id: number;
+  state: "working" | "waiting" | "done" | "failed" | "stopped";
+  text: string;
+  /** The result, or the reason that it failed. */
+  result?: string;
+}
+/** What the small model makes of one 派工. */
+export type Dispatch =
+  /** A new 指令. `text`: what the teacher wants, in clear words. */
+  | { kind: "command"; text: string }
+  /** A 補充 to the 指令 with the id `to` in DispatchWords.commands. `text`: what changes, in clear words. */
+  | { kind: "addition"; to: number; text: string }
+  /** An answer to DispatchWords.question. It has no text: whoever asked gets the words as heard. */
+  | { kind: "answer" };
+/** The small text model of the router. It reads the words of a 派工. */
+export interface DispatchReader {
+  /**
+   * Rejects when it fails. The 夥伴核心 has its own time limit.
+   * `dialogue`: the last things that the teacher and the 前台 said before `said`, oldest first, also in earlier 通話.
+   */
+  read(said: DispatchWords, dialogue?: DialogueLine[]): Promise<Dispatch>;
+}
+export type PageTurn = "next" | "previous";
+/** The slide show of PowerPoint. It gets its own commands, so a step never takes the 畫面. */
+export interface Slides {
+  /**
+   * One step, as with a presenter remote: the next or previous animation of the slide, or else the next or previous slide.
+   * The steps happen in the order of the calls. Resolves with false when no slide show runs: then nothing happened.
+   * Rejects when PowerPoint gave an error or no answer: nobody knows if the slide changed. It always settles.
+   */
+  turn(to: PageTurn): Promise<boolean>;
+}
+/** The ports of the 新版: the 通話 on top of the ports that both cores use. */
+export interface CallBuddyPorts extends BuddyPorts { call: CallPort; dispatchReader: DispatchReader; slides: Slides }

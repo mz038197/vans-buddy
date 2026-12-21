@@ -41,6 +41,72 @@ export const TEXT = {
   /** The 確認點 question when a switched-off 權限開關 is needed. */
   permissionQuestion: (label: string) => `「${label}」被關掉了，要臨時允許一次嗎？`,
   unknownTool: "這個工具",
+  // ---- 通話 (新版) ----
+  connecting: "正在接通…",
+  inCall: (time: string) => `通話中 ${time}`,
+  /** The 前台 says it when a 派工 has no words, or when an echo can have hidden a part of them. */
+  sayAgain: "我沒有聽清楚，請再說一次。",
+  /** The same, when the 派工 can also be for the sentence before it. The teacher must not say that one again: it would run twice. */
+  sayOnlyNew: "前一件事我收到了，不用再說。如果是別的事，請再說一次。",
+  /** The 通話 ended before the words of a 派工 were complete. */
+  lastWordsLost: "最後那句話沒有聽完，所以沒有做。",
+  // After `stopped`: how far the 指令 was, and what comes now. They never say that a step is undone.
+  stoppedAt: (narration: string) => `停在這一步：${narration}`,
+  stoppedAfterSteps: (steps: number) => `做到第 ${steps} 步。`,
+  stoppedBeforeStart: "還沒有做任何一步。",
+  stoppedBeforeAddition: "補充的部分還沒有開始做。",
+  stoppedQueue: (count: number) => `排隊的 ${count} 件也不做了。`,
+  nextCommand: (words: string) => `接著做：${words}`,
+  /** In the bubble: more results wait for the next 通話. */
+  moreReports: (count: number) => `另外有 ${count} 件結果等著告訴你`,
+  /** A question, or a result that waits, and its 指令. A long 指令 must not push the question out of what the 前台 can get. */
+  questionAbout: (command: string, question: string) => `關於「${command.length > 30 ? `${command.slice(0, 30)}…` : command}」：${question}`,
+  /** Before the question again: the 前台 talked, but gave no 派工. */
+  noAnswerYet: "我還沒有收到你的回答。",
+  // ---- for Claude Code ----
+  /** Why the 工具關卡 did not let a step run. */
+  earlierStepFailed: "夥伴擋住這一步：同一批前面的步驟沒有做成。先看前面的結果，再決定怎麼做。",
+  afterAskTeacher: "夥伴擋住這一步：同一批前面有問老師。先讀老師的回答，再決定要不要做；還要做的話，再呼叫一次。",
+  stepsStopped: "夥伴擋住這一步：老師停掉了這個指令，或指令已經結束。",
+  stepTooLate: "夥伴擋住這一步：它等太久，或這一批已經結束。",
+  /** A 補充 in the same session. Other 指令 can be between it and its own 指令, so it names that one. */
+  addition: (goal: string, text: string) => `這是對「${goal}」的補充，不是新的指令：${text}`,
+  /** Claude Code stopped after a step that did not work, and did not say why. */
+  stepNotDone: "有一步沒有做成，也沒有說明原因。",
+  /** Claude Code must not work without the 工具關卡, so it does not start. */
+  toolGateNotStarted: "夥伴的工具關卡沒有啟動，請重新啟動夥伴。",
+  /** Nobody knows if the slide changed, so the 夥伴 does not try again. */
+  pageNotTurned: "PowerPoint 沒有正常回應，投影片可能沒有換頁。請看一下畫面。",
+  inCallWith: (time: string, work: string) => `通話中 ${time}｜${work}`,
+  /** `next`: the first 指令 that waits. `more`: how many wait after it. */
+  workAndQueue: (work: string, next: string, more: number) => `${work}｜等前面那件事：${next}${more ? `（後面還有 ${more} 件）` : ""}`,
+  callTooSlow: "10 秒內沒有接通，已經停止。請檢查網路，再按一下試試。",
+  callNoNetwork: "連不到 router，請檢查網路。",
+  callNoMicrophone: "麥克風打不開，不能通話。請檢查麥克風。",
+  callNotOpened: "通話沒有打開，請再按一下試試。",
+  callLost: "通話中斷了。要繼續時，請再按一下。",
+  callExpired: "這次通話到了 OpenAI 的時間上限，已經結束。要繼續時，請再按一下。",
+  callSlept: "電腦剛才睡眠，所以通話結束了。要繼續時，請再按一下。",
+  callNotReported: "已經 45 秒沒辦法確認連線，所以結束通話了。請檢查網路，再按一下。",
+  callKeyInvalid: "API Key 無效，請在設定輸入正確的。",
+  callKeyExpired: "這個 API Key 過期了，請在設定輸入新的。",
+  callKeyNotStarted: "這個 API Key 還不能用，要等到它的開始時間。",
+  callKeyNoHolder: "這個 API Key 沒有持有人，不能通話。請換一個。",
+  callNoModel: "這個 API Key 沒有勾選即時對話（Live）的模型，不能通話。請到 router 勾選。",
+  callNotSetUp: "router 的通話功能還沒設定好，現在不能通話。",
+  callRouterKeyRefused: "OpenAI 不接受 router 的金鑰，現在不能通話。",
+  callUserLimit: "你這個月的通話分鐘數用完了，下個月才能再通話。",
+  /** The router ended the 通話, and did not say if the limit of the person or of the site was reached. */
+  callMinutesUsed: "這個月的通話分鐘數用完了，下個月才能再通話。",
+  callSiteLimit: "全站這個月的通話分鐘數用完了，下個月才能再通話。",
+  callTooOften: "請等一下再按",
+  /** `code`: the code of OpenAI, for example insufficient_quota. */
+  callOpenAiRefused: (code: string) => `OpenAI 沒有接受這個通話（${code}）。`,
+  callRouterError: (status: number) => `router 出錯（${status}），請再按一下試試。`,
+  /** `limit`: the limit of this person, or null when there is none. */
+  liveUsage: (minutes: number, limit: number | null) => `本月用了 ${minutes} 換算分鐘，${limit === null ? "沒有個人的上限" : `上限是 ${limit} 分鐘`}。`,
+  liveUsageRefused: (reason: string) => `讀不到本月用量：${reason}`,
+  liveUsageUnknown: "讀不到本月用量。請檢查網路，再打開設定看看。",
   // ---- error messages ----
   desktopUnavailable: (error: string) => `agent-desktop 無法使用，夥伴不能操作畫面：${error}`,
   claudeCodeFailed: (reason: string) => `Claude Code 連線失敗：${reason}`,
@@ -62,6 +128,8 @@ export const TEXT = {
   translationNotJson: "router 的翻譯回覆不是 JSON",
   emptyTranslation: "router 的翻譯回覆沒有譯文",
   judgmentNotJson: "router 的判斷回覆不是 JSON",
+  dispatchNotJson: "router 的派工回覆不是 JSON",
+  noDispatch: "router 的派工回覆沒有指令",
   noVerdict: "router 的判斷回覆不是 agree、disagree 或 unclear",
   emptyCallWords: "呼叫詞不能是空的，請至少填一個。",
   endPhraseTwice: (word: string) => `「${word}」放在兩個結尾口令裡，請只放在一個。`,
@@ -69,7 +137,7 @@ export const TEXT = {
   startFailed: "夥伴無法啟動",
   cannotCreateFolder: (folder: string, message: string) => `夥伴無法建立資料夾 ${folder}。\n${message}`,
   // ---- menus and dialogs ----
-  menu: { settings: "設定", privacyMode: "隱私模式", newConversation: "開新對話", quit: "結束" },
+  menu: { stopAll: "全部停止", settings: "設定", privacyMode: "隱私模式", newConversation: "開新對話", quit: "結束" },
   pickPicture: "選擇夥伴的圖案",
   pngPictures: "PNG 圖片",
   /**
@@ -82,6 +150,9 @@ export const TEXT = {
       loading: "讀取中…",
       keyLabel: "輸入新的金鑰（加密存在這台電腦）",
       save: "儲存",
+      newVersionTitle: "新版",
+      newVersion: " 新版（通話）",
+      newVersionHint: "打開後，按一下喚醒鍵、耳機鍵或夥伴圖案就開始通話。再按一下喚醒鍵或夥伴圖案就結束。按住喚醒鍵說話，或按兩下耳機鍵，是聽寫，不用說呼叫詞。改了以後，重新開啟夥伴才生效。",
       wakeKeyTitle: "喚醒鍵",
       wakeKeyHint: "按住說話、放開結束，或短按一下、說完自動結束。以呼叫詞開頭是指令，其他的話打到游標位置。說的是另一種語言時，夥伴先翻成夥伴語言再打。",
       detect: "偵測按鍵",
@@ -134,6 +205,7 @@ export const TEXT = {
     seconds: "{seconds} 秒",
     noCommands: "還沒有指令。",
     narration: "旁白「{text}」",
+    addition: "補充「{text}」",
     error: "錯誤：{error}（{time}）",
     result: "結果：{result}（{time}）",
     working: "處理中…",

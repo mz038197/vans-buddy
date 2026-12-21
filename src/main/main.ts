@@ -1,15 +1,18 @@
 // Electron shell: wires the 夥伴核心 (src/core) to the real windows, tray, microphone and router.
-// No behaviour lives here. Behaviour belongs in src/core/buddy.ts.
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, safeStorage, screen, Tray } from "electron";
+// No behaviour lives here. Behaviour belongs in src/core/buddy.ts, and for the 新版 in src/core/call-buddy.ts.
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, powerMonitor, safeStorage, screen, Tray } from "electron";
 import { homedir } from "node:os";
 import path from "node:path";
-import { Buddy } from "../core/buddy";
+import { createBuddy } from "../core/buddy-core";
 import { TEXT } from "../core/text";
-import type { BuddyPorts, Clock, MicrophoneEvents } from "../core/ports";
+import type { CallBuddyPorts, Clock, MicrophoneEvents } from "../core/ports";
 import { AcpAgent, type McpServer, type PermissionHandler } from "./acp";
+import { loggedAgent } from "./logged-agent";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
 import { aiWindowTools } from "./ai-window";
+import { wireCalls } from "./call-page";
+import { monthlyUsageText } from "./live-usage";
 import { commandContext, wireBuddyMcp } from "./buddy-mcp-wiring";
 import { buddyGroupName, buddyTabTools } from "./buddy-tab";
 import { wireEarphoneKey } from "./earphone-key-ipc";
@@ -20,16 +23,21 @@ import { wireHeardWords } from "./heard-words-ipc";
 import { wireLanguage } from "./language-ipc";
 import { CHROME_OPTIONS, permissionAsk } from "./permission-settings";
 import { ApiKeyStore, SettingsStore } from "./settings";
-import { askTeacherTool } from "./teacher-tools";
+import { askTeacherTool, TEACHER_WAIT_ENV } from "./teacher-tools";
 import { loggedTranscriber, RouterTranscriber } from "./transcriber";
 import { RouterTranslator } from "./translator";
 import { RouterAnswerJudge } from "./answer-judge";
+import { RouterDispatchReader } from "./dispatch-reader";
+import { ToolGateHook } from "./tool-gate-hook";
 import { wireWakeKey } from "./wake-key-ipc";
-import { fileLog, timed } from "./log";
+import { fileLog } from "./log";
 import { PageVoice } from "./page-voice";
+import { launchHelper } from "./helper-process";
+import { PowerPointSlides } from "./slides";
 import { clipboardPaste } from "./paste";
 import { listOpenWindows } from "./windows";
 import { buddyFolderPaths, ensureBuddyFolder } from "./buddy-folder";
+import { CALL_RULES, ensureWorkspace } from "./workspace";
 
 const ROOT = path.join(__dirname, "..", "..");
 const ICON = path.join(ROOT, "assets", "fadou-superhero.png");
@@ -53,8 +61,12 @@ else app.whenReady().then(start);
 
 function start() {
   let copyError: Error | undefined;
+  // 新版（通話）: read one time here, so a change in the settings window applies when the 夥伴 starts again.
+  let newVersion: boolean;
   try {
     copyError = ensureBuddyFolder(folder, oldUserData);
+    newVersion = new SettingsStore(folder.root).load().newVersion; // ensureBuddyFolder can bring the old settings.json
+    if (newVersion) ensureWorkspace(folder.workspace, CALL_RULES);
   } catch (err) {
     dialog.showErrorBox(TEXT.startFailed, TEXT.cannotCreateFolder(folder.root, (err as Error).message));
     app.quit();
@@ -82,9 +94,12 @@ function start() {
   let groupName = buddyGroupName(clock.now());
   const tabTools = buddyTabTools(desktop.command, clock, () => groupName);
   // The AI 窗 tool, go_to_ai_window (VC-55), moves the real cursor to an AI 窗 in Orca through the same command port.
-  const mcpReady = wireBuddyMcp(settings, [askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) }), ...tabTools, ...aiWindowTools(desktop.command)])
+  const mcpReady = wireBuddyMcp(settings, [askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) }, newVersion), ...tabTools, ...aiWindowTools(desktop.command)])
     .then((mcp) => void (vans = mcp.entry()))
     .catch((err) => console.error("夥伴 MCP did not start:", err));
+  const toolGate = newVersion ? new ToolGateHook(() => buddy.toolGate!) : null;
+  const gateReady = toolGate?.start().catch((err) => console.error("工具關卡 did not start:", err));
+  app.on("will-quit", () => toolGate?.close());
   // agent-desktop (#5) and the 夥伴 MCP (#6) both reach every ACP session.
   // 權限開關 (#9): a permission request becomes a 確認點 in the 夥伴核心.
   const agent = createAgent(
@@ -93,6 +108,8 @@ function start() {
     () => [...desktop.mcpServers(), ...(vans ? [vans] : [])],
     (req) => buddy.permissionRequest(permissionAsk(req)),
     () => void (groupName = buddyGroupName(clock.now())),
+    newVersion ? TEACHER_WAIT_ENV : {},
+    toolGate?.agentOptions,
   );
   app.on("will-quit", () => agent.close());
   const log = fileLog(folder.root);
@@ -101,7 +118,10 @@ function start() {
   const transcriber = new RouterTranscriber({ apiKey: () => apiKeys.get() });
   // The page reports when the microphone of the current listening opens or fails (buddy:mic-ready, buddy:mic-failed).
   let microphone: MicrophoneEvents | null = null;
-  const ports: BuddyPorts = {
+  const slides = new PowerPointSlides(launchHelper(path.join(ROOT, "helpers", "slides.ps1")), clock);
+  if (newVersion) slides.start();
+  app.on("will-quit", () => slides.stop());
+  const ports: CallBuddyPorts = {
     clock,
     recorder: {
       start: (mic) => {
@@ -114,15 +134,7 @@ function start() {
     translator: new RouterTranslator({ apiKey: () => apiKeys.get() }),
     answerJudge: new RouterAnswerJudge({ apiKey: () => apiKeys.get() }),
     windows: { list: () => listOpenWindows(() => app.getAppMetrics().map((m) => m.pid)) },
-    agent: {
-      start: () => timed(log, "agent.start", () => agent.start()),
-      prompt: (text, progress) =>
-        timed(log, "agent.prompt", () =>
-          agent.prompt(text, { ...progress, onStep: (step) => (log(`step ${step.title}`), progress.onStep(step)) }),
-        ),
-      cancel: () => (log("agent.cancel"), agent.cancel()),
-      newConversation: () => timed(log, "agent.newConversation", () => agent.newConversation()),
-    },
+    agent: loggedAgent(log, agent, newVersion),
     desktop,
     permissions: askRulesFile(folder.workspace),
     speech: voice,
@@ -135,15 +147,20 @@ function start() {
       hideBubble: () => send("buddy:bubble", null),
       playCue: (cue) => send("buddy:cue", cue),
     },
+    call: wireCalls({ apiKey: () => apiKeys.get(), clock, log }),
+    dispatchReader: new RouterDispatchReader({ apiKey: () => apiKeys.get() }),
+    slides,
   };
-  const buddy = new Buddy(ports);
+  const buddy = createBuddy(newVersion, ports);
   wireWakeKey(ROOT, buddy, settings);
   wireEarphoneKey(ROOT, buddy, settings);
+  powerMonitor.on("suspend", () => buddy.computerSleeps?.());
+  powerMonitor.on("resume", () => buddy.computerWoke?.());
   wirePermissions(settings, buddy);
   wireHeardWords(settings, buddy);
   wireLanguage(settings, buddy);
   // Start Claude Code when the page can show the 準備中 state.
-  buddyWindow.webContents.once("did-finish-load", () => void mcpReady.then(() => buddy.start()));
+  buddyWindow.webContents.once("did-finish-load", () => void Promise.all([mcpReady, gateReady]).then(() => buddy.start()));
 
   ipcMain.on("buddy:click", () => buddy.click());
   ipcMain.on("buddy:speech-ended", () => buddy.speechEnded());
@@ -170,6 +187,10 @@ function start() {
   ipcMain.handle("settings:history", () => buddy.history());
   // The settings window (renderer/settings.js) asks for its text.
   ipcMain.handle("text:settings", () => TEXT.settingsWindow);
+  ipcMain.handle("settings:new-version", () => settings.load().newVersion);
+  ipcMain.handle("settings:set-new-version", (_e, on: unknown) => settings.update({ newVersion: on === true }).newVersion);
+  // Only the 新版 has a 通話. Without it, the settings window does not ask the router.
+  ipcMain.handle("settings:live-usage", () => (settings.load().newVersion ? monthlyUsageText({ apiKey: () => apiKeys.get() }, log) : ""));
   ipcMain.handle("settings:key-source", () => apiKeys.source());
   ipcMain.handle("settings:save-key", (_e, key: string) => {
     try {
@@ -182,7 +203,7 @@ function start() {
 
   tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
   tray.setToolTip(TEXT.name);
-  // The tray and the right click on the picture share one menu (設定、隱私模式、開新對話、結束).
+  // The tray and the right click on the picture share one menu (設定、隱私模式、開新對話、結束, and in the 新版 全部停止).
   wireLook({
     root: ROOT,
     buddy,
@@ -190,6 +211,7 @@ function start() {
     buddyWindow,
     tray,
     actions: {
+      ...(buddy.stopAll && { stopAll: () => buddy.stopAll?.() }),
       openSettings,
       // The 夥伴核心 ends a running 指令 or question, opens a new session and tells the teacher.
       newConversation: () => void buddy.newConversation(),
@@ -205,16 +227,23 @@ function createAgent(
   mcpServers: () => McpServer[],
   onPermission: PermissionHandler,
   onSession: () => void,
+  env: Record<string, string>,
+  gate?: ToolGateHook["agentOptions"],
 ): AcpAgent {
   const adapterDir = path.dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json"));
   return new AcpAgent({
     command: process.execPath,
     args: [path.join(adapterDir, "dist", "index.js")],
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", ...env },
     cwd: workDir,
     mcpServers,
     // CHROME_OPTIONS turns on Claude in Chrome (the 瀏覽器 switch).
-    claudeOptions: () => ({ disallowedTools: [...DESKTOP_DISALLOWED_TOOLS], ...CHROME_OPTIONS }),
+    claudeOptions: () => {
+      const { disallowedTools = [], ...gated } = gate?.claudeOptions() ?? {};
+      return { disallowedTools: [...DESKTOP_DISALLOWED_TOOLS, ...disallowedTools], ...CHROME_OPTIONS, ...gated };
+    },
+    onToolCall: gate?.onToolCall,
+    onToolEnd: gate?.onToolEnd,
     onPermission,
     onSession,
     promptContext: commandContext(settings),

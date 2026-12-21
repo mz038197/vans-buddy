@@ -2,7 +2,7 @@ import type { Verdict } from "../core/teacher-question";
 import { TEXT } from "../core/text";
 import { RouterClient, type RouterOptions } from "./router";
 
-/** The longest wait for a judgment. The teacher waits for it; on a timeout the 夥伴 uses its word list. */
+/** The longest wait for a judgment. The teacher waits for it. On a timeout, the old version uses its word list and the new version asks again. */
 export const JUDGE_TIMEOUT_MS = 8_000;
 
 const RULES =

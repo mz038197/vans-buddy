@@ -1,6 +1,6 @@
-import type { BuddyPorts, BuddyState, OpenWindow, Sentence } from "./ports";
+import type { BuddyPorts, BuddyState, Sentence } from "./ports";
 import { CommandHistory, type CommandRecord } from "./history";
-import { transcriptionPrompt } from "./vocabulary";
+import { dictate, HOLD_TO_TALK_MS, Listening, LISTENING_FAILED_MS, type Recording } from "./dictation";
 import { DEFAULT_HEARD_WORDS, sortHeard, withoutCallWord, type HeardWords } from "./heard";
 import { DEFAULT_OUTPUT, present, type MessageKind, type OutputOptions } from "./presentation";
 import {
@@ -14,7 +14,7 @@ import { ANSWER_TIMEOUT_MS, classifyAnswer, NOT_CLEAR, type TeacherAnswer, type 
 import { classifyInterrupt, isNewConversation } from "./interrupt";
 import { VoiceQueue } from "./voice";
 import { ownSentence, TEXT } from "./text";
-import { DEFAULT_LANGUAGE, needsTranslation, type BuddyLanguage } from "./language";
+import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
 
 /** The 指令 that Claude Code works on now. */
 interface RunningCommand {
@@ -56,19 +56,6 @@ interface OpenQuestion extends AskedQuestion {
   onAbort(): void;
 }
 
-/** A finished recording from the microphone. */
-export interface Recording { data: Uint8Array; mime: string }
-
-/** The microphone and the 夥伴語言 of one listening. */
-interface Listening {
-  /** When the microphone opened; null until it opens. */
-  micReadyAt: number | null;
-  /** The microphone did not open, or it did not open before the listening limit. */
-  micFailed: boolean;
-  /** The 夥伴語言 when the listening started. A change during the listening applies to the next one. */
-  language: BuddyLanguage;
-}
-
 /** The last press of the 喚醒鍵. */
 interface KeyPress {
   /** The key is down now: a second DOWN is auto-repeat. */
@@ -79,23 +66,10 @@ interface KeyPress {
   startedListening: boolean;
 }
 
-/** Recordings shorter than this are an accidental click: skip them. */
-export const MIN_RECORDING_MS = 500;
-/**
- * A recording smaller than this holds no sound: only the webm header (about 110 bytes) and maybe a few frames.
- * Opus at about 32 kbit/s gives some 4 KB each second, so half a second of real sound is well above it.
- */
-export const MIN_RECORDING_BYTES = 1000;
 /** A normal bubble hides itself after this time. */
 export const BUBBLE_MS = 5000;
 /** An error stays on screen for this time, then the 夥伴 goes back to idle. */
 export const ERROR_MS = 8000;
-/** A 喚醒鍵 press held longer than this is push-to-talk: the release ends the listening. */
-export const HOLD_TO_TALK_MS = 400;
-/** A listening ends by itself after this time: long enough for a full paragraph of 聽寫. */
-export const MAX_LISTEN_MS = 60_000;
-/** The silent failure look of a listening from rest stays this long, then the 夥伴 goes back to idle. */
-export const LISTENING_FAILED_MS = 1500;
 /** A 旁白 stays in the bubble until the next one or the result, but not longer than this. */
 export const NARRATION_MS = 60_000;
 
@@ -108,12 +82,8 @@ export class Buddy {
   /** The 夥伴語言 of the next listening and the next 指令. The 夥伴's own text is always 繁體中文 (TEXT). */
   private language: BuddyLanguage = DEFAULT_LANGUAGE;
   /** The last listening. The microphone events of an older listening do nothing. */
-  private listening: Listening = { micReadyAt: null, micFailed: false, language: DEFAULT_LANGUAGE };
-  /** How long the last listening recorded: from the open microphone to the end. 0 when it never opened. */
-  private listenMs = 0;
-  private windowsDuringListen: Promise<OpenWindow[]> = Promise.resolve([]);
+  private listening: Listening;
   private bubbleTimer: unknown = null;
-  private listenLimitTimer: unknown = null;
   private readonly wakeKey: KeyPress = { held: false, at: 0, startedListening: false };
   private readonly commands = new CommandHistory();
   private output: OutputOptions = { ...DEFAULT_OUTPUT };
@@ -143,6 +113,7 @@ export class Buddy {
 
   constructor(private readonly ports: BuddyPorts) {
     this.voice = new VoiceQueue(ports.speech);
+    this.listening = this.newListening();
   }
 
   /** The teacher changed 隱私模式 or the voice setting. It applies to the next output. */
@@ -636,25 +607,8 @@ export class Buddy {
 
   /** The text of a short answer. A short recording or a failed transcription gives "": not understood. */
   private async heardText(recording: Recording): Promise<string> {
-    if (this.nothingToTranscribe(recording)) return "";
-    return this.transcribe(recording).catch(() => "");
-  }
-
-  /** An accidental click, no microphone, or a recording with no sound: nothing to transcribe. */
-  private nothingToTranscribe(recording: Recording): boolean {
-    return this.listenMs < MIN_RECORDING_MS || recording.data.byteLength < MIN_RECORDING_BYTES;
-  }
-
-  /**
-   * The words of the last listening, with the one prompt of every listening (呼叫詞 and open windows),
-   * in the 夥伴語言 that the listening started with.
-   * `fromRest`: the audio of a listening from rest; its words must not be logged. Rejects when it fails.
-   */
-  private async transcribe(recording: Recording, fromRest = false): Promise<string> {
-    const { language } = this.listening;
-    const prompt = transcriptionPrompt(language, this.heardWords.callWords, await this.windowsDuringListen);
-    const request = { audio: recording.data, mime: recording.mime, prompt, language, ...(fromRest ? { fromRest: true as const } : {}) };
-    return (await this.ports.transcriber.transcribe(request)).trim();
+    if (this.listening.problem(recording) !== null) return "";
+    return this.listening.words(recording, this.heardWords.callWords).catch(() => "");
   }
 
   /**
@@ -664,43 +618,11 @@ export class Buddy {
    * 聽寫 does not go to Claude Code or into the 指令紀錄, and nothing is spoken, except when the translation fails.
    */
   private async recordedHeard(recording: Recording) {
-    const { language } = this.listening; // Read it now: a new listening can replace this.listening later.
-    if (this.nothingToTranscribe(recording)) {
-      const why = this.listening.micFailed ? "microphone failed" : this.listenMs < MIN_RECORDING_MS ? "recording too short" : "no sound";
-      return this.listeningFailed(why);
-    }
-    let text: string;
-    try {
-      text = await this.transcribe(recording, true);
-    } catch (err) {
-      return this.listeningFailed(`transcription failed: ${reason(err)}`);
-    }
-    const heard = sortHeard(text, this.heardWords);
-    if (heard.kind === "nothing") return this.listeningFailed(text ? "only the call word" : "empty transcription");
-    if (heard.kind === "command") return this.commandHeard(heard.text);
-    if (heard.kind === "discard") return this.hearingDone();
-    const { text: pasteText, failed } = await this.inLanguage(heard.text, language);
-    try {
-      await this.ports.paste.paste(pasteText, heard.end);
-    } catch (err) {
-      return this.listeningFailed(`paste failed: ${reason(err)}`);
-    }
+    const end = await dictate(this.ports, this.listening, recording, this.heardWords.callWords, (text) => sortHeard(text, this.heardWords));
+    if (end.kind === "failed") return this.listeningFailed(end.why);
+    if (end.kind === "command") return this.commandHeard(end.text);
     this.hearingDone();
-    if (failed) this.tell("notice", ownSentence(TEXT.translationFailed));
-  }
-
-  /**
-   * The text of a 聽寫 in `language`. When the translation fails or takes too long, the text as heard, so the
-   * teacher's words do not get lost. The log gets the reason, never the words.
-   */
-  private async inLanguage(text: string, language: BuddyLanguage): Promise<{ text: string; failed: boolean }> {
-    if (!needsTranslation(text, language)) return { text, failed: false };
-    try {
-      return { text: await this.ports.translator.translate(text, language), failed: false };
-    } catch (err) {
-      this.ports.log?.(`translation failed: ${reason(err)}`);
-      return { text, failed: true };
-    }
+    if (end.translationFailed) this.tell("notice", ownSentence(TEXT.translationFailed));
   }
 
   /** The teacher said a 指令 after a listening from rest. While Claude Code starts, the 夥伴 only says so. */
@@ -775,40 +697,24 @@ export class Buddy {
     this.voice.stop();
     this.hideBubble();
     this.setState("listening");
-    const listening: Listening = { micReadyAt: null, micFailed: false, language: this.language };
-    this.listening = listening;
-    const isCurrentListening = () => this.listening === listening && this.state === "listening";
-    this.windowsDuringListen = this.ports.windows.list().catch(() => []);
-    // The start cue sounds when the microphone records, so the teacher does not speak into a closed microphone.
-    this.ports.recorder.start({
-      ready: () => {
-        if (!isCurrentListening() || listening.micReadyAt !== null) return;
-        listening.micReadyAt = this.ports.clock.now();
-        this.ports.view.playCue("start");
-      },
-      failed: () => {
-        if (!isCurrentListening()) return;
-        listening.micFailed = true;
-        this.stopListening();
-      },
+    this.listening = this.newListening();
+    this.listening.start();
+  }
+
+  private newListening(): Listening {
+    const listening: Listening = new Listening(this.ports, this.language, {
+      active: () => this.listening === listening && this.state === "listening",
+      // The start cue sounds when the microphone records, so the teacher does not speak into a closed microphone.
+      ready: () => this.ports.view.playCue("start"),
+      over: () => this.stopListening(),
     });
-    this.listenLimitTimer = this.ports.clock.setTimeout(() => {
-      this.listenLimitTimer = null;
-      if (!isCurrentListening()) return;
-      // After the whole limit the microphone still did not open: it hangs.
-      if (listening.micReadyAt === null) listening.micFailed = true;
-      this.stopListening();
-    }, MAX_LISTEN_MS);
+    return listening;
   }
 
   private stopListening() {
-    if (this.listenLimitTimer !== null) this.ports.clock.clearTimeout(this.listenLimitTimer);
-    this.listenLimitTimer = null;
-    const readyAt = this.listening.micReadyAt;
-    this.listenMs = readyAt === null ? 0 : this.ports.clock.now() - readyAt;
-    this.ports.recorder.stop();
+    this.listening.stop();
     // No start cue sounded before the microphone opened, so no stop cue either.
-    if (readyAt !== null) this.ports.view.playCue("stop");
+    if (this.listening.micReadyAt !== null) this.ports.view.playCue("stop");
     this.setState("processing");
   }
 

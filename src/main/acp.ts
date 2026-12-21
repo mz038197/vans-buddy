@@ -36,6 +36,10 @@ export interface AcpAgentOptions {
   onPermission?: PermissionHandler;
   /** Called with the id of each new session (a new 對話): at start() and at newConversation(). */
   onSession?: (sessionId: string) => void;
+  /** Claude Code sent a tool call. `by`: the tool call of the subagent that did it. Maybe the tool never runs. */
+  onToolCall?: (id: string, by?: string) => void;
+  /** A tool call is over. `ok` false: it failed, or it did not run. */
+  onToolEnd?: (id: string, ok: boolean) => void;
 }
 
 /** JSON-RPC error code of ACP authRequired. */
@@ -58,8 +62,8 @@ export function lastLineIn(text: string, language: BuddyLanguage): string {
   return inLanguage.at(-1) ?? "";
 }
 
-/** One running prompt. `text`: what the model wrote since the last tool call. `language`: the 夥伴語言 of the 指令. */
-interface Turn { text: string; progress: AgentProgress; language: BuddyLanguage }
+/** One running prompt. `steps`: the title of each step by its toolCallId. `text`: what the model wrote since the last tool call. `language`: the 夥伴語言 of the 指令. */
+interface Turn { text: string; progress: AgentProgress; language: BuddyLanguage; steps: Map<string, string> }
 
 export class AcpAgent implements AgentPort {
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -111,7 +115,7 @@ export class AcpAgent implements AgentPort {
    */
   async prompt(text: string, progress: AgentProgress, language: BuddyLanguage = DEFAULT_LANGUAGE): Promise<string> {
     if (!this.sessionId) throw new Error(TEXT.claudeCodeNotReady);
-    const turn: Turn = { text: "", progress, language };
+    const turn: Turn = { text: "", progress, language, steps: new Map() };
     this.turn = turn;
     try {
       const note = this.opts.promptContext?.(text, language);
@@ -188,12 +192,23 @@ export class AcpAgent implements AgentPort {
     if (!turn || params.sessionId !== this.sessionId) return;
     const u = params.update;
     if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") turn.text += u.content.text;
+    // The adapter also makes tool calls of its own, for example for a compaction. Those never are "pending".
+    if (u.sessionUpdate === "tool_call" && u.status === "pending") this.opts.onToolCall?.(u.toolCallId, u._meta?.claudeCode?.parentToolUseId);
+    if (u.sessionUpdate === "tool_call_update" && (u.status === "completed" || u.status === "failed")) this.opts.onToolEnd?.(u.toolCallId, u.status === "completed");
     if (u.sessionUpdate === "tool_call") {
       const narration = lastLineIn(turn.text, turn.language);
       turn.text = "";
       if (narration) turn.progress.onNarration(narration);
       const toolName: string = u._meta?.claudeCode?.toolName ?? u.title ?? "";
-      if (!HIDDEN_TOOLS.has(toolName)) turn.progress.onStep({ title: String(u.title ?? toolName) });
+      if (!HIDDEN_TOOLS.has(toolName)) {
+        const title = String(u.title ?? toolName);
+        turn.steps.set(u.toolCallId, title);
+        turn.progress.onStep({ title });
+      }
+    }
+    if (u.sessionUpdate === "tool_call_update" && u.status === "failed") {
+      const title = turn.steps.get(u.toolCallId);
+      if (title !== undefined) turn.progress.onStepFailed?.({ title });
     }
   }
 
