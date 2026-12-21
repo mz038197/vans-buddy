@@ -259,13 +259,13 @@ export class CallQuestions<Source> {
     this.pose(NOT_CLEAR, source);
   }
 
-  /** The same rule as in the old version (ADR 0007): the word list reads the answer only when the model fails. */
+  /** The model reads the answer. When it fails, the answer is not clear: the 夥伴 asks again and never guesses with the word list (VC-334). */
   private async judge(question: string, words: string): Promise<Verdict> {
     try {
       return await this.ports.answerJudge.judge(question, words);
     } catch (err) {
       this.ports.log?.(`answer judge failed: ${err instanceof Error ? err.message : String(err)}`);
-      return classifyAnswer(words);
+      return "unclear";
     }
   }
 

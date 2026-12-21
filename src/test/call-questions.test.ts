@@ -453,19 +453,50 @@ test("權限開關的確認點：沒有派工不會通過；有派工時由 rout
   }
 });
 
-test("權限開關的確認點：模型說不清楚時再問一次；模型失敗時才用詞表", async () => {
-  const script = [...PERMISSION_READ, ...says(11_500, "嗯，我想想", "b")];
-  for (const opts of [{ verdict: "unclear" as const }, { failJudge: "router 回應 500" }]) {
-    const t = await atWork(script, opts);
-    const asked = t.askPermission();
-    await t.pass(11_000);
-    assert.equal(asked.option, undefined);
-    assert.equal(t.call.said.at(-1)!.text, `問題：我沒聽清楚。關於「把舊報告刪掉」：${PERMISSION}`);
-  }
-  const t = await atWork([...PERMISSION_READ, ...says(11_500, "可以", "b")], { failJudge: "router 回應 500" });
+test("權限開關的確認點：模型說不清楚時再問一次", async () => {
+  const t = await atWork([...PERMISSION_READ, ...says(11_500, "嗯，我想想", "b")], { verdict: "unclear" });
   const asked = t.askPermission();
   await t.pass(11_000);
+  assert.equal(asked.option, undefined);
+  assert.equal(t.call.said.at(-1)!.text, `問題：我沒聽清楚。關於「把舊報告刪掉」：${PERMISSION}`);
+});
+
+test("權限開關的確認點：模型失敗時不用詞表猜，同意和不同意都再問一次", async () => {
+  for (const words of ["嗯，我想想", "好險還沒刪", "可以", "不要"]) {
+    const t = await atWork([...PERMISSION_READ, ...says(11_500, words, "b")], { failJudge: "router 回應 500" });
+    const asked = t.askPermission();
+    await t.pass(11_000);
+    assert.equal(asked.option, undefined, words);
+    assert.equal(t.call.said.at(-1)!.text, `問題：我沒聽清楚。關於「把舊報告刪掉」：${PERMISSION}`, words);
+    assert.match(t.logLines.join("\n"), /answer judge failed: router 回應 500/);
+  }
+});
+
+test("權限開關的確認點：模型失敗後再問，模型好了以後的「可以」有效", async () => {
+  const t = await atWork([...PERMISSION_READ, ...says(11_500, "可以", "b"), ...frontSays(15_000, `我沒聽清楚。關於把舊報告刪掉，${PERMISSION}`), ...says(22_500, "可以", "c")]);
+  let fail = true;
+  t.ports.answerJudge.judge = async () => {
+    if (fail) throw new Error("router 回應 500");
+    return "agree";
+  };
+  const asked = t.askPermission();
+  await t.pass(11_000);
+  assert.equal(asked.option, undefined);
+  fail = false;
+  await t.pass(11_000);
   assert.equal(asked.option, "yes");
+});
+
+test("權限開關的確認點：前面那句的模型失敗了，以後也不算同意", async () => {
+  const t = await atWork([...says(5500, "好險還沒刪", "b"), ...PERMISSION_READ, ...says(11_500, "好", "c")]);
+  t.ports.answerJudge.judge = async (_q, answer) => {
+    if (answer === "好險還沒刪") throw new Error("router 回應 500");
+    return "agree";
+  };
+  const asked = t.askPermission();
+  await t.pass(11_000);
+  assert.equal(asked.option, undefined);
+  assert.equal(t.call.said.filter((s) => s.text.startsWith("問題：我沒聽清楚")).length, 2);
 });
 
 test("模型還在判斷「好」時，老師又說「不要」：以後面的為準", async () => {
