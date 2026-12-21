@@ -15,6 +15,7 @@ const FILL = "mcp__claude-in-chrome__form_input";
 const SUBMIT = "mcp__claude-in-chrome__computer";
 const CLICK = "mcp__agent-desktop__desktop_click";
 const FIND = "mcp__vans__find_files";
+const ASK = "mcp__vans__ask_teacher";
 
 /** The 新版 in a 通話. The teacher gives one 指令, and the fake Claude Code does `batches` for it. */
 async function atWork(t: TestContext, batches: FakeStep[][], { answerLimitS = 600, gateGone = false, saysStop = false } = {}) {
@@ -114,6 +115,28 @@ test("subagent 的步驟不等叫它的那一步；它裡面失敗的步驟，�
   await w.go();
   await w.over();
   assert.deepEqual(w.ran(), ["Agent", FILL, FIND, "Read"]);
+});
+
+test("同一批問老師以後的步驟都不做，大腦先讀老師的回答；前面的步驟和下一批照做", async (t) => {
+  const w = await atWork(t, [[{ tool: FIND }, { tool: ASK }, { tool: SUBMIT }, { tool: FIND }], [{ tool: SUBMIT }]]);
+  await w.go();
+  await w.over();
+  assert.deepEqual(w.ran(), [FIND, ASK, SUBMIT]);
+});
+
+test("老師還沒回答時，同時送出的後一步也不做", async (t) => {
+  const w = await atWork(t, [[{ tool: ASK, ms: 300 }, { tool: SUBMIT, together: true }]]);
+  await w.go();
+  await w.over();
+  assert.deepEqual(w.ran(), [ASK]);
+});
+
+test("subagent 問老師：擋它自己後面的步驟，不擋外面的步驟", async (t) => {
+  const inside: FakeStep[][] = [[{ tool: ASK }, { tool: SUBMIT }], [{ tool: FIND }]];
+  const w = await atWork(t, [[{ tool: "Agent", inside }, { tool: "Read" }]]);
+  await w.go();
+  await w.over();
+  assert.deepEqual(w.ran(), ["Agent", ASK, FIND, "Read"]);
 });
 
 test("聽寫時：不用畫面的步驟照做，用畫面的步驟等；貼上以後才繼續", async (t) => {
