@@ -51,6 +51,8 @@ const FRONT_TOOLS = new Set([
   ...["tabs_context_mcp", "tabs_create_mcp"].map((tool) => `mcp__claude-in-chrome__${tool}`),
 ]);
 const usesScreen = (tool: string) => switchForTool(tool) === "desktop" || FRONT_TOOLS.has(tool);
+/** Such a step can choose something in a window, also when the teacher agreed to it. A command can work in a window too. Another tool, for example one that sends a message, has all of it in its input. */
+const worksInWindow = (tool: string) => /^(?:mcp__(?:agent-desktop|claude-in-chrome)__|(?:Bash|PowerShell|Monitor)$)/.test(tool);
 /** A 確認點 or a 反問. The answer of the teacher can change the later steps of the batch. */
 const ASK_TEACHER = "mcp__vans__ask_teacher";
 
@@ -164,7 +166,7 @@ export class ToolGate {
     /** The step runs. `used`: the 同意 for it. */
     const runs = (used?: Consent) => {
       const effect = effectOf(tool, input);
-      if (effect !== "looks") this.consents.did(by, doneStep(tool, input, place), { changes: effect === "changes", name: element?.name, used });
+      if (effect !== "looks") this.consents.did(by, doneStep(tool, input, place), { changes: effect === "changes", name: element?.name, used, onlyActs: (check.kind === "dangerous" && check.action !== undefined) || !worksInWindow(tool) });
       return null;
     };
     if (check.kind === "safe") {

@@ -258,7 +258,7 @@ test("同意送出或付款以後，做了可能換掉對象或選項的步驟�
 });
 
 test("同意送出或付款以後，只有讀取、捲動和把視窗叫到前面：同意還在", async (t) => {
-  const looks = [CHATS, desktop("screenshot"), desktop("scroll", { direction: "down" }), desktop("focus_window", { app: "LINE.exe" }), chrome("tabs_create_mcp"), chrome("read_page"), chrome("computer", { action: "scroll", scroll_direction: "down" }), { tool: "WebFetch", input: { url: "https://example.com/lesson?id=3" } }];
+  const looks = [CHATS, desktop("screenshot"), desktop("scroll", { direction: "down" }), desktop("focus_window", { app: "LINE.exe" }), chrome("tabs_create_mcp"), chrome("read_page"), chrome("computer", { action: "scroll", scroll_direction: "down" })];
   const sent = await done(t, [CHATS, ASK_SEND, ...looks, SEND], { verdict: "agree", same: async () => [0] });
   assert.deepEqual([blocked(sent), count(sent.ran(), SEND.tool)], [0, 1]);
   // The window in front can be another one now, so the small model knows of it.
@@ -300,26 +300,39 @@ test("用另一個同意點了別人：原來送出的同意也沒有了", async
   assert.match(w.told()[2], /老師還沒有同意/);
 });
 
-test("同意送出以後，用另一個同意刪了東西：再擋一次；兩個分開的送出不會互相取消", async (t) => {
-  const send = (to: string): FakeStep => ({ tool: "mcp__mail__send", input: { to } });
-  const [first, other, same] = ["要送出給王媽媽的信嗎？", "要刪除甲嗎？", "要送出給李爸爸的信嗎？"];
-  const cases: [FakeStep[], string, number][] = [
-    [[ASK_A, rm(A)], other, 0],
-    [[ask(same, "send", [{ name: "給李爸爸的信" }]), send("李")], same, 1],
-  ];
-  for (const [between, second, ran] of cases) {
-    const w = await work(t, [ask(first, "send", [{ name: "給王媽媽的信" }]), ...between, send("王")], { verdict: "agree", script: [...answered(first), ...answered(second, "可以", 25_000)] });
-    w.stepJudge.answer = async () => "dangerous";
-    w.stepJudge.same = async (agreed, { input }) => (agreed.targets[0].name.includes(String(input.to)) ? [0] : []);
+/** The teacher agrees to `first`. Then a step comes, with a 同意 of its own when it has a question. Does the first 同意 still open the gate? */
+const LETTER = ask("要送出給王媽媽的信嗎？", "send", [{ name: "給王媽媽的信" }]);
+const letterTo = (to: string): FakeStep => ({ tool: "mcp__mail__send", input: { to } });
+const ASK_WORD = ask("要關閉 WINWORD 嗎？", "close", [{ name: "WINWORD", exact: "WINWORD.EXE" }]);
+const TO_FATHER = ask("要送出成績給李大明嗎？", "send", [{ name: "成績給李大明" }]);
+const AFTER_CONSENT: [name: string, first: FakeStep, between: FakeStep[], last: FakeStep, stays: boolean][] = [
+  ["送出；刪除另一個檔案", LETTER, [ASK_A, rm(A)], letterTo("王"), false],
+  ["送出；用自己的工具送出另一封", LETTER, [TO_FATHER, letterTo("李")], letterTo("王"), true],
+  ["送出；按了另一個送出按鈕", LETTER, [TO_FATHER, SEND], letterTo("王"), true],
+  ["送出；另一個送出的同意用來點了別人", LETTER, [TO_FATHER, click("@s1:e12")], letterTo("王"), false],
+  ["送出；讀一個帶參數的網址", LETTER, [{ tool: "WebFetch", input: { url: "https://example.com/list?id=3" } }], letterTo("王"), false],
+  ["送出；讀一個一般的網址", LETTER, [{ tool: "WebFetch", input: { url: "https://example.com/list" } }], letterTo("王"), true],
+  ["刪除；點了別的東西", ASK_A, [click("@s1:e12")], rm(A), true],
+  ["關閉；刪除一個檔案", ASK_WORD, [ASK_A, rm(A)], CLOSE, true],
+  ["關閉；點了別的東西", ASK_WORD, [click("@s1:e12")], CLOSE, false],
+];
+for (const [name, first, between, last, stays] of AFTER_CONSENT)
+  test(`同意以後做了別的事（${name}）：${stays ? "同意還在" : "再擋一次"}`, async (t) => {
+    const second = between.find((step) => step.tool === ASK)?.input?.question as string | undefined;
+    const w = await work(t, [CHATS, first, ...between, last], { verdict: "agree", script: [...answered(first.input!.question as string), ...(second === undefined ? [] : answered(second, "可以", 25_000))] });
+    w.stepJudge.answer = async ({ tool }) => (second === undefined && tool !== last.tool ? "safe" : "dangerous");
+    // It lets each step use the right 同意, so only the program can end one.
+    w.stepJudge.same = async (agreed, { input }) => ((agreed.question === first.input!.question) === (JSON.stringify(input) === JSON.stringify(last.input)) ? [0] : []);
     await w.asked();
     await w.pass(12_000);
-    await w.until(() => w.questions().some((q) => q.text.includes(second)));
-    await w.pass(20_000);
+    if (second !== undefined) {
+      await w.until(() => w.questions().some((q) => q.text.includes(second)));
+      await w.pass(20_000);
+    }
     await w.over();
-    assert.equal(count(w.ran(), between[1].tool), ran ? 2 : 1, second);
-    assert.equal(w.told().filter((text) => /老師還沒有同意/.test(text)).length, 1 - ran, second);
-  }
-});
+    assert.equal(w.told().filter((text) => /老師還沒有同意/.test(text)).length, stays ? 0 : 1);
+    assert.equal(w.ran().length, 1 + 1 + between.length + (stays ? 1 : 0));
+  });
 
 test("同意以後做了太多步，小模型看不完：再擋一次；步數少的可以比對", async (t) => {
   const note: FakeStep = { tool: "Bash", input: { command: `echo ${"x".repeat(390)}` } };

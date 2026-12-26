@@ -27,7 +27,7 @@ const onlyMoves = (keys: string) => {
 const ACTING_ADDRESS = new RegExp(
   "delete|remove|destroy|trash|erase|purge|clear|empty|drop|discard|archive|subscribe|confirm|check-?out|purchase|pay|buy|order|cart|\\bbook(?:ing)?s?\\b|reserv|donat|" +
     "send|submit|post|publish|share|tweet|reply|invite|approve|accept|reject|agree|vote|sign-?out|log-?o(?:ut|ff)|cancel|close|deactivate|disable|reset|revoke|transfer|refund|" +
-    "withdraw|deposit|redeem|renew|upgrade|activate|enable|install|follow|\\badd|\\bapply|\\blike\\b|\\bbid\\b|create|update|save|upload|enroll|register|join|leave|execute|刪|移除|清空|付款|結帳|購買|訂購|下單|送出|發布|發佈|確認|取消|登出",
+    "withdraw|deposit|redeem|renew|upgrade|activate|enable|install|follow|unlike|(?:\\b|_)(?:add(?!ress)|apply|(?:like|bid)(?:\\b|_))|create|update|save|upload|enroll|register|join|leave|execute|刪|移除|清空|付款|結帳|購買|訂購|下單|送出|發布|發佈|確認|取消|登出|報名|申請|加入|追蹤|按讚",
   "i",
 );
 const SEARCH_PAGES: [host: RegExp, path: string][] = [
@@ -126,8 +126,6 @@ const FRONTS = new Set([
  * A step that is on no list here changes something, also a safe one: an arrow key can choose another line.
  */
 export function effectOf(tool: string, input: StepInput): "looks" | "front" | "changes" {
-  // It gets the page outside the browser, so also an address that the small model had to read changes nothing in a window.
-  if (tool === "WebFetch") return "looks";
   if (checkStep(tool, input).kind !== "safe") return "changes";
   if (LOOKS.has(tool) || (tool === "mcp__claude-in-chrome__computer" && CHROME_LOOKS.has(text(input.action)))) return "looks";
   return FRONTS.has(tool) ? "front" : "changes";

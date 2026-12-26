@@ -32,12 +32,17 @@ export class Consents {
    * teacher must hear it again. These 同意 stay:
    * - 刪除: a file that the teacher wants to delete is still the same file.
    * - One for several targets, when the step chooses one of them. `name`: the name of the element.
-   * - `used`, the 同意 for this step itself, with its other targets. And one for the same action, for example another message. But
-   *   「other」 can be any step, also one that chooses another recipient.
+   * - `used`, the 同意 for this step itself, with its other targets.
+   * - When the step has a 同意 of its own: 關閉, and one for the same action when the step only does that action, for example another
+   *   message (`onlyActs`). But 「other」 can be any step, also one that chooses another recipient.
    */
-  did(by: string, done: DoneStep, { changes, name, used }: { changes: boolean; name?: string; used?: Consent }): void {
-    const sameAction = ({ agreed }: Consent) => used !== undefined && used.agreed.action !== "other" && used.agreed.action === agreed.action;
-    this.open = this.open.filter((one) => one.by !== by || !changes || one === used || sameAction(one) || one.agreed.action === "delete" || (one.several && chooses(one.agreed, done, name)));
+  did(by: string, done: DoneStep, { changes, name, used, onlyActs }: { changes: boolean; name?: string; used?: Consent; onlyActs?: boolean }): void {
+    const stays = (one: Consent) => {
+      const { action } = one.agreed;
+      if (one === used || action === "delete" || (one.several && chooses(one.agreed, done, name))) return true;
+      return used !== undefined && used.agreed.action !== "other" && (action === "close" || (onlyActs === true && action === used.agreed.action));
+    };
+    this.open = this.open.filter((one) => one.by !== by || !changes || stays(one));
     for (const one of this.open) if (one.by === by) one.since.push(done);
   }
 
