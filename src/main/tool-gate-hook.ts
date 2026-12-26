@@ -1,5 +1,6 @@
 // The way from Claude Code to the 工具關卡 in the 夥伴核心 (src/core/tool-gate.ts): Claude Code sends each step to this local
 // server with its HTTP hooks and waits for the answer. Tested with the real Claude Code and Chrome in VC-337.
+import { existsSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { randomBytes } from "node:crypto";
@@ -9,11 +10,12 @@ import type { AcpAgentOptions } from "./acp";
 
 /** Claude Code waits this long for an answer, in seconds. Then the step does not run. */
 const ANSWER_LIMIT_S = 600;
-/** It does many steps in one tool call, so the 工具關卡 cannot see them. */
-const BATCH_TOOL = "mcp__claude-in-chrome__browser_batch";
+/** They do many steps in one tool call, so the 工具關卡 cannot see them. */
+const BATCH_TOOLS = ["mcp__claude-in-chrome__browser_batch", "mcp__agent-desktop__desktop_batch"];
+const ASK_TEACHER = "mcp__vans__ask_teacher";
 
 /** The fields of the hook input that the 夥伴 reads. `agent_id`: only in a subagent. */
-interface HookInput { hook_event_name?: unknown; tool_use_id?: unknown; tool_name?: unknown; agent_id?: string; tool_calls?: { tool_use_id: string }[] }
+interface HookInput { hook_event_name?: unknown; tool_use_id?: unknown; tool_name?: unknown; agent_id?: string; tool_input?: Record<string, unknown>; tool_response?: unknown; tool_calls?: { tool_use_id: string }[] }
 
 export class ToolGateHook {
   private server: http.Server | null = null;
@@ -49,7 +51,7 @@ export class ToolGateHook {
         onFailure: "block",
       };
       const events = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PostToolBatch"];
-      return { disallowedTools: [BATCH_TOOL], settings: { hooks: Object.fromEntries(events.map((event) => [event, [{ hooks: [hook] }]])) } };
+      return { disallowedTools: BATCH_TOOLS, settings: { hooks: Object.fromEntries(events.map((event) => [event, [{ hooks: [hook] }]])) } };
     },
     onToolCall: (id, by) => this.gate().seen(id, by),
     onToolEnd: (id, ok) => this.gate().ended(id, ok),
@@ -69,7 +71,7 @@ export class ToolGateHook {
     }
   }
 
-  private async answer({ hook_event_name: event, tool_use_id: id, tool_name: tool, agent_id: by, tool_calls: calls }: HookInput): Promise<object> {
+  private async answer({ hook_event_name: event, tool_use_id: id, tool_name: tool, agent_id: by, tool_input: input = {}, tool_response: response, tool_calls: calls }: HookInput): Promise<object> {
     const gate = this.gate();
     if (event === "PostToolBatch") {
       gate.batchOver((calls ?? []).map((call) => call.tool_use_id), by);
@@ -77,12 +79,15 @@ export class ToolGateHook {
     }
     if (typeof id !== "string" || typeof tool !== "string") throw new Error("not a step");
     if (event === "PostToolUse" || event === "PostToolUseFailure") {
+      // First the names: the next step can wait for this one.
+      if (event === "PostToolUse") gate.learn(tool, by, input, response);
       gate.ended(id, event === "PostToolUse");
       return {};
     }
     if (event !== "PreToolUse") throw new Error("not an event of the gate");
-    const blocked = await gate.mayRun(id, tool, by);
-    // No "allow" here: that would also skip the 權限開關.
-    return blocked === null ? {} : { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: blocked } };
+    const blocked = await gate.mayRun(id, tool, by, input, tool === "Write" && existsSync(String(input.file_path)));
+    if (blocked !== null) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: blocked } };
+    // No "allow" here: that would also skip the 權限開關. The 夥伴 must know who asks, and only the hook knows it (VC-650).
+    return tool === ASK_TEACHER ? { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { ...input, asker: by ?? "" } } } : {};
   }
 }

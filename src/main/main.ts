@@ -28,6 +28,7 @@ import { loggedTranscriber, RouterTranscriber } from "./transcriber";
 import { RouterTranslator } from "./translator";
 import { RouterAnswerJudge } from "./answer-judge";
 import { RouterDispatchReader } from "./dispatch-reader";
+import { RouterStepJudge } from "./step-judge";
 import { ToolGateHook } from "./tool-gate-hook";
 import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog } from "./log";
@@ -150,6 +151,7 @@ function start() {
     call: wireCalls({ apiKey: () => apiKeys.get(), clock, log, voice: settings.callVoice }),
     dispatchReader: new RouterDispatchReader({ apiKey: () => apiKeys.get() }),
     slides,
+    stepJudge: new RouterStepJudge({ apiKey: () => apiKeys.get() }),
   };
   const buddy = createBuddy(newVersion, ports);
   wireWakeKey(ROOT, buddy, settings);

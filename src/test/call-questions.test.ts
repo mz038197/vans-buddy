@@ -60,14 +60,15 @@ async function atWork(script: TimedEvent[], opts: Fakes = {}) {
 
 // ---- 問和回答 ----
 
-test("前台念問題，先說是哪個指令，對話框也顯示；大腦收到老師的原話，一字不改", async () => {
+test("前台念問題，先說是哪個指令，對話框也顯示；router 的小模型讀老師的原話，一字不改，大腦收到同意", async () => {
   const t = await atWork([...READ, ...says(9000, "好啊，就刪了吧", "b")]);
   const asked = t.ask();
   await flush();
   assert.deepEqual(t.call.said, [{ text: ASKED, delegation: "a" }]);
   assert.equal(t.view.bubble, `通話中 0:04｜關於「把舊報告刪掉」：${QUESTION}`);
   await t.pass(8500);
-  assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "好啊，就刪了吧" });
+  assert.deepEqual(asked.answer, { kind: "agree" });
+  assert.deepEqual(t.judgeCalls, [{ question: QUESTION, answer: "好啊，就刪了吧" }]);
   assert.equal(t.reader.got.at(-1)!.question, QUESTION);
   assert.deepEqual(t.call.said.slice(1), [{ text: "", delegation: "b" }]);
   assert.deepEqual(t.agent.prompts, ["把舊報告刪掉"]);
@@ -89,7 +90,7 @@ test("事件順序亂掉時，也收到一樣的回答", async () => {
     const t = await atWork(inAnyOrder([...READ, ...says(9000, "好啊，就刪了吧", "b")], seed));
     const asked = t.ask();
     await t.pass(9500);
-    assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "好啊，就刪了吧" }, `seed ${seed}`);
+    assert.deepEqual(asked.answer, { kind: "agree" }, `seed ${seed}`);
   }
 });
 
@@ -112,7 +113,7 @@ test("說完回答馬上掛斷，回答還是有效", async () => {
   t.buddy.click();
   reply({ kind: "answer" });
   await flush();
-  assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "好啊，就刪了吧" });
+  assert.deepEqual(asked.answer, { kind: "agree" });
 });
 
 // ---- 沒有派工 ----
@@ -133,7 +134,7 @@ test("前台說了「好」但是沒有派工：確認點還在等，前台再�
   assert.equal(asked.answer, undefined);
   assert.deepEqual(t.call.said.slice(1), [{ text: NO_ANSWER, delegation: "a" }]);
   await t.pass(9500);
-  assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "可以" });
+  assert.deepEqual(asked.answer, { kind: "agree" });
 });
 
 test("前台只念了問題，或是說的話屬於一個派工：不再問一次", async () => {
@@ -193,7 +194,7 @@ test("前台用別的話念問題：再問一次後，才收下回答", async ()
   assert.equal(asked.answer, undefined);
   assert.deepEqual(t.call.said.at(-1), { text: NOT_CLEAR, delegation: "b" });
   await t.pass(9000);
-  assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "可以" });
+  assert.deepEqual(asked.answer, { kind: "agree" });
 });
 
 test("先說「不要」又說「好了」，而且只有一個派工：不清楚，再問一次", async () => {
@@ -206,13 +207,13 @@ test("先說「不要」又說「好了」，而且只有一個派工：不清�
 
 // ---- 回答以前說的話 (VC-334) ----
 
-test("念完問題後先說條件，停一下才說「好」，只有一個派工：大腦收到「好」，也收到前面的每一句", async () => {
+test("念完問題後先說條件，停一下才說「好」，只有一個派工：確認點再問一次；反問時，大腦也收到前面的每一句", async () => {
   for (const first of ["只刪第一份", "先等一下"]) {
     const t = await atWork([...READ, ...teacherSays(9000, [first]), ...says(9900 + first.length * 150, "好", "b")]);
     const asked = t.ask();
     await t.pass(9500);
-    assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "好", before: [first] });
-    assert.match(answerForAgent(asked.answer!), new RegExp(`「好」.*「${first}」`));
+    assert.equal(asked.answer, undefined, first);
+    assert.equal(t.call.said.at(-1)!.text, NOT_CLEAR);
   }
   const back = await atWork([...frontSays(5000, "關於把舊報告刪掉，要關哪一個？"), ...teacherSays(8000, ["不是現在這個"]), ...says(10_000, "左邊那個", "b")]);
   const asked = back.ask("要關哪一個？", "ask_back");
@@ -221,14 +222,17 @@ test("念完問題後先說條件，停一下才說「好」，只有一個派�
   assert.match(answerForAgent(asked.answer!), /「左邊那個」.*「不是現在這個」/);
 });
 
-test("條件和「好」之間隔了很久，中間還有別的指令：大腦還是收到條件，但是不收到那個指令", async () => {
-  const t = await atWork([...READ, ...teacherSays(9000, ["只刪第一份"]), ...says(11_500, "把音量調小", "b"), ...teacherSays(16_000, ["我們看課本"]), ...says(26_000, "好", "c")]);
-  const asked = t.ask();
-  await t.pass(25_000);
-  assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "好", before: ["只刪第一份", "我們看課本"] });
+test("條件和「好」之間隔了很久，中間還有別的指令：確認點再問一次；反問時，大腦還是收到條件，但是不收到那個指令", async () => {
+  for (const kind of ["confirm", "ask_back"] as const) {
+    const t = await atWork([...READ, ...teacherSays(9000, ["只刪第一份"]), ...says(11_500, "把音量調小", "b"), ...teacherSays(16_000, ["我們看課本"]), ...says(26_000, "好", "c")]);
+    const asked = t.ask(QUESTION, kind);
+    await t.pass(25_000);
+    assert.deepEqual(asked.answer, kind === "confirm" ? undefined : { kind: "reply", text: "好", before: ["只刪第一份", "我們看課本"] });
+    if (kind === "confirm") assert.equal(t.call.said.at(-1)!.text, NOT_CLEAR);
+  }
 });
 
-test("講課的話沒有派工：不會變成回答，大腦知道那些話不算同意", async () => {
+test("講課的話沒有派工：不會變成回答；反問時，大腦知道那些話不算同意", async () => {
   const lecture = [...teacherSays(9000, ["可以送出答案了"]), ...teacherSays(12_000, ["好很棒"])];
   const none = await atWork([...READ, ...lecture]);
   const waits = none.ask();
@@ -237,11 +241,16 @@ test("講課的話沒有派工：不會變成回答，大腦知道那些話不�
   const t = await atWork([...READ, ...lecture, ...says(14_500, "嗯我想想", "b")]);
   const asked = t.ask();
   await t.pass(14_000);
-  assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "嗯我想想", before: ["可以送出答案了", "好很棒"] });
-  assert.match(answerForAgent(asked.answer!), /不能當作同意/);
+  assert.equal(asked.answer, undefined);
+  assert.equal(t.call.said.at(-1)!.text, NOT_CLEAR);
+  const back = await atWork([...READ, ...lecture, ...says(14_500, "嗯我想想", "b")]);
+  const reply = back.ask(QUESTION, "ask_back");
+  await back.pass(14_000);
+  assert.deepEqual(reply.answer, { kind: "reply", text: "嗯我想想", before: ["可以送出答案了", "好很棒"] });
+  assert.match(answerForAgent(reply.answer!), /不能當作同意/);
 });
 
-test("大腦的問題：講課一直有「不要」時，再問 3 次以後把全部的話交給大腦", async () => {
+test("大腦的確認點：講課一直有「不要」時，再問 3 次以後不再問，也不會通過", async () => {
   const round = (s: number) => [...teacherSays(s * 1000, ["不要講話"]), ...says(s * 1000 + 2000, "好", `w${s}`), ...frontSays(s * 1000 + 6000, `我沒聽清楚。關於把舊報告刪掉，${QUESTION}`)];
   const t = await atWork([...READ, ...[9, 24, 39, 54].flatMap(round)]);
   const asked = t.ask();
@@ -249,7 +258,8 @@ test("大腦的問題：講課一直有「不要」時，再問 3 次以後把�
   assert.equal(asked.answer, undefined);
   await t.pass(7000);
   assert.equal(t.call.said.filter((s) => s.text === NOT_CLEAR).length, 3);
-  assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "好", before: ["不要講話"] });
+  assert.equal(asked.answer, undefined);
+  assert.match(t.view.bubble!, /要刪除舊報告嗎/);
 });
 
 // ---- 條件不會不見 (VC-334) ----
@@ -287,15 +297,16 @@ test("小模型讀不到條件，再念完以前就說「好」：條件還在",
   slowly(t, 100, ["只刪第一份"]);
   const asked = t.ask();
   await t.pass(13_000);
-  assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "好", before: ["只刪第一份"] });
+  assert.equal(asked.answer, undefined);
+  assert.equal(t.call.said.at(-1)!.text, NOT_CLEAR);
 });
 
-test("問題還在念時說的指令：大腦的回答沒有它；權限開關多問一次", async () => {
+test("問題還在念時說的指令：反問的回答沒有它；確認點多問一次", async () => {
   const brain = await atWork([...READ, ...says(6500, "把音量調小", "b"), ...says(11_500, "好", "c")]);
   slowly(brain, 2500);
-  const reply = brain.ask();
+  const reply = brain.ask(QUESTION, "ask_back");
   await brain.pass(13_000);
-  assert.deepEqual(reply.answer, { kind: "confirm_reply", text: "好" });
+  assert.deepEqual(reply.answer, { kind: "reply", text: "好" });
 
   const t = await atWork([...PERMISSION_READ, ...says(8000, "把音量調小", "b"), ...says(12_500, "好", "c"), ...frontSays(19_000, `關於把舊報告刪掉，${PERMISSION}`), ...says(26_000, "好", "d")], { verdict: "agree" });
   slowly(t, 2500);
@@ -344,7 +355,7 @@ test("講課時再問了 3 次以後：老師停一下再清楚地回答，會�
 
 // ---- 清楚的回答一定能通過，條件一定擋得住 (VC-334) ----
 
-/** Both kinds of question, with the words that the 前台 reads. `passed`: the 同意 of the teacher arrived. */
+/** A 確認點 of the 夥伴 and one of the 大腦, with the words that the 前台 reads. `passed`: the 同意 of the teacher arrived. */
 const KINDS = [
   { name: "permission", whole: `關於把舊報告刪掉，${PERMISSION}`, other: "現在不能執行指令，這一次要不要讓我先用一下？" },
   { name: "brain", whole: `關於把舊報告刪掉，${QUESTION}`, other: "那些以前的舊檔案，我現在可以清掉了嗎？" },
@@ -354,7 +365,7 @@ async function askKind(name: "permission" | "brain", script: TimedEvent[]) {
   t.reader.answer = async ({ words }) => (words.startsWith("把") ? { kind: "command", text: words } : { kind: "answer" });
   const permission = name === "permission" ? t.askPermission() : null;
   const brain = name === "brain" ? t.ask() : null;
-  const passed = () => (permission ? permission.option === "yes" : brain!.answer?.kind === "confirm_reply");
+  const passed = () => (permission ? permission.option === "yes" : brain!.answer?.kind === "agree");
   return { ...t, permission, brain, passed };
 }
 
@@ -377,12 +388,11 @@ test("前台用別的話或英文念：老師清楚同意，最晚第二次通�
       }
 });
 
-test("先說講課的話再同意：權限開關再問一次，完整念完以後的同意有效；大腦一次就收到全部的話", async () => {
+test("先說講課的話再同意：再問一次，完整念完以後的同意有效", async () => {
   for (const { name, whole } of KINDS) {
     const t = await askKind(name, [...frontSays(5000, whole), ...teacherSays(11_500, ["同學看這裡"]), ...says(13_500, "同意", "b"), ...frontSays(18_000, `我沒聽清楚。${whole}`), ...says(25_500, "同意", "c")]);
     await t.pass(13_500);
-    if (t.brain) assert.deepEqual(t.brain.answer, { kind: "confirm_reply", text: "同意", before: ["同學看這裡"] });
-    else assert.equal(t.passed(), false);
+    assert.equal(t.passed(), false, name);
     await t.pass(11_000);
     assert.equal(t.passed(), true, name);
   }
@@ -394,8 +404,7 @@ test("條件以後的「好」：沒有完整再念一次，就不會單獨通�
     for (const first of condition) {
       const t = await askKind(name, [...frontSays(5000, whole), ...first, ...says(15_000, "好", "c"), ...frontSays(20_000, other), ...says(27_000, "好", "d")]);
       await t.pass(28_000);
-      if (t.permission) assert.equal(t.permission.option, undefined);
-      else assert.ok(JSON.stringify(t.brain!.answer).includes("只允許讀檔案"));
+      assert.equal(t.passed(), false, name);
     }
 });
 
@@ -407,10 +416,10 @@ test("回音有簡體字，而且問題自己有「不要」：不算老師說�
   const t = await atWork([...echo(5000, "關於把舊報告刪掉，要不要刪除舊報告？", "關於把舊報告删掉，要不要删除舊報告？"), ...says(12_000, "好", "b")]);
   const asked = t.ask("要不要刪除舊報告？");
   await t.pass(12_000);
-  assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "好" });
+  assert.deepEqual(asked.answer, { kind: "agree" });
 });
 
-test("小模型把條件當成指令：權限開關不會因為後面的「好」通過；大腦的問題，說「不要」的會再問", async () => {
+test("小模型把條件當成指令：權限開關和大腦的確認點都不會因為後面的「好」通過", async () => {
   for (const first of ["只允許讀檔案", "不要執行"]) {
     const t = await atWork([...PERMISSION_READ, ...says(11_500, first, "b"), ...says(15_500, "好", "c")], { verdict: "agree" });
     t.reader.answer = async ({ words }) => (words === "好" ? { kind: "answer" } : { kind: "command", text: words });
@@ -426,13 +435,14 @@ test("小模型把條件當成指令：權限開關不會因為後面的「好�
   assert.equal(t.call.said.at(-1)!.text, NOT_CLEAR);
 });
 
-test("大腦的問題用別的話念，前面有一句「不要講話」：再問 3 次以後，大腦收到全部的話", async () => {
+test("大腦的確認點用別的話念，前面有一句「不要講話」：沒有照原文再念完，就不會通過", async () => {
   const other = KINDS[1].other;
   const rounds = [25, 40, 55, 70, 85].flatMap((s) => [...says(s * 1000, "好", `w${s}`), ...frontSays(s * 1000 + 5000, other)]);
   const t = await atWork([...frontSays(5000, other), ...says(12_000, "好", "a1"), ...frontSays(16_000, other), ...teacherSays(19_700, ["不要講話"]), ...rounds]);
   const asked = t.ask();
   await t.pass(90_000);
-  assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "好", before: ["不要講話"] });
+  assert.equal(asked.answer, undefined);
+  assert.match(t.view.bubble!, /要刪除舊報告嗎/);
 });
 
 // ---- 權限開關 ----
@@ -593,12 +603,12 @@ test("兩個問題一個一個問，先到先問", async () => {
   await t.pass(5000);
   assert.deepEqual(t.call.said.map((s) => s.text), [ASKED]);
   await t.pass(3500);
-  assert.deepEqual(first.answer, { kind: "confirm_reply", text: "好啊，就刪了吧" });
+  assert.deepEqual(first.answer, { kind: "agree" });
   assert.equal(second.answer, undefined);
   assert.equal(t.call.said.at(-1)!.text, "問題：關於「把舊報告刪掉」：備份也要刪嗎？");
   assert.match(t.view.bubble!, /備份也要刪嗎/);
   await t.pass(8000);
-  assert.deepEqual(second.answer, { kind: "confirm_reply", text: "不要" });
+  assert.deepEqual(second.answer, { kind: "disagree", reason: "said" });
 });
 
 /** Hang up, and call again `beforeEndMs` before the 10 minutes of a question that was asked just now are over. */
@@ -623,7 +633,7 @@ test("9 分 59 秒還能回答：下一次通話再問一次，原來的 10 分�
   assert.deepEqual(call.said, []);
   assert.equal(asked.answer, undefined); // it is still on its way
   await t.pass(1500);
-  assert.deepEqual(asked.answer, { kind: "confirm_reply", text: "可以" });
+  assert.deepEqual(asked.answer, { kind: "agree" });
 });
 
 test("10 分鐘到：當作不同意，大腦收到沒有回答；第二個問題從問的時候開始算", async () => {
@@ -649,7 +659,7 @@ test("ask_teacher：新版說 10 分鐘，舊版照舊是 60 秒；Claude Code �
   const teacher = { askTeacher: async (): Promise<TeacherAnswer> => ({ kind: "disagree", reason: "timeout" }) };
   const run = async (newVersion?: boolean) => {
     const tool = askTeacherTool(teacher, newVersion);
-    return `${tool.description} ${JSON.stringify(await tool.run({ question: "要送出嗎？", kind: "confirm" }, { signal: new AbortController().signal } as never))}`;
+    return `${tool.description} ${JSON.stringify(await tool.run({ question: "要送出報名表嗎？", kind: "confirm", ...(newVersion && { action: "send", targets: [{ name: "報名表" }] }) }, { signal: new AbortController().signal } as never))}`;
   };
   assert.match(await run(true), /up to 10 minutes.*老師 10 分鐘沒有回答，當作不同意/);
   assert.match(await run(), /up to 60 s.*老師 60 秒沒有回答，當作不同意/);

@@ -158,7 +158,7 @@ test("下次通話先念問題，再念結果；念完的不再念，對話框�
   await t.pass(7500);
   assert.deepEqual(next.said, []); // it read both by itself, and the result is not a lost answer
   await t.pass(3500);
-  assert.deepEqual(t.asked.answer, { kind: "confirm_reply", text: "可以" });
+  assert.deepEqual(t.asked.answer, { kind: "agree" });
   // The answer lets the 指令 in the queue start.
   await t.agent.reply("靜音了。");
   assert.equal(t.agent.prompts.at(-1), "打開小畫家");

@@ -3,7 +3,7 @@ import type { BuddyCore } from "./buddy-core";
 import { CallCommands, reasonOf, type CallCommand } from "./call-commands";
 import { CallDictation } from "./call-dictation";
 import { CallGuard } from "./call-guard";
-import { CallQuestions, type CallQuestion, type PossibleAnswer } from "./call-questions";
+import { CallQuestions, type PossibleAnswer } from "./call-questions";
 import { WaitingReports } from "./call-reports";
 import { CALL_LIMITS, Conversation, READER_LIMITS } from "./conversation";
 import type { Recording } from "./dictation";
@@ -145,7 +145,7 @@ export class CallBuddy implements BuddyCore {
       mustWait: () => this.quiet || this.questions.unread || this.commands.readsAnswer || (this.dispatches?.open ?? false),
       privacyMode: () => this.privacyMode,
     });
-    this.toolGate = new ToolGate(ports.clock, { working: () => this.commands.asking !== null, dictating: () => this.dictating });
+    this.toolGate = new ToolGate(ports.clock, { working: () => this.commands.asking !== null, dictating: () => this.dictating }, ports.stepJudge, ports.log);
     this.dictation = new CallDictation(ports, {
       changed: () => this.dictationChanged(),
       translationFailed: () => this.showDictationNotice(TEXT.translationFailed),
@@ -619,21 +619,26 @@ export class CallBuddy implements BuddyCore {
     return this.commands.history();
   }
 
-  /** The 大腦 asks the teacher. No answer in CALL_ANSWER_LIMIT_MS is 不同意. */
-  askTeacher(question: TeacherQuestion): Promise<TeacherAnswer> {
-    return this.ask(question, "brain");
+  /** The 大腦 asks the teacher. No answer in CALL_ANSWER_LIMIT_MS is 不同意. A 同意 opens the 工具關卡 for what the question told. */
+  async askTeacher(question: TeacherQuestion): Promise<TeacherAnswer> {
+    const command = this.commands.asking;
+    const answer = await this.ask(question);
+    const { asker, step } = question;
+    // Without an asker, nobody knows who may use the 同意.
+    if (answer.kind === "agree" && step && asker !== undefined && command === this.commands.asking) this.toolGate.agreed(asker, question.question, step);
+    return answer;
   }
   /** Claude Code wants a tool that a switched-off 權限開關 covers. Only 同意 allows it, one time. */
   async permissionRequest(ask: PermissionAsk): Promise<string | null> {
-    const answer = await this.ask({ question: permissionQuestion(ask), kind: "confirm", signal: ask.signal }, "judge");
+    const answer = await this.ask({ question: permissionQuestion(ask), kind: "confirm", signal: ask.signal });
     const kind = answer.kind === "agree" ? "allow_once" : "reject_once";
     return ask.options.find((o) => o.kind === kind)?.optionId ?? null;
   }
-  private async ask(question: TeacherQuestion, readBy: CallQuestion<Source>["readBy"]): Promise<TeacherAnswer> {
+  private async ask(question: TeacherQuestion): Promise<TeacherAnswer> {
     const command = this.commands.asking;
     // The teacher stopped the 指令 just now, so nobody needs the answer.
     if (!command) return { kind: "disagree", reason: "cancelled" };
-    return this.questions.ask(question, command.record.text, command.source, readBy);
+    return this.questions.ask(question, command.record.text, command.source);
   }
 
   /** 隱私模式 applies from the next output. The bubble changes at once. */

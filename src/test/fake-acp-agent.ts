@@ -8,6 +8,8 @@ const mode = process.env.FAKE_ACP_MODE ?? "ok";
 const logFile = process.env.FAKE_ACP_LOG;
 const sessions = new Map<string, string[]>();
 interface HttpHook { url: string; headers?: Record<string, string>; timeout: number; onFailure?: string }
+/** The 夥伴 MCP of each session. */
+const vans = new Map<string, { url: string; headers: { name: string; value: string }[] }>();
 /** The HTTP hooks of each session, as the client gave them. */
 const hooks = new Map<string, Record<string, { hooks: HttpHook[] }[]>>();
 let nextSession = 1;
@@ -40,6 +42,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 /** One tool call for a test of the 工具關卡. The test sends the batches as the JSON text of a prompt. */
 export interface FakeStep {
   tool: string;
+  input?: Record<string, unknown>;
+  /** What the tool gives back, as text. */
+  response?: string;
   /** "fails": it runs and gives an error. "refused": the permission is refused after the gate. "invalid": Claude Code refuses it before any hook. "lost": only ACP shows it. */
   how?: "fails" | "refused" | "invalid" | "lost";
   /** How long the tool runs. */
@@ -56,31 +61,42 @@ export interface FakeStep {
  */
 async function runBatches(sessionId: string, batches: FakeStep[][], parent?: string) {
   const agent = parent && { agent_id: `agent-of-${parent}` };
-  /** Returns true when the step must not run. */
-  const hook = async (event: string, input: object) => {
+  const told = (text: string) => logFile && appendFileSync(logFile, JSON.stringify({ told: text }) + "\n");
+  /** Returns true when the step must not run. A hook can change the input, as in Claude Code. */
+  const hook = async (event: string, input: { tool_input?: unknown; [field: string]: unknown }) => {
     for (const { url, headers, timeout, onFailure } of (hooks.get(sessionId)?.[event] ?? []).flatMap((h) => h.hooks)) {
       try {
         const body = JSON.stringify({ session_id: sessionId, hook_event_name: event, ...agent, ...input });
         const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body, signal: AbortSignal.timeout(timeout * 1000) });
         if (!res.ok) throw new Error(String(res.status));
-        const answer = (await res.json()) as { hookSpecificOutput?: { permissionDecision?: string } };
-        if (answer.hookSpecificOutput?.permissionDecision === "deny") return true;
+        const answer = (await res.json()) as { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string; updatedInput?: object } };
+        if (answer.hookSpecificOutput?.updatedInput) input.tool_input = answer.hookSpecificOutput.updatedInput;
+        if (answer.hookSpecificOutput?.permissionDecision === "deny") {
+          told(answer.hookSpecificOutput.permissionDecisionReason ?? "");
+          return true;
+        }
       } catch {
         if (onFailure === "block") return true;
       }
     }
     return false;
   };
-  const run = async ({ id, tool, how, ms = 0, inside }: FakeStep & { id: string }) => {
-    const step = { tool_use_id: id, tool_name: tool };
+  const run = async ({ id, tool, input = {}, response = "ok", how, ms = 0, inside }: FakeStep & { id: string }) => {
+    const step = { tool_use_id: id, tool_name: tool, tool_input: input };
     if (how === "lost") return;
     const over = (status: string): void => void update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: id, status });
     if (how === "invalid" || (await hook("PreToolUse", step)) || how === "refused") return over("failed");
     if (logFile) appendFileSync(logFile, JSON.stringify({ ran: tool }) + "\n");
     if (inside) await runBatches(sessionId, inside, id);
     await new Promise((resolve) => setTimeout(resolve, ms));
-    await hook(how === "fails" ? "PostToolUseFailure" : "PostToolUse", step);
-    over(how === "fails" ? "failed" : "completed");
+    let failed = how === "fails";
+    if (tool === "mcp__vans__ask_teacher" && vans.has(sessionId)) {
+      const answer = await callVans(sessionId, "ask_teacher", step.tool_input);
+      told((response = answer.text));
+      failed = answer.isError;
+    }
+    await hook(failed ? "PostToolUseFailure" : "PostToolUse", failed ? step : { ...step, tool_response: [{ type: "text", text: response }] });
+    over(failed ? "failed" : "completed");
   };
   for (const batch of batches) {
     const steps = batch.map((step) => ({ ...step, id: `toolu_${nextOwnId++}` }));
@@ -94,6 +110,18 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
     await Promise.all(group);
     await hook("PostToolBatch", { tool_calls: steps.map(({ id, tool }) => ({ tool_use_id: id, tool_name: tool })) });
   }
+}
+
+/** Call a tool of the 夥伴 MCP, over its real HTTP. */
+async function callVans(sessionId: string, name: string, args: object): Promise<{ text: string; isError: boolean }> {
+  const { url, headers } = vans.get(sessionId)!;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...Object.fromEntries(headers.map((h) => [h.name, h.value])) },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  });
+  const { result, error } = JSON.parse(/^data: (.*)$/m.exec(await res.text())![1]);
+  return { text: error?.message ?? result.content[0].text, isError: error !== undefined || result.isError === true };
 }
 
 async function handle(msg: { id?: number; method: string; params: any }) {
@@ -110,6 +138,8 @@ async function handle(msg: { id?: number; method: string; params: any }) {
       if (mode === "auth") return send({ id, error: { code: -32000, message: "Authentication required" } });
       const sessionId = `sess-${process.pid}-${nextSession++}`;
       sessions.set(sessionId, []);
+      const server = params.mcpServers?.find((s: { name: string }) => s.name === "vans");
+      if (server) vans.set(sessionId, server);
       hooks.set(sessionId, params._meta?.claudeCode?.options?.settings?.hooks ?? {});
       return send({ id, result: { sessionId, modes: { currentModeId: "auto", availableModes: [] } } });
     }

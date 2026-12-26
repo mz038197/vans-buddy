@@ -68,6 +68,11 @@ export const TEXT = {
   earlierStepFailed: "夥伴擋住這一步：同一批前面的步驟沒有做成。先看前面的結果，再決定怎麼做。",
   afterAskTeacher: "夥伴擋住這一步：同一批前面有問老師。先讀老師的回答，再決定要不要做；還要做的話，再呼叫一次。",
   stepsStopped: "夥伴擋住這一步：老師停掉了這個指令，或指令已經結束。",
+  needsConsent:
+    "夥伴擋住這一步，所以沒有做：它會付款、送出、刪除或關閉未存檔的內容，或是看不出來會不會，而老師還沒有同意。" +
+    "先用 mcp__vans__ask_teacher（kind: \"confirm\"）問老師，並填 action 和 targets。老師同意以後，再做一次同一步。" +
+    "一個同意只能用在問題裡說的對象，每個對象一次；內容改了就要再問。不要換別的方法做這件事。",
+  questionNotAsked: (why: string) => `沒有問老師：${why}action、targets 裡每一個 name，都要出現在問題裡，老師才知道自己同意了什麼。改好再問一次。`,
   stepTooLate: "夥伴擋住這一步：它等太久，或這一批已經結束。",
   /** A 補充 in the same session. Other 指令 can be between it and its own 指令, so it names that one. */
   addition: (goal: string, text: string) => `這是對「${goal}」的補充，不是新的指令：${text}`,
@@ -131,6 +136,8 @@ export const TEXT = {
   dispatchNotJson: "router 的派工回覆不是 JSON",
   noDispatch: "router 的派工回覆沒有指令",
   noVerdict: "router 的判斷回覆不是 agree、disagree 或 unclear",
+  noStepVerdict: "router 的判斷回覆不是 safe、dangerous 或 unclear",
+  noComparison: "router 的比對回覆沒有對象",
   emptyCallWords: "呼叫詞不能是空的，請至少填一個。",
   endPhraseTwice: (word: string) => `「${word}」放在兩個結尾口令裡，請只放在一個。`,
   noEncryption: "這台電腦不能加密儲存金鑰，請改用環境變數 VCR_API_KEY。",
