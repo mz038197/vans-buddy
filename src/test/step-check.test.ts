@@ -65,7 +65,7 @@ const NOT_ON_THE_LIST: FakeStep[] = [
   desktop("new_command"),
   chrome("navigate", { url: "javascript:document.forms[0].submit()" }),
   chrome("navigate", { url: "https://example.com/post/7/delete" }),
-  ...["buy?id=3", "lesson?id=3", "order/create", "post/7/destroy", "trash?id=1", "publish", "post/7/%64elete", "post/7/%2564elete", "post/7/%E5%88%AA%E9%99%A4", "lesson/%zz", "#/cart/buy"].map((page) => chrome("navigate", { url: `https://example.com/${page}` })),
+  ...["buy?id=3", "lesson?id=3", "order/create", "post/7/destroy", "trash?id=1", "publish", "post/7/%64elete", "post/7/%2564elete", "post/7/%E5%88%AA%E9%99%A4", "lesson/%zz", "wallet/withdraw/500", "friends/add/7", "user/7/follow", "job/7/apply", "account/activate", "#/cart/buy"].map((page) => chrome("navigate", { url: `https://example.com/${page}` })),
   chrome("navigate", { url: "https://www.google.com/search?q=x&btnI=1" }),
   chrome("navigate", { url: "https://www.google.com.example.com/search?q=x" }),
   chrome("navigate", { url: "https://duckduckgo.com/?q=!g+x" }),

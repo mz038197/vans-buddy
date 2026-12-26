@@ -161,15 +161,15 @@ export class ToolGate {
     const log = (result: string) => this.log?.(`gate ${tool}: ${result}`);
     const lastWindow = element?.window === undefined ? this.names.lastWindow(by, tool, input) : undefined;
     const place = { element: element && element.label, window: element?.window, ...(lastWindow !== undefined && { lastWindow }) };
-    /** The step runs. `changes`: see Consents.did. */
-    const runs = (changes: boolean, used?: Consent) => {
-      this.consents.did(by, doneStep(tool, input, place), { changes, name: element?.name, used });
+    /** The step runs. `used`: the 同意 for it. */
+    const runs = (used?: Consent) => {
+      const effect = effectOf(tool, input);
+      if (effect !== "looks") this.consents.did(by, doneStep(tool, input, place), { changes: effect === "changes", name: element?.name, used });
       return null;
     };
     if (check.kind === "safe") {
       log("safe");
-      const effect = effectOf(tool, input);
-      return effect === "looks" ? null : runs(effect === "changes");
+      return runs();
     }
     const facts = stepFacts(tool, input, { ...place, ...(request.replacesFile && { replacesFile: true }) });
     let why = "dangerous";
@@ -177,7 +177,7 @@ export class ToolGate {
       const verdict = facts ? await this.inTime(() => this.judge.judge(facts)) : "too long";
       if (verdict === "safe") {
         log("judge says safe");
-        return runs(true);
+        return runs();
       }
       why = verdict === "dangerous" || verdict === "unclear" ? `judge says ${verdict}` : verdict === "too long" ? "too long to judge" : "judge failed";
     }
@@ -189,8 +189,7 @@ export class ToolGate {
       stillAsked: () => step.asked !== null && this.state.working(),
     });
     log(`${why}, ${used ? "consent" : "no consent"}`);
-    // The small model compared a send or a payment with its own 同意. 「other」 can be any step, also one that chooses another recipient.
-    if (used) return runs(used.agreed.action === "other", used);
+    if (used) return runs(used);
     return facts ? TEXT.needsConsent : TEXT.stepTooLong;
   }
 

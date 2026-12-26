@@ -29,13 +29,15 @@ export class Consents {
 
   /**
    * `by` does this step now. `changes`: it can change the recipient, the choice or the content that the teacher heard, so the
-   * teacher must hear it again. Two 同意 stay:
+   * teacher must hear it again. These 同意 stay:
    * - 刪除: a file that the teacher wants to delete is still the same file.
    * - One for several targets, when the step chooses one of them. `name`: the name of the element.
-   * `used`: the 同意 for this step itself. Its other targets stay too.
+   * - `used`, the 同意 for this step itself, with its other targets. And one for the same action, for example another message. But
+   *   「other」 can be any step, also one that chooses another recipient.
    */
   did(by: string, done: DoneStep, { changes, name, used }: { changes: boolean; name?: string; used?: Consent }): void {
-    this.open = this.open.filter((one) => one.by !== by || !changes || one === used || one.agreed.action === "delete" || (one.several && chooses(one.agreed, done, name)));
+    const sameAction = ({ agreed }: Consent) => used !== undefined && used.agreed.action !== "other" && used.agreed.action === agreed.action;
+    this.open = this.open.filter((one) => one.by !== by || !changes || one === used || sameAction(one) || one.agreed.action === "delete" || (one.several && chooses(one.agreed, done, name)));
     for (const one of this.open) if (one.by === by) one.since.push(done);
   }
 

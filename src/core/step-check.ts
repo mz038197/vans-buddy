@@ -27,7 +27,7 @@ const onlyMoves = (keys: string) => {
 const ACTING_ADDRESS = new RegExp(
   "delete|remove|destroy|trash|erase|purge|clear|empty|drop|discard|archive|subscribe|confirm|check-?out|purchase|pay|buy|order|cart|\\bbook(?:ing)?s?\\b|reserv|donat|" +
     "send|submit|post|publish|share|tweet|reply|invite|approve|accept|reject|agree|vote|sign-?out|log-?o(?:ut|ff)|cancel|close|deactivate|disable|reset|revoke|transfer|refund|" +
-    "create|update|save|upload|enroll|register|join|leave|execute|刪|移除|清空|付款|結帳|購買|訂購|下單|送出|發布|發佈|確認|取消|登出",
+    "withdraw|deposit|redeem|renew|upgrade|activate|enable|install|follow|\\badd|\\bapply|\\blike\\b|\\bbid\\b|create|update|save|upload|enroll|register|join|leave|execute|刪|移除|清空|付款|結帳|購買|訂購|下單|送出|發布|發佈|確認|取消|登出",
   "i",
 );
 const SEARCH_PAGES: [host: RegExp, path: string][] = [
@@ -112,10 +112,11 @@ const LOOKS = new Set([
   ...["ask_teacher", "list_shortcuts", "find_files"].map((tool) => `mcp__vans__${tool}`),
   ...["snapshot", "find", "get", "is", "list_windows", "list_displays", "list_apps", "list_surfaces", "wait", "screenshot", "clipboard_get"].map((tool) => `mcp__agent-desktop__desktop_${tool}`),
   ...["scroll", "scroll_to", "hover", "mouse_move", "mouse_wheel", "resize_window", "move_window"].map((tool) => `mcp__agent-desktop__desktop_${tool}`),
-  ...["tabs_context_mcp", "tabs_create_mcp", "read_page", "find", "get_page_text", "read_console_messages", "read_network_requests", "resize_window"].map((tool) => `mcp__claude-in-chrome__${tool}`),
+  ...["read_page", "find", "get_page_text", "read_console_messages", "read_network_requests", "resize_window"].map((tool) => `mcp__claude-in-chrome__${tool}`),
 ]);
 /** Another window or tab can be in front after these. */
 const FRONTS = new Set([
+  ...["tabs_context_mcp", "tabs_create_mcp"].map((tool) => `mcp__claude-in-chrome__${tool}`),
   ...["show_buddy_tab", "adopt_tab"].map((tool) => `mcp__vans__${tool}`),
   ...["focus_window", "minimize", "maximize", "restore"].map((tool) => `mcp__agent-desktop__desktop_${tool}`),
 ]);
@@ -125,6 +126,8 @@ const FRONTS = new Set([
  * A step that is on no list here changes something, also a safe one: an arrow key can choose another line.
  */
 export function effectOf(tool: string, input: StepInput): "looks" | "front" | "changes" {
+  // It gets the page outside the browser, so also an address that the small model had to read changes nothing in a window.
+  if (tool === "WebFetch") return "looks";
   if (checkStep(tool, input).kind !== "safe") return "changes";
   if (LOOKS.has(tool) || (tool === "mcp__claude-in-chrome__computer" && CHROME_LOOKS.has(text(input.action)))) return "looks";
   return FRONTS.has(tool) ? "front" : "changes";
