@@ -1,7 +1,9 @@
 ---
-status: accepted, amended by ADR-0008 and ADR-0010
+status: accepted, amended by ADR-0008, ADR-0010 and ADR-0012
 ---
 # Claude Code 判斷確認點的回答，夥伴不用詞表
+
+> ADR-0012 改了新版：確認點的同意改由 router 的模型判斷，和權限請求一樣；Claude Code 不能自己放行。反問的回答由組長讀，夥伴不再因為聽不懂而重念反問。不用詞表的決定不變。
 
 確認點的回答由會讀懂原文的一方判斷，不用固定詞表（VC-91，2026-12-07）。
 
