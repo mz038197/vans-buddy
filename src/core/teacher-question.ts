@@ -8,9 +8,28 @@ import { stripSpoken as strip } from "./spoken";
  */
 export type QuestionKind = "confirm" | "ask_back";
 
+/** What a 確認點 asks for. `other`: a step that only looked dangerous. */
+export type ConfirmedAction = "pay" | "send" | "delete" | "close" | "other";
+export interface ConfirmedTarget {
+  /** As the teacher hears it in the question. */
+  name: string;
+  /** The full path, address or id. */
+  exact?: string;
+}
+export interface ConfirmedStep {
+  action: ConfirmedAction;
+  targets: ConfirmedTarget[];
+  /** The text that goes out, when there is one. */
+  content?: string;
+}
+
 export interface TeacherQuestion {
   question: string;
   kind: QuestionKind;
+  /** Only in the 新版: what the teacher agrees to, for the 工具關卡. */
+  step?: ConfirmedStep;
+  /** Only in the 新版: who asks, from the 工具關卡. "": not a subagent. */
+  asker?: string;
   /** Aborted when Claude Code cancels the call. The question then ends as 不同意. */
   signal?: AbortSignal;
 }

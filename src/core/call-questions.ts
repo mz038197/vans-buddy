@@ -20,7 +20,7 @@ const BELONGS_MS = 5000;
 const MAX_SILENT_ASKS = 3;
 /** The same, when the teacher said other words before the answer, or when the judge failed. A lecture has such words all the time. */
 const MAX_UNSURE_ASKS = 3;
-/** After those, the 夥伴 asks a permission request again only when the teacher was quiet for this time before the answer: then it is not the lecture. */
+/** After those, the 夥伴 asks a 確認點 again only when the teacher was quiet for this time before the answer: then it is not the lecture. */
 const QUIET_BEFORE_MS = 5000;
 
 /** What the judge read in an answer. `failed`: the model failed or was too slow, so nobody read it. */
@@ -44,14 +44,13 @@ export interface QuestionEvents<Source> {
   quiet(): boolean;
 }
 
-/** One question. `readBy`: the 大腦 reads the answers to its own questions, the model of the router those of a permission request. */
+/** One question. The model of the router reads the answer to a 確認點, and the 大腦 that to a 反問 (ADR 0012). */
 export interface CallQuestion<Source> {
   /** The question itself, for the models. */
   readonly question: string;
   /** With the name of its 指令, for the teacher. */
   readonly text: string;
   readonly kind: TeacherQuestion["kind"];
-  readonly readBy: "brain" | "judge";
   readonly source: Source;
   /** Ends it one time. Later calls do nothing. */
   end(answer: TeacherAnswer): void;
@@ -60,7 +59,7 @@ export interface CallQuestion<Source> {
 /**
  * Words of a 派工 that came while `question` was open. `heard`: the teacher said them after the question was read aloud.
  * `before`: what the teacher said before the answer, and the question was not read again after it. It can be a condition, or the lecture.
- * `others`: the earlier 派工. `noCommand`: the small model did not make a 指令 of it. `judged`: what the judge read in it, for a permission request.
+ * `others`: the earlier 派工. `noCommand`: the small model did not make a 指令 of it. `judged`: what the judge read in it, for a 確認點.
  */
 export interface PossibleAnswer<Source> {
   readonly question: CallQuestion<Source>;
@@ -101,12 +100,12 @@ export class CallQuestions<Source> {
   }
 
   /** `about`: the 指令 of the question, in the words of the teacher. */
-  ask({ question, kind, signal }: TeacherQuestion, about: string, source: Source, readBy: CallQuestion<Source>["readBy"]): Promise<TeacherAnswer> {
+  ask({ question, kind, signal }: TeacherQuestion, about: string, source: Source): Promise<TeacherAnswer> {
     return new Promise((resolve) => {
       if (signal?.aborted) return resolve(CANCELLED);
       const onAbort = () => one.end(CANCELLED);
       const one: CallQuestion<Source> = {
-        question, kind, source, readBy, text: TEXT.questionAbout(about, question),
+        question, kind, source, text: TEXT.questionAbout(about, question),
         end: (answer) => {
           signal?.removeEventListener("abort", onAbort);
           resolve(answer);
@@ -222,18 +221,14 @@ export class CallQuestions<Source> {
     const { question: to, others } = one;
     one.noCommand = true;
     if (to !== this.current) return;
-    if (to.readBy === "judge") one.judged = { words, verdict: this.judge(to.question, words) };
+    if (to.kind === "confirm") one.judged = { words, verdict: this.judge(to.question, words) };
     if (!one.heard) return this.askAgain(source);
     const said = one.before.filter((s) => !isPlainYes(s.text));
     if (!one.judged) {
       // The small model reads the 派工 in their order. So the earlier ones that did not come back here are a 指令. With a 「不要」, it can be wrong.
       const commands = others.flatMap(({ noCommand, sentence }) => (noCommand || !sentence ? [] : [sentence]));
       const before = said.map((s) => s.text).filter((text, i) => classifyAnswer(text) === "disagree" || !commands.some((c) => c.startMs <= said[i].endMs && said[i].startMs <= c.endMs));
-      const extra = before.length ? { before } : {};
-      if (to.kind === "ask_back") return to.end({ kind: "reply", text: words, ...extra });
-      // A 「不要」 before the answer to a 確認點 makes it unclear. After some times, the 大腦 gets all the words and reads them itself.
-      if (before.some((text) => classifyAnswer(text) === "disagree") && this.mayAskOver()) return this.askAgain(source);
-      return to.end({ kind: "confirm_reply", text: words, ...extra });
+      return to.end({ kind: "reply", text: words, ...(before.length && { before }) });
     }
     const mine = (this.judging = {});
     const verdict = await one.judged.verdict;
@@ -243,7 +238,7 @@ export class CallQuestions<Source> {
     if (mine !== this.judging) return;
     this.judging = null;
     if (verdict === "agree") {
-      // The tool is allowed or not, with no place for a condition. So 同意 counts only when no other words came before it.
+      // The step is allowed or not, with no place for a condition. So 同意 counts only when no other words came before it.
       const before = said.filter((s) => !agreed.has(s.text));
       if (!before.length) to.end({ kind: "agree" });
       else if (this.mayAskOver(one.sentence!.startMs - before.at(-1)!.endMs)) this.askAgain(source);

@@ -513,7 +513,7 @@ test("聽寫時來的問題：放開後才問，念完以前的「好」不是�
   await t.pass(5900);
   assert.equal(answer, undefined);
   await t.pass(3000);
-  assert.deepEqual(answer, { kind: "confirm_reply", text: "好" });
+  assert.deepEqual(answer, { kind: "agree" });
 });
 
 test("聽寫中通話結束：結果和問題變成待回報，下次通話先念問題再念結果；過時的旁白不說", async () => {

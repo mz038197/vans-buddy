@@ -1,10 +1,15 @@
 // The 工具關卡 of the 新版 (ADR 0010): Claude Code asks it before each step (tool call), so a rule here does not depend on the model.
-// A batch is what Claude Code sends in one message. The gate has three rules:
+// A batch is what Claude Code sends in one message. The gate has four rules:
 // - When a step of a batch did not work, the later steps of that batch do not run.
 // - When a step of a batch asks the teacher (ask_teacher), the later steps of that batch do not run. Claude Code reads the answer, then calls them again if they are still needed.
 // - A step that uses the 畫面 waits for the 聽寫 of the teacher.
+// - A step that pays, sends, deletes or closes unsaved content does not run without the 同意 of the teacher (ADR 0012). The same when nobody can tell.
 import { switchForTool } from "./permissions";
-import type { Clock } from "./ports";
+import { Consents } from "./consent";
+import { ElementNames } from "./element-names";
+import type { Clock, StepJudge } from "./ports";
+import { checkStep, isClick, stepFacts, type StepInput } from "./step-check";
+import type { ConfirmedStep } from "./teacher-question";
 import { TEXT } from "./text";
 
 export interface ToolGateState {
@@ -22,8 +27,12 @@ interface Step {
   /** The tool, from the time that Claude Code asked for it. */
   tool: string | null;
   /** Claude Code waits for the answer. */
-  asked: { tool: string; answer(blocked: string | null): void } | null;
+  asked: (Call & { answer(blocked: string | null): void }) | null;
+  /** May it run without a 同意, or with one? "wait": nobody knows yet. undefined: its turn did not come yet. */
+  permit?: "wait" | string | null;
 }
+/** `by`: the subagent, as the hooks name it. `replacesFile`: see StepFacts. */
+interface Call { tool: string; by: string; input: StepInput; replacesFile: boolean }
 /** The steps of the batch that is at work now, in their order. Claude Code and each of its subagents have their own. */
 type Lane = Step[];
 
@@ -32,6 +41,8 @@ type Lane = Step[];
  * example because the message of Claude Code broke off and came again.
  */
 const LOST_MS = 5000;
+/** The longest wait for the small model. After it, the step counts as dangerous. */
+export const STEP_JUDGE_LIMIT_MS = 8000;
 
 /** These bring a window to the front. They are outside the 權限開關 「操作畫面」. */
 const FRONT_TOOLS = new Set([
@@ -43,13 +54,22 @@ const usesScreen = (tool: string) => switchForTool(tool) === "desktop" || FRONT_
 /** A 確認點 or a 反問. The answer of the teacher can change the later steps of the batch. */
 const ASK_TEACHER = "mcp__vans__ask_teacher";
 
+/** A click on one of these changes what is in a form. */
+const isToggle = (label = "") => /^(?:checkbox|radio|radiobutton|switch|option|listitem|combobox|togglebutton)\b/i.test(label);
+
 export class ToolGate {
   /** null: its batch is over, so a late event of it must not go into the next batch. */
   private readonly steps = new Map<string, Step | null>();
   /** By the name of the subagent. One lane can have two names, because ACP and the hooks name a subagent differently. */
   private readonly lanes = new Map<string, Lane>();
 
-  constructor(private readonly clock: Clock, private readonly state: ToolGateState) {}
+  private readonly names = new ElementNames();
+  private readonly consents: Consents;
+
+  /** `log` gets only the names of the tools and what the gate decided. */
+  constructor(private readonly clock: Clock, private readonly state: ToolGateState, private readonly judge: StepJudge, private readonly log?: (line: string) => void) {
+    this.consents = new Consents(clock);
+  }
 
   /** Claude Code sent this step. Maybe it never asks for it, because it refuses the step itself. `by`: the subagent. */
   seen(id: string, by = ""): void {
@@ -57,17 +77,27 @@ export class ToolGate {
   }
 
   /** May this step run? Answers with null for yes, or with the reason for Claude Code. The answer can take as long as a 聽寫 or an earlier step. */
-  mayRun(id: string, tool: string, by = ""): Promise<string | null> {
+  mayRun(id: string, tool: string, by = "", input: StepInput = {}, replacesFile = false): Promise<string | null> {
     return new Promise((answer) => {
       const step = this.note(id, by);
       if (step?.state !== "open") return answer(TEXT.stepTooLate);
-      step.asked = { tool, answer };
+      step.asked = { tool, by, input, replacesFile, answer };
       step.known = true;
       step.tool = tool;
       const maybeLost = step.lane.slice(0, step.lane.indexOf(step)).filter((s) => s.state === "open" && !s.known);
       if (maybeLost.length) this.clock.setTimeout(() => maybeLost.forEach((s) => s.known || this.ended(s.id, false)), LOST_MS);
       this.check();
     });
+  }
+
+  /** A step gave a result. The gate reads the names of the elements in it. */
+  learn(tool: string, by = "", input: StepInput = {}, response?: unknown): void {
+    this.names.learn(by, tool, input, response);
+  }
+
+  /** The teacher agreed to this in a 確認點 of `by`. */
+  agreed(by: string, question: string, step: ConfirmedStep): void {
+    this.consents.add(by, { ...step, question });
   }
 
   /** A step is over. `ok` false: it did not work, or it did not run at all. */
@@ -95,6 +125,7 @@ export class ToolGate {
     for (const step of this.steps.values()) if (step?.asked) this.answer(step, TEXT.stepsStopped);
     this.steps.clear();
     this.lanes.clear();
+    this.consents.clear();
   }
 
   /** Something changed: answer each step that does not have to wait any more. */
@@ -113,7 +144,60 @@ export class ToolGate {
     // At once, also while the teacher did not answer yet.
     if (before.some((s) => s.tool === ASK_TEACHER)) return TEXT.afterAskTeacher;
     if (before.some(({ state }) => state === "open")) return "wait";
-    return usesScreen(tool) && this.state.dictating() ? "wait" : null;
+    if (usesScreen(tool) && this.state.dictating()) return "wait";
+    if (step.permit === undefined) {
+      step.permit = "wait";
+      // Its turn came, so all earlier results are here.
+      void this.permit(step, step.asked!).catch(() => TEXT.needsConsent).then((permit) => {
+        step.permit = permit;
+        this.check();
+      });
+    }
+    return step.permit;
+  }
+
+  /** null: the step may run. Else the reason for Claude Code. */
+  private async permit(step: Step, call: Call): Promise<string | null> {
+    const { tool, by, input } = call;
+    const element = this.names.of(by, tool, input);
+    const check = checkStep(tool, input, element?.name);
+    const log = (result: string) => this.log?.(`gate ${tool}: ${result}`);
+    if (check.kind === "safe") {
+      log("safe");
+      return null;
+    }
+    const lastWindow = element?.window === undefined ? this.names.lastWindow(by, tool, input) : undefined;
+    const facts = stepFacts(tool, input, { element: element && element.label, window: element?.window, ...(lastWindow !== undefined && { lastWindow }), ...(call.replacesFile && { replacesFile: true }) });
+    let why = "dangerous";
+    if (check.kind === "unclear") {
+      const verdict = facts ? await this.inTime(() => this.judge.judge(facts)) : "too long";
+      if (verdict === "safe") {
+        log("judge says safe");
+        // The teacher agreed to what was there before this step.
+        if (!isClick(tool, input) || isToggle(element?.label)) this.consents.contentChanged(by);
+        return null;
+      }
+      why = verdict === "dangerous" || verdict === "unclear" ? `judge says ${verdict}` : verdict === "too long" ? "too long to judge" : "judge failed";
+    }
+    const used = await this.consents.use(by, { tool, input, action: check.kind === "dangerous" ? check.action : undefined }, {
+      covered: async (agreed, stoppedBefore) => (facts && (await this.inTime(() => this.judge.covered(agreed, { ...facts, ...(stoppedBefore && { stoppedBefore }) })))) || [],
+      stillAsked: () => step.asked !== null && this.state.working(),
+    });
+    log(`${why}, ${used ? "consent" : "no consent"}`);
+    return used ? null : TEXT.needsConsent;
+  }
+
+  /** The answer of the small model, or null when it failed or was too slow. */
+  private async inTime<T>(ask: () => Promise<T>): Promise<T | null> {
+    let timer: unknown;
+    try {
+      const limit = new Promise<null>((resolve) => (timer = this.clock.setTimeout(() => resolve(null), STEP_JUDGE_LIMIT_MS)));
+      return await Promise.race([ask(), limit]);
+    } catch {
+      return null;
+    } finally {
+      this.clock.clearTimeout(timer);
+    }
   }
 
   private answer(step: Step, blocked: string | null) {
