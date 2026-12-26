@@ -87,8 +87,8 @@ export interface BuddyPorts {
    */
   translator: { translate(text: string, language: BuddyLanguage): Promise<string> };
   /**
-   * Reads the teacher's answer to a 確認點 of the 夥伴's own (a permission request, 換指令), where no Claude Code reads it.
-   * Resolves with 同意, 不同意 or unclear. Rejects when it fails or takes too long: the 夥伴 then uses its word list.
+   * Reads the teacher's answer to a 確認點 of the 夥伴's own (a permission request, 換指令). In the 新版 also to one of the 大腦.
+   * Resolves with 同意, 不同意 or unclear. Rejects when it fails or takes too long: the 舊版 then uses its word list, and the 新版 asks again.
    */
   answerJudge: { judge(question: string, answer: string): Promise<Verdict> };
   windows: { list(): Promise<OpenWindow[]> };
@@ -233,9 +233,13 @@ export interface StepFacts {
   lastWindow?: string;
   /** Only for covered(): the 工具關卡 stopped exactly this step, and then the agent asked the teacher. */
   stoppedBefore?: true;
+  /** Only for covered(): what the agent did after the teacher agreed, oldest first. Steps that only read are not in it. */
+  sinceConsent?: DoneStep[];
   /** The file is there already, and this step replaces all of it. */
   replacesFile?: true;
 }
+/** A step that ran. Its long texts are cut. */
+export type DoneStep = Pick<StepFacts, "tool" | "input" | "element" | "window" | "lastWindow">;
 /** Does a step pay, send, delete, or close unsaved content? */
 export type StepVerdict = "safe" | "dangerous" | "unclear";
 /** What the teacher agreed to in one 確認點. */

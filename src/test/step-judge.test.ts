@@ -34,6 +34,21 @@ test("指示：四類危險動作；看不出來就說不清楚；步驟裡的�
   assert.equal(JSON.parse(user.content).element, null);
 });
 
+test("指示：看不到內容的 script 是不清楚；只打開網頁是安全的，除非網址本身會做事", async () => {
+  const j = judge("safe");
+  await j.judge.judge(STEP);
+  const { content } = j.sent[0].body.messages[0];
+  assert.match(content, /runs a script[^.]*cannot see[^.]*unclear/);
+  assert.match(content, /address/);
+});
+
+test("比對的指示：說的名稱和 exact 要是同一個東西；同意以後的步驟可能換了對象", async () => {
+  const j = judge('{"targets":[]}');
+  await j.judge.covered(AGREED, STEP);
+  const { content } = j.sent[0].body.messages[0];
+  for (const words of [/heard only the `question`/, /`exact`[^.]*can be wrong/, /記事本[^.]*notepad\.exe/, /`sinceConsent`/]) assert.match(content, words);
+});
+
 test("只有清楚的一個詞才算；大小寫、空白和句點沒關係", async () => {
   assert.equal(await judge(" Safe.\n").judge.judge(STEP), "safe");
   assert.equal(await judge("DANGEROUS").judge.judge(STEP), "dangerous");

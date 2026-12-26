@@ -5,10 +5,10 @@
 // - A step that uses the 畫面 waits for the 聽寫 of the teacher.
 // - A step that pays, sends, deletes or closes unsaved content does not run without the 同意 of the teacher (ADR 0012). The same when nobody can tell.
 import { switchForTool } from "./permissions";
-import { Consents } from "./consent";
+import { Consents, type Consent } from "./consent";
 import { ElementNames } from "./element-names";
 import type { Clock, StepJudge } from "./ports";
-import { checkStep, isClick, stepFacts, type StepInput } from "./step-check";
+import { checkStep, doneStep, effectOf, fitsComparison, stepFacts, type StepInput } from "./step-check";
 import type { ConfirmedStep } from "./teacher-question";
 import { TEXT } from "./text";
 
@@ -27,12 +27,12 @@ interface Step {
   /** The tool, from the time that Claude Code asked for it. */
   tool: string | null;
   /** Claude Code waits for the answer. */
-  asked: (Call & { answer(blocked: string | null): void }) | null;
+  asked: (StepRequest & { answer(blocked: string | null): void }) | null;
   /** May it run without a 同意, or with one? "wait": nobody knows yet. undefined: its turn did not come yet. */
   permit?: "wait" | string | null;
 }
 /** `by`: the subagent, as the hooks name it. `replacesFile`: see StepFacts. */
-interface Call { tool: string; by: string; input: StepInput; replacesFile: boolean }
+interface StepRequest { tool: string; by: string; input: StepInput; replacesFile: boolean }
 /** The steps of the batch that is at work now, in their order. Claude Code and each of its subagents have their own. */
 type Lane = Step[];
 
@@ -53,9 +53,6 @@ const FRONT_TOOLS = new Set([
 const usesScreen = (tool: string) => switchForTool(tool) === "desktop" || FRONT_TOOLS.has(tool);
 /** A 確認點 or a 反問. The answer of the teacher can change the later steps of the batch. */
 const ASK_TEACHER = "mcp__vans__ask_teacher";
-
-/** A click on one of these changes what is in a form. */
-const isToggle = (label = "") => /^(?:checkbox|radio|radiobutton|switch|option|listitem|combobox|togglebutton)\b/i.test(label);
 
 export class ToolGate {
   /** null: its batch is over, so a late event of it must not go into the next batch. */
@@ -157,34 +154,44 @@ export class ToolGate {
   }
 
   /** null: the step may run. Else the reason for Claude Code. */
-  private async permit(step: Step, call: Call): Promise<string | null> {
-    const { tool, by, input } = call;
+  private async permit(step: Step, request: StepRequest): Promise<string | null> {
+    const { tool, by, input } = request;
     const element = this.names.of(by, tool, input);
     const check = checkStep(tool, input, element?.name);
     const log = (result: string) => this.log?.(`gate ${tool}: ${result}`);
+    const lastWindow = element?.window === undefined ? this.names.lastWindow(by, tool, input) : undefined;
+    const place = { element: element && element.label, window: element?.window, ...(lastWindow !== undefined && { lastWindow }) };
+    /** The step runs. `changes`: see Consents.did. */
+    const runs = (changes: boolean, used?: Consent) => {
+      this.consents.did(by, doneStep(tool, input, place), { changes, name: element?.name, used });
+      return null;
+    };
     if (check.kind === "safe") {
       log("safe");
-      return null;
+      const effect = effectOf(tool, input);
+      return effect === "looks" ? null : runs(effect === "changes");
     }
-    const lastWindow = element?.window === undefined ? this.names.lastWindow(by, tool, input) : undefined;
-    const facts = stepFacts(tool, input, { element: element && element.label, window: element?.window, ...(lastWindow !== undefined && { lastWindow }), ...(call.replacesFile && { replacesFile: true }) });
+    const facts = stepFacts(tool, input, { ...place, ...(request.replacesFile && { replacesFile: true }) });
     let why = "dangerous";
     if (check.kind === "unclear") {
       const verdict = facts ? await this.inTime(() => this.judge.judge(facts)) : "too long";
       if (verdict === "safe") {
         log("judge says safe");
-        // The teacher agreed to what was there before this step.
-        if (!isClick(tool, input) || isToggle(element?.label)) this.consents.contentChanged(by);
-        return null;
+        return runs(true);
       }
       why = verdict === "dangerous" || verdict === "unclear" ? `judge says ${verdict}` : verdict === "too long" ? "too long to judge" : "judge failed";
     }
     const used = await this.consents.use(by, { tool, input, action: check.kind === "dangerous" ? check.action : undefined }, {
-      covered: async (agreed, stoppedBefore) => (facts && (await this.inTime(() => this.judge.covered(agreed, { ...facts, ...(stoppedBefore && { stoppedBefore }) })))) || [],
+      covered: async (agreed, { stoppedBefore, since }) => {
+        if (!facts || !fitsComparison(since)) return [];
+        return (await this.inTime(() => this.judge.covered(agreed, { ...facts, ...(stoppedBefore && { stoppedBefore }), ...(since.length && { sinceConsent: [...since] }) }))) ?? [];
+      },
       stillAsked: () => step.asked !== null && this.state.working(),
     });
     log(`${why}, ${used ? "consent" : "no consent"}`);
-    return used ? null : TEXT.needsConsent;
+    // The small model compared a send or a payment with its own 同意. 「other」 can be any step, also one that chooses another recipient.
+    if (used) return runs(used.agreed.action === "other", used);
+    return facts ? TEXT.needsConsent : TEXT.stepTooLong;
   }
 
   /** The answer of the small model, or null when it failed or was too slow. */

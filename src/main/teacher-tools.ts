@@ -32,7 +32,7 @@ function askTeacherInCall(teacher: TeacherAsker): BuddyTool {
       "before a file or data is deleted; before unsaved content is closed. Also when the 夥伴 stopped a step because the teacher did not agree yet. " +
       "Fill in action and targets, and say the action and the name of each target in the question. " +
       "The 夥伴 reads the answer and tells you if the teacher agrees. An agreement is only for these targets, one time each, and only for you. " +
-      "After you change the content, ask again. " +
+      "First choose the recipient and fill in all the content, then ask. After you choose something else or change the content, ask again. " +
       "kind=ask_back: a 反問, when you are not sure what the teacher wants. The answer is the teacher's words, and it is never an agreement. " +
       "Write the question as one short sentence in the 夥伴語言 of the command (Traditional Chinese by default).",
     inputSchema: {

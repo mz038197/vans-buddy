@@ -2,7 +2,7 @@
 // - safe: it is on the fixed list below. A tool that is not on it is never safe, also a new one or one that an account brings.
 // - dangerous: everybody can see that it pays, sends, deletes or closes.
 // - unclear: everything else. The small model reads it.
-import type { StepFacts } from "./ports";
+import type { DoneStep, StepFacts } from "./ports";
 import type { ConfirmedAction } from "./teacher-question";
 
 export type StepInput = Record<string, unknown>;
@@ -23,13 +23,45 @@ const onlyMoves = (keys: string) => {
   return all.length > 0 && all.every((key) => MOVE_KEY.test(key));
 };
 
-/** Such a word in an address can mean that the page does it at once. The small model looks at it. */
-const ACTING_ADDRESS = /delete|remove|unsubscribe|confirm|checkout|purchase|pay|send|submit|approve|logout|cancel/i;
-/** Only a web page. `javascript:`, `file:` and the like are not on the list. */
+/** Such a word in an address can mean that the page does it at once. The small model looks at it, so a word too many costs only a short wait. */
+const ACTING_ADDRESS = new RegExp(
+  "delete|remove|destroy|trash|erase|purge|clear|empty|drop|discard|archive|subscribe|confirm|check-?out|purchase|pay|buy|order|cart|\\bbook(?:ing)?s?\\b|reserv|donat|" +
+    "send|submit|post|publish|share|tweet|reply|invite|approve|accept|reject|agree|vote|sign-?out|log-?o(?:ut|ff)|cancel|close|deactivate|disable|reset|revoke|transfer|refund|" +
+    "create|update|save|upload|enroll|register|join|leave|execute|刪|移除|清空|付款|結帳|購買|訂購|下單|送出|發布|發佈|確認|取消|登出",
+  "i",
+);
+const SEARCH_PAGES: [host: RegExp, path: string][] = [
+  [/^(?:www\.)?google\.com(?:\.tw)?$/, "/search"],
+  [/^(?:www\.)?bing\.com$/, "/search"],
+  [/^(?:www\.)?youtube\.com$/, "/results"],
+];
+/** What to search and how to show it. Another field can do more, for example open the first result. */
+const SEARCH_FIELDS = new Set(["q", "search_query", "hl", "gl", "lr", "tbm", "udm", "num", "start", "first", "ie", "oe", "safe"]);
+const isSearch = ({ hostname, port, username, pathname, searchParams }: URL) =>
+  !port && !username && SEARCH_PAGES.some(([host, path]) => host.test(hostname) && path === pathname) && [...searchParams.keys()].every((field) => SEARCH_FIELDS.has(field));
+
+/** An address without its % codes, also when they are there two times. null: it is not a correct address. */
+function decoded(url: string): string | null {
+  try {
+    for (let i = 0; i < 5; i++) {
+      const next = decodeURIComponent(url);
+      if (next === url) return url;
+      url = next;
+    }
+  } catch {}
+  return null;
+}
+/** Only a web page that the address does nothing more than open. `javascript:`, `file:` and the like are not on the list. */
 const opensPage = (address: string) => {
   const url = address.trim();
-  if (/^[a-z][a-z\d+.-]*:/i.test(url) && !/^https?:\/\//i.test(url) && !/^(?:localhost|[\w-]+(?:\.[\w-]+)+):\d+(?:\/|$)/i.test(url)) return false;
-  return url !== "" && !ACTING_ADDRESS.test(url);
+  if (url === "") return false;
+  const web = /^https?:\/\//i.test(url);
+  if (/^[a-z][a-z\d+.-]*:/i.test(url) && !web && !/^(?:localhost|[\w-]+(?:\.[\w-]+)+):\d+(?:\/|$)/i.test(url)) return false;
+  const page = URL.parse(web ? url : `https://${url}`);
+  if (!page) return false;
+  if (isSearch(page)) return true;
+  const plain = decoded(page.href);
+  return plain !== null && !/[?&=]/.test(plain) && !ACTING_ADDRESS.test(plain);
 };
 
 /** Opening one of these only shows it. A program or a script would run. */
@@ -71,6 +103,32 @@ const SAFE = new Map<string, Rule>([
     computer: ({ action, text: keys }) => CHROME_LOOKS.has(text(action)) || (action === "key" && onlyMoves(text(keys))),
   }),
 ]);
+
+// ---- what a 同意 stays open for ----
+
+/** These only read, or move the view. */
+const LOOKS = new Set([
+  ...["Read", "Glob", "Grep", "ToolSearch", "TodoWrite", "WebSearch", "WebFetch", "TaskOutput", "BashOutput"],
+  ...["ask_teacher", "list_shortcuts", "find_files"].map((tool) => `mcp__vans__${tool}`),
+  ...["snapshot", "find", "get", "is", "list_windows", "list_displays", "list_apps", "list_surfaces", "wait", "screenshot", "clipboard_get"].map((tool) => `mcp__agent-desktop__desktop_${tool}`),
+  ...["scroll", "scroll_to", "hover", "mouse_move", "mouse_wheel", "resize_window", "move_window"].map((tool) => `mcp__agent-desktop__desktop_${tool}`),
+  ...["tabs_context_mcp", "tabs_create_mcp", "read_page", "find", "get_page_text", "read_console_messages", "read_network_requests", "resize_window"].map((tool) => `mcp__claude-in-chrome__${tool}`),
+]);
+/** Another window or tab can be in front after these. */
+const FRONTS = new Set([
+  ...["show_buddy_tab", "adopt_tab"].map((tool) => `mcp__vans__${tool}`),
+  ...["focus_window", "minimize", "maximize", "restore"].map((tool) => `mcp__agent-desktop__desktop_${tool}`),
+]);
+
+/**
+ * What a step can do to the thing that the teacher agreed to. "changes": it can change the recipient, the choice or the content.
+ * A step that is on no list here changes something, also a safe one: an arrow key can choose another line.
+ */
+export function effectOf(tool: string, input: StepInput): "looks" | "front" | "changes" {
+  if (checkStep(tool, input).kind !== "safe") return "changes";
+  if (LOOKS.has(tool) || (tool === "mcp__claude-in-chrome__computer" && CHROME_LOOKS.has(text(input.action)))) return "looks";
+  return FRONTS.has(tool) ? "front" : "changes";
+}
 
 // ---- what everybody can see ----
 
@@ -129,15 +187,26 @@ export function checkStep(tool: string, input: StepInput, name?: string): StepCh
 
 // ---- what the small model gets ----
 
-const MAX_INPUT = 8000;
+/** A long email with its whole thread fits. */
+const MAX_INPUT = 30_000;
 const HEAD = 1500;
 const TAIL = 300;
-/** Their long texts are content, not something that runs. So the start and the end are enough. */
-const CONTENT_TOOLS = new Set(["Write", "Edit", "NotebookEdit", "mcp__agent-desktop__desktop_type", "mcp__agent-desktop__desktop_set_value", "mcp__claude-in-chrome__form_input"]);
-const shorten = (value: unknown) => (typeof value === "string" && value.length > HEAD + TAIL + 100 ? `${value.slice(0, HEAD)}…（省略 ${value.length - HEAD - TAIL} 個字）…${value.slice(-TAIL)}` : value);
+/** Nothing runs such a file, so the start and the end of a long text are enough. All other files can run later, and the small model must see all of it. */
+const TEXT_FILE = /^(?:[a-z]:)?[^:]*\.(?:md|markdown|txt|csv|tsv|srt|vtt|log)$/i;
+const writesText = (tool: string, input: StepInput) => (tool === "Write" || tool === "Edit") && TEXT_FILE.test(text(input.file_path));
+const cut = (value: unknown, head: number, tail: number) =>
+  typeof value === "string" && value.length > head + tail + 100 ? `${value.slice(0, head)}…（省略 ${value.length - head - tail} 個字）…${value.slice(-tail)}` : value;
+const cutAll = (input: StepInput, head: number, tail: number) => Object.fromEntries(Object.entries(input).map(([key, value]) => [key, cut(value, head, tail)]));
 
 /** null: the small model could not see all of it, so it must not judge it. */
 export function stepFacts(tool: string, input: StepInput, more: Omit<StepFacts, "tool" | "input">): StepFacts | null {
-  const shown = CONTENT_TOOLS.has(tool) ? Object.fromEntries(Object.entries(input).map(([key, value]) => [key, shorten(value)])) : input;
+  const shown = writesText(tool, input) ? cutAll(input, HEAD, TAIL) : input;
   return JSON.stringify(shown).length > MAX_INPUT ? null : { tool, input: shown, ...more };
 }
+
+/** The same step in short, for the comparison of a later one. */
+export function doneStep(tool: string, input: StepInput, more: Omit<DoneStep, "tool" | "input">): DoneStep {
+  return { tool, input: cutAll(input, 300, 100), ...more };
+}
+/** The small model must see all of these steps too. */
+export const fitsComparison = (steps: DoneStep[]) => JSON.stringify(steps).length <= MAX_INPUT;

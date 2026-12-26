@@ -206,13 +206,138 @@ test("被擋下來才問的：比對時，小模型知道擋下來的就是這�
 
 // ---- 內容 ----
 
-test("同意送出以後又改了內容：再擋一次；只是點別的按鈕或讀取，還可以送出", async (t) => {
+test("同意送出以後又改了內容或點了別的按鈕：再擋一次；只是讀取，還可以送出", async (t) => {
   const type: FakeStep = { tool: "mcp__agent-desktop__desktop_set_value", input: { ref_id: "@s1:e1", value: "新的內容" } };
   const form: FakeStep = { tool: "mcp__claude-in-chrome__form_input", input: { ref: "ref_1", value: "x", tabId: 1 } };
   const enter: FakeStep = { tool: "mcp__agent-desktop__desktop_press", input: { combo: "return" } };
-  for (const [between, sent] of [[type, 0], [form, 0], [enter, 0], [click("@s1:e6"), 1], [SNAPSHOT, 1]] as const) {
+  for (const [between, sent] of [[type, 0], [form, 0], [enter, 0], [click("@s1:e6"), 0], [SNAPSHOT, 1]] as const) {
     const w = await done(t, [SNAPSHOT, ASK_SEND, between, SEND], { verdict: "agree", same: async () => [0] });
     assert.equal(w.ran().at(-1) === SEND.tool && count(w.ran(), SEND.tool) === (between.tool === SEND.tool ? 2 : 1), sent === 1, JSON.stringify(between.input));
+  }
+});
+
+// ---- 同意以後換了對象 ----
+
+const CHATS: FakeStep = {
+  tool: "mcp__agent-desktop__desktop_snapshot",
+  response: JSON.stringify({ data: { window: { title: "LINE" }, tree: { children: [
+    { role: "button", name: "傳送", ref_id: "@s1:e5" },
+    { role: "listitem", name: "王小明 昨天", ref_id: "@s1:e10" },
+    { role: "treeitem", name: "陳小華", ref_id: "@s1:e11" },
+    { role: "listitem", name: "李大明", ref_id: "@s1:e12" },
+    { role: "treeitem", name: "李大明", ref_id: "@s1:e13" },
+    { role: "button", name: "李大明", ref_id: "@s1:e14" },
+    { role: "listitem", name: "王小明的媽媽", ref_id: "@s1:e15" },
+    { role: "checkbox", name: "陳小華", ref_id: "@s1:e16" },
+  ] } } }),
+};
+const desktop = (tool: string, input: FakeStep["input"] = {}): FakeStep => ({ tool: `mcp__agent-desktop__desktop_${tool}`, input });
+const chrome = (tool: string, input: FakeStep["input"] = {}): FakeStep => ({ tool: `mcp__claude-in-chrome__${tool}`, input: { tabId: 7, ...input } });
+/** The answer of ask_teacher is the first thing that Claude Code reads. Each blocked step adds one. */
+const blocked = (w: { told(): string[] }) => w.told().slice(1).filter((text) => /老師還沒有同意/.test(text)).length;
+
+test("同意送出或付款以後，做了可能換掉對象或選項的步驟：程式自己再擋一次，不靠小模型", async (t) => {
+  const sendTo = ask("要傳送給王小明嗎？", "send", [{ name: "王小明" }]);
+  const changes = [
+    ...["e12", "e13", "e14", "e10"].map((ref) => click(`@s1:${ref}`)),
+    desktop("mouse_click", { xy: "10,20" }),
+    chrome("computer", { action: "left_click", coordinate: [1, 2] }),
+    desktop("press", { combo: "down" }),
+    desktop("press", { combo: "tab" }),
+    chrome("computer", { action: "key", text: "Down" }),
+    desktop("focus", { ref_id: "@s1:e12" }),
+    chrome("navigate", { url: "https://example.com/chat/8" }),
+    inside(click("@s1:e12")),
+  ];
+  for (const between of changes) {
+    const w = await done(t, [CHATS, sendTo, between, SEND], { verdict: "agree", same: async () => [0] });
+    assert.deepEqual([blocked(w), w.stepJudge.compared.length], [1, 0], JSON.stringify(between));
+  }
+  const w = await done(t, [KINDS.付款.ask, desktop("press", { combo: "down" }), PAY], { verdict: "agree", same: async () => [0] });
+  assert.equal(count(w.ran(), PAY.tool), 0);
+});
+
+test("同意送出或付款以後，只有讀取、捲動和把視窗叫到前面：同意還在", async (t) => {
+  const looks = [CHATS, desktop("screenshot"), desktop("scroll", { direction: "down" }), desktop("focus_window", { app: "LINE.exe" }), chrome("read_page"), chrome("computer", { action: "scroll", scroll_direction: "down" })];
+  const sent = await done(t, [CHATS, ASK_SEND, ...looks, SEND], { verdict: "agree", same: async () => [0] });
+  assert.deepEqual([blocked(sent), count(sent.ran(), SEND.tool)], [0, 1]);
+  // The window in front can be another one now, so the small model knows of it.
+  assert.deepEqual(sent.stepJudge.compared[0].step.sinceConsent?.map((step) => step.tool), ["mcp__agent-desktop__desktop_focus_window"]);
+  const paid = await done(t, [KINDS.付款.ask, ...looks, PAY], { verdict: "agree", same: async () => [0] });
+  assert.equal(count(paid.ran(), PAY.tool), 1);
+});
+
+test("同意送給兩個人：中間可以點選說好的人，小模型看得到點了誰；點別人、名稱只是很像的人、打勾或打字，就再擋一次", async (t) => {
+  const both = ask("要傳送給王小明和陳小華嗎？", "send", [{ name: "王小明" }, { name: "陳小華" }]);
+  const w = await done(t, [CHATS, both, click("@s1:e10"), SEND, click("@s1:e11"), SEND], { verdict: "agree", same: async () => [0] });
+  assert.deepEqual([blocked(w), count(w.ran(), SEND.tool)], [0, 4]);
+  assert.deepEqual(w.stepJudge.compared.map(({ step }) => step.sinceConsent?.map(({ element }) => element)), [
+    ["listitem「王小明 昨天」"],
+    ["listitem「王小明 昨天」", "button「傳送」", "treeitem「陳小華」"],
+  ]);
+  for (const other of [click("@s1:e12"), click("@s1:e15"), click("@s1:e16"), desktop("type", { text: "x" })]) {
+    const w = await done(t, [CHATS, both, other, SEND], { verdict: "agree", same: async () => [0] });
+    assert.deepEqual([blocked(w), w.stepJudge.compared.length], [1, 0], JSON.stringify(other));
+  }
+});
+
+test("用另一個同意點了別人：原來送出的同意也沒有了", async (t) => {
+  const [first, second] = ["要傳送給王小明嗎？", "要按李大明嗎？"];
+  const w = await work(t, [CHATS, ask(first, "send", [{ name: "王小明" }]), ask(second, "other", [{ name: "李大明" }]), click("@s1:e12"), SEND], {
+    verdict: "agree",
+    script: [...answered(first), ...answered(second, "可以", 25_000)],
+  });
+  w.stepJudge.answer = async () => "unclear";
+  // It would let the send run, so only the program can stop it.
+  w.stepJudge.same = async (agreed, { element }) => ((agreed.action === "other") === (element === "listitem「李大明」") ? [0] : []);
+  await w.asked();
+  await w.pass(12_000);
+  await w.until(() => w.questions().some((q) => q.text.includes(second)));
+  await w.pass(20_000);
+  await w.over();
+  assert.match(w.told()[1], /老師同意/);
+  assert.equal(w.told().length, 3);
+  assert.match(w.told()[2], /老師還沒有同意/);
+});
+
+test("一個同意說了兩個要按的東西：按完第一個，第二個還可以按", async (t) => {
+  const steps = [CHATS, ask("要按王小明和李大明嗎？", "other", [{ name: "王小明" }, { name: "李大明" }]), click("@s1:e10"), click("@s1:e12"), click("@s1:e12")];
+  const w = await work(t, steps, { verdict: "agree", same: async () => [0] });
+  w.stepJudge.answer = async () => "unclear";
+  await w.asked();
+  await w.pass(12_000);
+  await w.over();
+  assert.deepEqual([count(w.ran(), SEND.tool), blocked(w)], [2, 1]);
+});
+
+test("說的名稱和 exact 不是明顯同一個時，由小模型比對，不由程式放行", async (t) => {
+  const close = (app: string): FakeStep => desktop("close_app", { app });
+  const cases: [FakeStep, FakeStep, number[], number, number][] = [
+    [ask("要關閉記事本嗎？", "close", [{ name: "記事本", exact: "WINWORD.EXE" }]), CLOSE, [], 1, 0],
+    [ask("要關閉記事本嗎？", "close", [{ name: "記事本", exact: "notepad.exe" }]), close("notepad.exe"), [0], 1, 1],
+    [ask("要關閉 notepad 嗎？", "close", [{ name: "notepad", exact: "notepad.exe" }]), close("Notepad.exe"), [], 0, 1],
+    [ask("要刪除名單嗎？", "delete", [{ name: "名單", exact: "D:/教材/學生名單.xlsx" }]), rm("D:/教材/學生名單.xlsx"), [], 1, 0],
+    [ask("要刪除名單嗎？", "delete", [{ name: "名單", exact: "D:/教材/名單.xlsx" }]), rm("D:/教材/名單.xlsx"), [], 0, 1],
+  ];
+  for (const [question, step, same, compared, ran] of cases) {
+    const w = await done(t, [question, step], { verdict: "agree", same: async () => same });
+    assert.deepEqual([w.stepJudge.compared.length, count(w.ran(), step.tool)], [compared, ran], JSON.stringify([question.input, step.input]));
+  }
+});
+
+test("很長的信，老師同意一次就寄得出去；太長時，大腦知道要把這一步變小，不是再問老師", async (t) => {
+  for (const [length, ran] of [[12_000, 1], [40_000, 0]]) {
+    const mail: FakeStep = { tool: "mcp__mail__send", input: { to: "a@example.com", body: "信".repeat(length) } };
+    const w = await work(t, [ask("要送出給王媽媽的信嗎？", "send", [{ name: "給王媽媽的信", exact: "a@example.com" }], { content: mail.input!.body }), mail], { verdict: "agree", same: async () => [0] });
+    w.stepJudge.answer = async () => "dangerous";
+    await w.asked();
+    await w.pass(12_000);
+    await w.over();
+    assert.equal(count(w.ran(), mail.tool), ran, String(length));
+    if (!ran) {
+      assert.match(w.told()[1], /太長.*(?:變小|分成)/s);
+      assert.doesNotMatch(w.told()[1], /ask_teacher/);
+    }
   }
 });
 

@@ -71,7 +71,9 @@ export const TEXT = {
   needsConsent:
     "夥伴擋住這一步，所以沒有做：它會付款、送出、刪除或關閉未存檔的內容，或是看不出來會不會，而老師還沒有同意。" +
     "先用 mcp__vans__ask_teacher（kind: \"confirm\"）問老師，並填 action 和 targets。老師同意以後，再做一次同一步。" +
-    "一個同意只能用在問題裡說的對象，每個對象一次；內容改了就要再問。不要換別的方法做這件事。",
+    "一個同意只能用在問題裡說的對象，每個對象一次；同意以後又點選別的東西或改了內容，就要再問。不要換別的方法做這件事。",
+  /** The small model cannot read all of it. A 同意 does not change that. */
+  stepTooLong: "夥伴擋住這一步，所以沒有做：它的內容太長，夥伴看不完。再問老師也沒有用。把這一步變小再做一次，例如縮短內容，或分成幾步，每一步都看得到全部內容。",
   questionNotAsked: (why: string) => `沒有問老師：${why}action、targets 裡每一個 name，都要出現在問題裡，老師才知道自己同意了什麼。改好再問一次。`,
   stepTooLate: "夥伴擋住這一步：它等太久，或這一批已經結束。",
   /** A 補充 in the same session. Other 指令 can be between it and its own 指令, so it names that one. */

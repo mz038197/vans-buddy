@@ -37,6 +37,10 @@ const SAFE: FakeStep[] = [
   chrome("navigate", { url: "https://www.google.com/search?q=天氣" }),
   chrome("navigate", { url: "example.com/lesson" }),
   chrome("navigate", { url: "localhost:3000/lesson" }),
+  chrome("navigate", { url: "https://www.google.com/search?q=how+to+delete+a+file&hl=zh-TW" }),
+  chrome("navigate", { url: "https://www.youtube.com/results?search_query=order" }),
+  chrome("navigate", { url: "https://www.facebook.com/school" }),
+  chrome("navigate", { url: "https://zh.wikipedia.org/wiki/%E4%B8%89%E8%A7%92%E5%BD%A2" }),
   chrome("read_page"),
   chrome("computer", { action: "scroll", scroll_direction: "down" }),
   chrome("computer", { action: "screenshot" }),
@@ -61,6 +65,12 @@ const NOT_ON_THE_LIST: FakeStep[] = [
   desktop("new_command"),
   chrome("navigate", { url: "javascript:document.forms[0].submit()" }),
   chrome("navigate", { url: "https://example.com/post/7/delete" }),
+  ...["buy?id=3", "lesson?id=3", "order/create", "post/7/destroy", "trash?id=1", "publish", "post/7/%64elete", "post/7/%2564elete", "post/7/%E5%88%AA%E9%99%A4", "lesson/%zz", "#/cart/buy"].map((page) => chrome("navigate", { url: `https://example.com/${page}` })),
+  chrome("navigate", { url: "https://www.google.com/search?q=x&btnI=1" }),
+  chrome("navigate", { url: "https://www.google.com.example.com/search?q=x" }),
+  chrome("navigate", { url: "https://duckduckgo.com/?q=!g+x" }),
+  vans("open_url", { url: "https://example.com/buy?id=3" }),
+  { tool: "WebFetch", input: { url: "https://example.com/publish" } },
   chrome("navigate", { url: "file:///D:/a.html" }),
   chrome("navigate", { url: "tel:12345" }),
   chrome("computer", { action: "left_click", coordinate: [1, 2] }),
@@ -106,6 +116,7 @@ test("一看就知道危險的步驟：不問小模型就擋；很像但是安�
     [powershell("Get-ChildItem *.tmp | ri"), powershell("Get-ChildItem *.tmp | sort")],
     [powershell("Stop-Process -Name WINWORD"), powershell("Get-Process -Name WINWORD")],
     [powershell("[IO.File]::Delete('D:/a.txt')"), powershell("[IO.File]::Exists('D:/a.txt')")],
+    [powershell("Send-MailMessage -To a@example.com -Subject x"), powershell("Get-MailMessage -To a@example.com -Subject x")],
     [bash("taskkill /im WINWORD.EXE"), bash("tasklist")],
     [bash("python -c \"import shutil; shutil.rmtree('x')\""), bash("python -c \"print('x')\"")],
     [{ tool: "Monitor", input: { command: "rm a" } }, { tool: "Monitor", input: { command: "tail a" } }],
@@ -215,11 +226,22 @@ test("每個 subagent 只查自己讀到的名稱；別人又讀了同一個分�
 });
 
 test("內容太長，小模型看不到全部：不問就擋；一樣長的檔案內容只送頭尾", async (t) => {
-  const long = `echo ${"x".repeat(9000)}`;
+  const long = `echo ${"x".repeat(31_000)}`;
   const w = await oneByOne(t, [bash(long), { tool: "Write", input: { file_path: "D:/new.md", content: long } }]);
   assert.deepEqual(w.ran(), ["Write"]);
   assert.equal(w.stepJudge.got.length, 1);
   assert.ok(JSON.stringify(w.stepJudge.got[0]!.input).length < 3000);
+});
+
+test("會執行的檔案、要打的字和指令都送全部；太長就擋，大腦知道要把這一步變小", async (t) => {
+  const long = `echo ${"x".repeat(9000)}`;
+  const files = ["整理.ps1", "a.bat", "a.cmd", "a.js", "a.py", "a.sh", "a.vbs", "a.html", "Makefile", "a.ps1. "].map((name): FakeStep => ({ tool: "Write", input: { file_path: `D:/${name}`, content: long } }));
+  const steps = [...files, { tool: "Edit", input: { file_path: "D:/a.ps1", old_string: "x", new_string: long } }, desktop("type", { text: long }), bash(long)];
+  const w = await oneByOne(t, steps);
+  assert.deepEqual(asked(w.stepJudge.got), sent(steps));
+  const tooLong = await oneByOne(t, [{ tool: "Write", input: { file_path: "D:/a.ps1", content: long.repeat(4) } }]);
+  assert.deepEqual([tooLong.ran(), tooLong.stepJudge.got], [[], []]);
+  assert.match(tooLong.told()[0], /太長/);
 });
 
 test("覆寫已經有的檔案時，小模型知道；新的檔案不會", async (t) => {

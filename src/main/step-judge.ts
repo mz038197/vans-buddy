@@ -17,6 +17,9 @@ const STEP_RULES =
   " The step is safe when it clearly does none of these: for example it reads, searches, opens or shows something, opens a menu, goes to the next page, draws a picture," +
   " fills in a field without sending it, writes a new file, or runs a command that only reads." +
   " Opening the window to write a message is safe. The button that sends it is dangerous." +
+  " A command that runs a script, a program file or a task whose content you cannot see in the step is unclear, also when its name sounds harmless." +
+  " To open an address is safe when it only shows a page, also when the address has fields that choose what to show." +
+  " It is dangerous when the address itself does one of the acts above, for example /order/create or /post/7/destroy. When you cannot tell, it is unclear." +
   " When you cannot tell, for example a button named 「確定」 with no other information, the step is unclear." +
   " Reply with one word only: safe, dangerous or unclear.";
 
@@ -29,6 +32,11 @@ const COMPARE_RULES =
   " Reply {\"targets\":[]} when the step does anything else too, acts on a thing that is not in the targets, does another action," +
   " or has a content, an address or an amount that is different from `agreed`." +
   " A button that does the agreed action in the right window acts on the targets that the window shows; when only one target is there, it is that one." +
+  " The teacher heard only the `question` with the `name` of each target. `exact` is from the assistant and can be wrong." +
+  " When `name` and `exact` are not the same thing, or the step acts on something that the teacher would not call by that `name`, reply {\"targets\":[]}." +
+  " For example, 記事本 is notepad.exe, but it is not WINWORD.EXE." +
+  " `sinceConsent` is what the assistant did after the teacher agreed, oldest first. These steps can choose another person, window or item." +
+  " The step acts on what was chosen last. When that is not one of the targets, or a target already got this action there, reply {\"targets\":[]}." +
   " `stoppedBefore` is true when exactly this step was stopped first, and the assistant then asked this question about it." +
   " Then a step whose element has no known name acts on the target, when nothing in the step says something else." +
   " When you are not sure, reply {\"targets\":[]}." +
