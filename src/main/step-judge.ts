@@ -35,7 +35,7 @@ const COMPARE_RULES =
   " The teacher heard only the `question` with the `name` of each target. `exact` is from the assistant and can be wrong." +
   " When `name` and `exact` are not the same thing, or the step acts on something that the teacher would not call by that `name`, reply {\"targets\":[]}." +
   " For example, 記事本 is notepad.exe, but it is not WINWORD.EXE." +
-  " `sinceConsent` is what the assistant did after the teacher agreed, oldest first. These steps can choose another person, window or item." +
+  " `sinceConsent` is what the assistant did after the teacher agreed, oldest first. These steps can choose another person, window or item, or put another file at the path of a target." +
   " The step acts on what was chosen last. When that is not one of the targets, or a target already got this action there, reply {\"targets\":[]}." +
   " `stoppedBefore` is true when exactly this step was stopped first, and the assistant then asked this question about it." +
   " Then a step whose element has no known name acts on the target, when nothing in the step says something else." +

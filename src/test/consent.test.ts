@@ -334,6 +334,21 @@ for (const [name, first, between, last, stays] of AFTER_CONSENT)
     assert.equal(w.ran().length, 1 + 1 + between.length + (stays ? 1 : 0));
   });
 
+test("同意刪除以後動過檔案：同一個路徑可以是別的檔案，所以由小模型比對；只是讀取，或刪了說好的檔案，就不用", async (t) => {
+  const move: FakeStep = { tool: "PowerShell", input: { command: `Move-Item D:/教材/期末考.docx ${A}` } };
+  const two = ask("要刪除甲和乙嗎？", "delete", [FILES[0], FILES[1]]);
+  const cases: [FakeStep[], number[], number, number][] = [
+    [[ASK_A, move, rm(A)], [], 1, 0],
+    [[ASK_A, move, rm(A)], [0], 1, 1],
+    [[ASK_A, { tool: "Read", input: { file_path: A } }, rm(A)], [], 0, 1],
+    [[two, rm(B), rm(A)], [], 0, 2],
+  ];
+  for (const [steps, same, compared, ran] of cases) {
+    const w = await done(t, steps, { verdict: "agree", same: async () => same });
+    assert.deepEqual([w.stepJudge.compared.length, count(w.ran(), "Bash")], [compared, ran], JSON.stringify(steps));
+  }
+});
+
 test("同意以後做了太多步，小模型看不完：再擋一次；步數少的可以比對", async (t) => {
   const note: FakeStep = { tool: "Bash", input: { command: `echo ${"x".repeat(390)}` } };
   const remove: FakeStep = { tool: "Bash", input: { command: "cd D:/教材 && rm *.docx" } };

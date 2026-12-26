@@ -6,8 +6,8 @@ import type { ConfirmedAction, ConfirmedStep, ConfirmedTarget } from "./teacher-
 /** After this, the teacher does not expect the step any more. The same time as for an answer. */
 export const CONSENT_LIMIT_MS = 10 * 60_000;
 
-/** `stopped`: the last step that the gate stopped before the teacher agreed. `several`: the teacher heard more than one target. `since`: what `by` did after the 同意. */
-export interface Consent { readonly by: string; agreed: AgreedStep; untilMs: number; stopped?: string; several: boolean; since: DoneStep[] }
+/** `stopped`: the last step that the gate stopped before the teacher agreed. `several`: the teacher heard more than one target. `since`: what `by` did after the 同意. `moved`: one of these steps can have put another file at the same path. */
+export interface Consent { readonly by: string; agreed: AgreedStep; untilMs: number; stopped?: string; several: boolean; since: DoneStep[]; moved: boolean }
 
 /** A step that needs a 同意. `action`: what it does, when that is sure. */
 export interface NeedsConsent { tool: string; input: StepInput; action?: ConfirmedAction }
@@ -23,7 +23,7 @@ export class Consents {
   constructor(private readonly clock: Clock) {}
 
   add(by: string, agreed: AgreedStep): void {
-    this.open.push({ by, agreed, untilMs: this.clock.now() + CONSENT_LIMIT_MS, stopped: this.stopped.get(by), several: agreed.targets.length > 1, since: [] });
+    this.open.push({ by, agreed, untilMs: this.clock.now() + CONSENT_LIMIT_MS, stopped: this.stopped.get(by), several: agreed.targets.length > 1, since: [], moved: false });
     this.stopped.delete(by);
   }
 
@@ -43,7 +43,11 @@ export class Consents {
       return used !== undefined && used.agreed.action !== "other" && (action === "close" || (onlyActs === true && action === used.agreed.action));
     };
     this.open = this.open.filter((one) => one.by !== by || !changes || stays(one));
-    for (const one of this.open) if (one.by === by) one.since.push(done);
+    for (const one of this.open) {
+      if (one.by !== by) continue;
+      one.since.push(done);
+      one.moved ||= changes && !deletedFiles(done.tool, done.input.command);
+    }
   }
 
   clear(): void {
@@ -60,7 +64,7 @@ export class Consents {
     for (const one of this.open.filter((consent) => consent.by === by)) {
       if (step.action !== undefined && step.action !== one.agreed.action) continue;
       const { targets } = one.agreed;
-      const numbers = sameTargets(one.agreed, step) ?? (await covered(one.agreed, { stoppedBefore: one.stopped === key, since: one.since }));
+      const numbers = (one.moved && one.agreed.action === "delete" ? null : sameTargets(one.agreed, step)) ?? (await covered(one.agreed, { stoppedBefore: one.stopped === key, since: one.since }));
       // During the wait another step can have used it, and the time can be over.
       if (!stillAsked()) return null;
       if (!this.open.includes(one) || one.agreed.targets !== targets || one.untilMs <= this.clock.now()) continue;
