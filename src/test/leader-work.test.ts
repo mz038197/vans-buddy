@@ -31,16 +31,15 @@ test("做不到時，前台收到原因和它找的名稱", async (t) => {
   assert.equal(w.said()[1].text, "結果：找不到「雷尼」這個檔案");
 });
 
-test("一句話說兩件事：第一件還在做時，第二個組員被擋；第一件做完後派第二個，兩件都做", async (t) => {
-  const second = start("m2", [{ tool: "mcp__vans__web_search" }]);
+test("一句話說兩件事：兩個組員同時做，各自說結果", async (t) => {
   const w = await atWork(t, {
-    prompts: [[[say("start", "正在打開講義，再查天氣")], [start("m1", [{ tool: OPEN, ms: 150 }]), second]]],
-    ends: [[[say("done", "講義打開了")], [second]], [[say("done", "明天會下雨")]]],
+    prompts: [[[say("start", "正在打開講義，再查天氣")], [start("m1", [{ tool: "mcp__vans__find_files", ms: 400 }]), start("m2", [{ tool: "WebSearch" }])]]],
+    ends: [[[say("done", "明天會下雨")]], [[say("done", "講義找到了")]]],
   });
   await w.until(() => w.said().length === 3);
-  assert.deepEqual(w.told().filter((text) => text === TEXT.oneMemberOnly), [TEXT.oneMemberOnly]);
-  assert.deepEqual(w.ran().filter((tool) => tool !== "mcp__vans__say"), ["Agent", OPEN, "Agent", "mcp__vans__web_search"]);
-  assert.deepEqual(w.said().map((s) => s.text), ["還在做：正在打開講義，再查天氣", "結果：講義打開了", "結果：明天會下雨"]);
+  assert.deepEqual(w.told().filter((text) => text !== TEXT.saidIt), []);
+  assert.deepEqual(w.ran().filter((tool) => tool === "Agent").length, 2);
+  assert.deepEqual(w.said().map((s) => s.text), ["還在做：正在打開講義，再查天氣", "結果：明天會下雨", "結果：講義找到了"]);
 });
 
 test("開組員失敗時，可以再開一個", async (t) => {

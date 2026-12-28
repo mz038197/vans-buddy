@@ -38,6 +38,9 @@ const SAY = "mcp__vans__say";
 /** So many times in a row, a question about one matter waits because the teacher said something new. */
 const MAX_HOLDS = 2;
 
+/** So many 組員 work at the same time (ADR 0010). */
+const MAX_MEMBERS = 3;
+
 /** One 通話. */
 interface Talk {
   readonly call: Call;
@@ -53,6 +56,8 @@ interface Talk {
 interface Member {
   /** `called`: the 組長 gave it a message after its work was over, and nothing told yet that it works again. `stopped` stays for good. */
   state: "works" | "called" | "rests" | "stopped";
+  /** With `called`: the step that called it. */
+  calledBy?: string;
   /** What it does, as the 組長 wrote it. Can be "". */
   thing: string;
   /** How many steps are over. They go on after the 組長 called it again. */
@@ -88,8 +93,13 @@ export class TeamBuddy {
   private readonly sent: Sent[] = [];
   /** By agentId. */
   private readonly members = new Map<string, Member>();
-  /** The 組長 starts a 組員, and nothing told of that 組員 yet. `stopped`: 「停」 came before that. */
-  private starting: { thing: string; stopped: boolean } | null = null;
+  /**
+   * The 組長 starts these 組員, and nothing told of them yet. `id`: the step that starts it. `stopped`: 「停」 came before that.
+   * Claude Code tells of them in this order, because the 工具關卡 lets the next start run only after the one before it (checked with the real one, VC-655).
+   */
+  private starting: { readonly id: string; readonly thing: string; stopped: boolean }[] = [];
+  /** The teacher heard that these things wait. */
+  private readonly waitingThings = new Set<string>();
   private readonly prompts = new Set<Prompt>();
   /** The 組長 read the notice that everything stopped. New texts wait for it. */
   private stopRead: Promise<void> = Promise.resolve();
@@ -109,12 +119,12 @@ export class TeamBuddy {
     this.toolGate = new ToolGate(ports.clock, {
       working: () => true,
       dictating: () => false,
-      refuse: (tool, by, input) => this.refuse(tool, by, input),
-      over: (tool, by, ok) => {
+      refuse: (tool, by, input, id) => this.refuse(tool, by, input, id),
+      over: (tool, by, ok, id) => {
         const member = this.members.get(by);
         if (member) member.steps++;
-        if (tool === START_MEMBER && by === "" && !ok) this.starting = null;
-        if (tool === CALL_MEMBER && by === "" && !ok) for (const one of this.members.values()) if (one.state === "called") one.state = "rests";
+        if (tool === START_MEMBER && !ok) this.starting = this.starting.filter((one) => one.id !== id);
+        if (tool === CALL_MEMBER && !ok) for (const one of this.members.values()) if (one.state === "called" && one.calledBy === id) one.state = "rests";
         // It gave the answer to a 組員, or it registered the 同意.
         if ((tool === CALL_MEMBER || tool === "mcp__vans__register_consent") && by === "" && ok) this.questions.goesOn();
       },
@@ -147,11 +157,10 @@ export class TeamBuddy {
       this.toolGate.dropConsent(id);
     } else if (known?.state === "stopped") this.ports.agent.stopMember(id);
     else if (known?.state !== "works") {
-      const { starting } = this;
-      if (!known) this.starting = null;
+      const starting = known ? undefined : this.starting.shift();
       const member: Member = { state: "works", thing: (known ?? starting)?.thing ?? "", steps: known?.steps ?? 0 };
       this.members.set(id, member);
-      if (known || !starting?.stopped) return;
+      if (!starting?.stopped) return;
       this.block(id, member);
       this.ports.agent.stopMember(id);
     }
@@ -266,10 +275,12 @@ export class TeamBuddy {
     // First hold back all steps, then stop: so no step comes between.
     const atWork = [...this.members].filter(([, { state }]) => state === "works" || state === "called");
     const stopped = atWork.map(([id, member]) => this.block(id, member));
-    if (this.starting && !this.starting.stopped) {
-      this.starting.stopped = true;
-      stopped.push({ member: null, thing: this.starting.thing, steps: 0, tools: [] });
+    for (const one of this.starting) {
+      if (one.stopped) continue;
+      one.stopped = true;
+      stopped.push({ member: null, thing: one.thing, steps: 0, tools: [] });
     }
+    if (all) this.waitingThings.clear();
     const rest = all || !stopped.length;
     let some = stopped.length > 0;
     let ownTurn = false;
@@ -384,10 +395,10 @@ export class TeamBuddy {
   }
 
   /** The rules for the steps of the 組長 and of the 組員 that the gate alone does not know. */
-  private refuse(tool: string, by: string, input: StepInput): string | null {
+  private refuse(tool: string, by: string, input: StepInput, id: string): string | null {
     if (by !== "") {
       // The step can come before the news of its start.
-      if (this.starting?.stopped && !this.members.has(by)) return TEXT.stepsStopped;
+      if (this.starting[0]?.stopped && !this.members.has(by)) return TEXT.stepsStopped;
       return { [SAY]: TEXT.memberCannotSpeak, [ANSWER_PERMISSION]: TEXT.memberCannotPermit, [STOP_MEMBER]: TEXT.memberCannotStop }[tool] ?? null;
     }
     // Claude Code needs a moment to end a turn that was stopped, also one without a prompt. The end of the notice shows that it is over.
@@ -397,13 +408,36 @@ export class TeamBuddy {
     if (tool === CALL_MEMBER) {
       const member = this.members.get(String(input.to));
       if (member?.state === "stopped") return TEXT.memberStopped;
-      if (member?.state === "rests") member.state = "called";
+      if (member?.state !== "rests") return null;
+      if (this.full) return this.waits(member.thing);
+      member.state = "called";
+      member.calledBy = id;
+      this.waitingThings.delete(member.thing);
       return null;
     }
     if (tool !== START_MEMBER) return null;
-    if (this.starting || [...this.members.values()].some(({ state }) => state === "works")) return TEXT.oneMemberOnly;
-    this.starting = { thing: typeof input.description === "string" ? input.description : "", stopped: false };
+    const thing = typeof input.description === "string" ? input.description : "";
+    if (this.full) return this.waits(thing);
+    this.starting.push({ id, thing, stopped: false });
+    this.waitingThings.delete(thing);
     return null;
+  }
+
+  /** No more 組員 can start now. */
+  private get full(): boolean {
+    const atWork = [...this.members.values()].filter(({ state }) => state === "works" || state === "called");
+    return atWork.length + this.starting.filter((one) => !one.stopped).length >= MAX_MEMBERS;
+  }
+
+  /** The teacher hears it one time. Returns what the 組長 must know. */
+  private waits(thing: string): string {
+    const { talk } = this;
+    if (talk?.connected && !this.waitingThings.has(thing)) {
+      this.waitingThings.add(thing);
+      talk.saidAt.push(talk.connected.now());
+      talk.call.say(forFront.waits(TEXT.thingWaits(thing)));
+    }
+    return TEXT.membersFull;
   }
 }
 

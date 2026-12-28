@@ -17,10 +17,10 @@ export interface ToolGateState {
   /** A 指令 is at work, and the teacher did not stop it. */
   working(): boolean;
   dictating(): boolean;
-  /** One more rule: why this step must not run, or null. The gate asks it one time for each step, when its turn came. `by`: the subagent, or "". */
-  refuse?(tool: string, by: string, input: StepInput): string | null;
+  /** One more rule: why this step must not run, or null. The gate asks it one time for each step, when its turn came. `by`: the subagent, or "". `id`: the step. */
+  refuse?(tool: string, by: string, input: StepInput, id: string): string | null;
   /** A step that could run is over. */
-  over?(tool: string, by: string, ok: boolean): void;
+  over?(tool: string, by: string, ok: boolean, id: string, input: StepInput): void;
 }
 
 interface Step {
@@ -31,8 +31,8 @@ interface Step {
   known: boolean;
   /** The tool, from the time that Claude Code asked for it. */
   tool: string | null;
-  /** The subagent that asked, once the gate let the step run. */
-  runs: { by: string } | null;
+  /** What the subagent asked for, once the gate let the step run. */
+  runs: { by: string; input: StepInput } | null;
   /** Aborts when stop() came while the step could run. */
   readonly stop: AbortController;
   /** Claude Code waits for the answer. */
@@ -139,7 +139,7 @@ export class ToolGate {
     step.state = ok ? "done" : "failed";
     // Claude Code did not wait for the answer.
     if (step.asked) this.answer(step, TEXT.stepTooLate);
-    if (step.runs && step.tool) this.state.over?.(step.tool, step.runs.by, ok);
+    if (step.runs && step.tool) this.state.over?.(step.tool, step.runs.by, ok, id, step.runs.input);
     this.check();
   }
 
@@ -179,13 +179,13 @@ export class ToolGate {
     if (before.some(({ state }) => state === "open")) return "wait";
     if (usesScreen(request.tool) && this.state.dictating()) return "wait";
     // Its turn came, so all earlier results are here.
-    return this.permit(request);
+    return this.permit(step.id, request);
   }
 
   /** null: the step may run. Else the reason for Claude Code. */
-  private permit({ tool, by, input }: StepRequest): string | null {
+  private permit(id: string, { tool, by, input }: StepRequest): string | null {
     const log = (result: string) => this.log?.(`gate ${tool}: ${result}`);
-    const refused = this.state.refuse?.(tool, by, input) ?? null;
+    const refused = this.state.refuse?.(tool, by, input, id) ?? null;
     if (refused !== null) {
       log("refused");
       return refused;
@@ -204,7 +204,7 @@ export class ToolGate {
     const { asked } = step;
     step.asked = null;
     if (blocked !== null) step.state = "failed";
-    else if (asked) step.runs = { by: asked.by };
+    else if (asked) step.runs = { by: asked.by, input: asked.input };
     asked?.answer(blocked);
   }
 
