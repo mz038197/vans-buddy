@@ -14,4 +14,4 @@ status: accepted, amended by ADR-0008, ADR-0010 and ADR-0012
 
 - 會用到老師的 Claude 訂閱額度，模型不經過 router。只有轉錄走 router 的 `vcr-auto`。
 - Claude Code 啟動要大約 20 秒，所以夥伴有「準備中」的狀態。
-- （ADR-0012 改了這一點：新版的工具關卡也會擋。）確認點只靠 `CLAUDE.md` 的指示和 `ask_teacher` 工具，因為權限預設全部開啟，Claude Code 幾乎不會送出權限請求。
+- （ADR-0012 改了這一點：新版由組長問老師，並登記老師的同意，不用 `ask_teacher`。工具關卡也會擋。新版的規則不在 `CLAUDE.md`，由夥伴在開始 session 時給。）確認點只靠 `CLAUDE.md` 的指示和 `ask_teacher` 工具，因為權限預設全部開啟，Claude Code 幾乎不會送出權限請求。
