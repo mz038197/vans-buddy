@@ -78,7 +78,7 @@ export class TeamMessages {
     this.check();
   }
 
-  /** The 夥伴 could not do it, so it goes to the 組長 now, also after the 通話. Not when the teacher stopped all after it. */
+  /** The 夥伴 could not do it, so it goes to the 組長 now, also after the 通話. Not when the teacher stopped all after it, or started a new 對話. */
   giveBack(delegation: string, sentence: TeacherSentence): void {
     if (sentence.startMs < this.dropBeforeMs) return;
     const line: Line = { who: "teacher", text: sentence.text, startMs: sentence.startMs, endMs: sentence.endMs };

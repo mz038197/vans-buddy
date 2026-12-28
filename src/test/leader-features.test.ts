@@ -76,7 +76,10 @@ test("電腦睡眠：前台聽不到；醒來太晚時結束通話並說明，�
   w.buddy.computerSleeps();
   assert.equal(w.calls.started[0].hearing, false);
   await w.pass(5000);
+  assert.equal(w.calls.started[0].reports, 0);
   w.buddy.computerWoke();
+  // The router hears at once that the 通話 goes on.
+  assert.equal(w.calls.started[0].reports, 1);
   assert.equal(w.calls.started[0].hearing, true);
   assert.equal(w.calls.started[0].endCalls, 0);
   // Each report during the sleep can be old.
@@ -185,6 +188,16 @@ test("聽寫中掛斷：結果和問題變成待回報，提示音等聽寫完�
   const next = await w.callAgain();
   assert.equal(next.setup.opening?.split("待回報：\n")[1], `1. ${ASKED}\n2. 結果：關於「打開講義」：講義打開了。`);
   assert.deepEqual(next.said, []);
+});
+
+test("聽寫時做完，而前台還在說前一句話：那不算念過結果", async () => {
+  const w = await dictates(frontSays(5600, "講義打開了。"));
+  done(w, "講義打開了。", "m1");
+  await w.pass(3000);
+  await w.paste();
+  assert.deepEqual(texts(w), ["結果：講義打開了。"]);
+  w.buddy.click();
+  assert.deepEqual(w.cues, ["result"]);
 });
 
 test("聽寫時用選單全部停止：貼上以後說停在哪裡，不說過時的開始；馬上掛斷時對話框還看得到", async () => {
@@ -560,8 +573,11 @@ test("指令紀錄：停掉的是「已取消」；開新對話以後舊的還�
   await w.to(4000);
   startMember(w, "m1", "打開講義");
   startMember(w, "m2", "查天氣");
+  // Its work is over, but the 組長 did not tell the result yet.
+  w.buddy.memberChanged("m2", false);
   w.buddy.stopMember("m1");
   w.buddy.memberStep("m1", "晚到");
+  assert.deepEqual(history(w).map(({ end }) => end), [TEXT.cancelled, null]);
   await w.buddy.newConversation();
   w.buddy.memberStep("m2", "晚到");
   await w.callAgain([...teacherSays(500, ["做新的事"]), ...delegation(2000, "b")]);

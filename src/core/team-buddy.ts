@@ -872,12 +872,8 @@ export class TeamBuddy {
     const messages = talk.connected?.messages;
     if (!messages) return;
     messages.take(delegation, sentence);
-    const { conversation } = this;
     try {
-      if (!(await this.ports.slides.turn(to))) {
-        if (this.conversation === conversation) messages.giveBack(delegation, sentence);
-        return;
-      }
+      if (!(await this.ports.slides.turn(to))) return messages.giveBack(delegation, sentence);
     } catch (err) {
       this.ports.log?.(`slides: ${reasonOf(err)}`);
       if (this.talk?.connected) this.sayTo(this.talk, fixed(forFront.failure(TEXT.pageNotTurned)), { talk, delegation }, "newer");
