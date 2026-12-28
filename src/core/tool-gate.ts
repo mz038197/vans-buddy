@@ -15,10 +15,10 @@ import type { ConfirmedAction } from "./teacher-question";
 import { TEXT } from "./text";
 
 export interface ToolGateState {
-  /** A 指令 is at work, and the teacher did not stop it. */
-  working(): boolean;
+  /** A 指令 is at work, and the teacher did not stop it. `by`: the subagent that wants to do a step, or "". */
+  working(by: string): boolean;
   dictating(): boolean;
-  /** One more rule: why this step must not run, or null. The gate asks it one time for each step, when its turn came. `by`: the subagent, or "". `id`: the step. */
+  /** One more rule: why this step must not run, or null. The gate asks it one time for each step, before the step waits for the 畫面 or a place. `by`: the subagent, or "". `id`: the step. */
   refuse?(tool: string, by: string, input: StepInput, id: string): string | null;
   /** A step that could run is over. */
   over?(tool: string, by: string, ok: boolean, id: string, input: StepInput): void;
@@ -38,6 +38,8 @@ interface Step {
   tool: string | null;
   /** What the subagent asked for, once the gate let the step run. */
   runs: { by: string; input: StepInput } | null;
+  /** ToolGateState.refuse let it run. */
+  permitted: boolean;
   /** Aborts when stop() came while the step could run. */
   readonly stop: AbortController;
   /** Claude Code waits for the answer. */
@@ -117,9 +119,9 @@ export class ToolGate {
     this.consents.register(agent, actions);
   }
 
-  /** The work of `agent` is done, or it was stopped. */
-  dropConsent(agent: string): void {
-    this.consents.drop(agent);
+  /** The work of `agent` is done or stopped, or the teacher is asked again. Returns if it had a 同意. */
+  dropConsent(agent: string): boolean {
+    return this.consents.drop(agent);
   }
 
   /**
@@ -166,6 +168,7 @@ export class ToolGate {
       if (step.state === "open") this.leaveScreen(step, false);
     }
     for (const id of ids) this.steps.set(id, null);
+    this.state.screen?.batchOver(by);
   }
 
   /** The turn of Claude Code is over, or it must stop. No step that waits runs any more. */
@@ -198,39 +201,37 @@ export class ToolGate {
   }
 
   private decide(step: Step, request: StepRequest): "wait" | string | null {
-    if (!this.state.working() || this.stopped.has(request.by)) return TEXT.stepsStopped;
+    if (!this.state.working(request.by) || this.stopped.has(request.by)) return TEXT.stepsStopped;
     const before = step.lane.slice(0, step.lane.indexOf(step));
     if (before.some(({ state }) => state === "failed")) return TEXT.earlierStepFailed;
     // At once, also while the teacher did not answer yet.
     if (before.some((s) => s.tool === ASK_TEACHER)) return TEXT.afterAskTeacher;
     if (before.some(({ state }) => state === "open")) return "wait";
-    if (this.state.waits?.(request.by)) return "wait";
-    const screen = usesScreen(request.tool) ? this.state.screen : undefined;
-    if (usesScreen(request.tool) && this.state.dictating()) return "wait";
-    const turn = screen?.ask(request.by, request.tool) ?? null;
-    if (turn !== null) return turn;
-    // Its turn came, so all earlier results are here.
-    const blocked = this.permit(step.id, request);
-    if (blocked === null) screen?.begins(request.by, step.id);
+    const { screen } = this.state;
+    const onScreen = usesScreen(request.tool);
+    if (!screen && onScreen && this.state.dictating()) return "wait";
+    // All earlier results are here. With `screen`, a step can still wait after this, and the 同意 can go in that time. So this comes again each time.
+    const { blocked, result } = this.permit(step, request);
+    if (blocked === null && screen) {
+      if (this.state.waits?.(request.by) || (onScreen && this.state.dictating())) return "wait";
+      const turn = onScreen ? screen.ask(request.by, request.tool) : null;
+      if (turn !== null) return turn;
+      if (onScreen) screen.begins(request.by, step.id);
+    }
+    this.log?.(`gate ${request.tool}: ${result}`);
     return blocked;
   }
 
-  /** null: the step may run. Else the reason for Claude Code. */
-  private permit(id: string, { tool, by, input }: StepRequest): string | null {
-    const log = (result: string) => this.log?.(`gate ${tool}: ${result}`);
-    const refused = this.state.refuse?.(tool, by, input, id) ?? null;
-    if (refused !== null) {
-      log("refused");
-      return refused;
-    }
-    if (tool === REGISTER_CONSENT && by !== "") {
-      log("not the leader");
-      return TEXT.onlyLeaderRegisters;
-    }
+  /** `blocked` null: the step may run. Else the reason for Claude Code. `result`: for the log. */
+  private permit(step: Step, { tool, by, input }: StepRequest): { blocked: string | null; result: string } {
+    const refused = step.permitted ? null : (this.state.refuse?.(tool, by, input, step.id) ?? null);
+    if (refused !== null) return { blocked: refused, result: "refused" };
+    step.permitted = true;
+    if (tool === REGISTER_CONSENT && by !== "") return { blocked: TEXT.onlyLeaderRegisters, result: "not the leader" };
     const actions = seenActions(tool, input, this.names.of(by, tool, input));
     const missing = this.consents.missing(by, actions);
-    log(!actions.length ? "runs" : missing.length ? "no consent" : "consent");
-    return missing.length ? TEXT.needsConsent(missing) : null;
+    if (missing.length) return { blocked: TEXT.needsConsent(missing), result: "no consent" };
+    return { blocked: null, result: actions.length ? "consent" : "runs" };
   }
 
   private answer(step: Step, blocked: string | null) {
@@ -249,7 +250,7 @@ export class ToolGate {
     if (known !== undefined) return known;
     const lane = this.lanes.get(by) ?? [];
     this.lanes.set(by, lane);
-    const step: Step = { id, lane, state: "open", known: false, tool: null, runs: null, stop: new AbortController(), asked: null };
+    const step: Step = { id, lane, state: "open", known: false, tool: null, runs: null, permitted: false, stop: new AbortController(), asked: null };
     lane.push(step);
     this.steps.set(id, step);
     return step;

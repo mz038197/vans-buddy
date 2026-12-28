@@ -16,6 +16,8 @@ interface OpenQuestion<Talk> {
   readonly member?: string;
   /** When the 前台 got it, in `talk`. */
   readonly askedMs: number;
+  /** The same moment, in the time of the clock. */
+  readonly at: number;
   /** The 組長 got words that the teacher said after that. */
   replied: boolean;
   readonly timer: unknown;
@@ -57,7 +59,7 @@ export class TeamQuestions<Talk> {
       this.end();
       this.tell(TEXT.questionTimeout(text, about), { member });
     }, ANSWER_LIMIT_MS);
-    this.open = { talk, about, text, member, askedMs, replied: false, timer };
+    this.open = { talk, about, text, member, askedMs, at: this.clock.now(), replied: false, timer };
     for (const permission of this.permissions.values()) {
       if (isFor(this.open, permission.member)) permission.question = this.open;
       permission.restart();
@@ -81,14 +83,30 @@ export class TeamQuestions<Talk> {
   }
 
   /**
-   * The 組長 goes on with the work. After words of the teacher, this means that it read the answer. `about`: only for this message.
+   * The 組長 goes on with the work. After words of the teacher, this means that it read the answer.
    * `member`: only for this 組員. Returns the question that is over now.
    */
-  goesOn({ about, member }: { about?: number; member?: string } = {}): { member?: string } | null {
+  goesOn({ member }: { member?: string } = {}): { member?: string } | null {
     const { open } = this;
-    if (!open?.replied || (about !== undefined && open.about !== about) || !isFor(open, member)) return null;
+    if (!open?.replied || !isFor(open, member)) return null;
     this.end();
     return open;
+  }
+
+  /**
+   * The 組長 says something about a thing of message `about`. This ends the open question only when it is about the same thing.
+   * One message can have several things. `member`: the 組員 that has it, or undefined for a thing without one. `since`: when that one started.
+   */
+  toldAbout(about: number, member?: string, since = -Infinity): void {
+    const { open } = this;
+    if (!open?.replied || open.about !== about) return;
+    // A question for no 組員 came before the start of the one that does the thing.
+    if (open.member === member || (open.member === undefined && since >= open.at)) this.end();
+  }
+
+  /** The open question is for this 組員. */
+  isOpenFor(member: string): boolean {
+    return this.open?.member === member;
   }
 
   /** This 組員 waits for the answer to a permission request. */

@@ -24,7 +24,7 @@ export const SAY_KINDS = ["start", "question", "done", "other"] as const;
  * One sentence of the 組長 for the teacher. `about`: the number of the message in which the teacher asked for this thing.
  * `thing`: a short name for it. A question must have it, because one message can have two things.
  * `read`: the number of the newest message that the 組長 read. For a question.
- * `member`: the agentId of the 組員 that needs the answer. For a question.
+ * `member`: the agentId of the 組員 that needs the answer, or that has the thing. Without it, no 組員 has the thing.
  */
 export interface LeadSays { text: string; about: number; kind: (typeof SAY_KINDS)[number]; thing?: string; read?: number; member?: string }
 
@@ -64,6 +64,8 @@ interface Member {
   thing: string;
   /** How many steps are over. They go on after the 組長 called it again. */
   steps: number;
+  /** When it started for the first time. */
+  since: number;
   /** The 組長 asked the teacher for it, and it did not work since then. So at rest, its work is not done. */
   asks?: boolean;
 }
@@ -109,7 +111,7 @@ export class TeamBuddy {
   private readonly grants = new Map<string, { readonly tool: string; ends: number | null }>();
   /** 「停」 came, and the 組長 must ask which one. That question does not wait for another one. */
   private asksWhich = false;
-  /** The teacher heard that these things wait. */
+  /** The teacher heard that these things wait, by the name that the 組長 gave. It can start one with another name, so an old name can stay here. */
   private readonly waitingThings = new Set<string>();
   private readonly prompts = new Set<Prompt>();
   /** The 組長 read the notice that everything stopped. New texts wait for it. */
@@ -134,7 +136,8 @@ export class TeamBuddy {
     this.screen = new ScreenTurn(ports.clock, () => this.toolGate.check());
     // The 組員 work on after the turn of the 組長, so the gate never hears of the end of a turn here.
     this.toolGate = new ToolGate(ports.clock, {
-      working: () => true,
+      // The step can come before the news of the start of its 組員.
+      working: (by) => by === "" || this.members.has(by) || !this.starting[0]?.stopped,
       dictating: () => this.dictation,
       waits: (by) => this.held.includes(by),
       screen: this.screen,
@@ -175,7 +178,10 @@ export class TeamBuddy {
     if (!working) {
       if (known) this.ends++;
       // Not by the 夥伴: Claude Code itself stopped it.
-      if (stopped && known?.state === "works") this.tellStopped("other", this.block([id, known]));
+      if (stopped && known?.state === "works") {
+        this.screen.release(id, true);
+        this.tellStopped("other", this.block([id, known]));
+      }
       if (known?.state === "works") known.state = "rests";
       this.toolGate.dropConsent(id);
       this.screen.release(id);
@@ -186,7 +192,7 @@ export class TeamBuddy {
     } else if (known?.state === "stopped") this.ports.agent.stopMember(id);
     else if (known?.state !== "works") {
       const starting = known ? undefined : this.starting.shift();
-      const member: Member = { state: "works", thing: (known ?? starting)?.thing ?? "", steps: known?.steps ?? 0 };
+      const member: Member = { state: "works", thing: (known ?? starting)?.thing ?? "", steps: known?.steps ?? 0, since: known?.since ?? this.ports.clock.now() };
       this.members.set(id, member);
       // The message of the 組長 came after its end, so nobody made a place for it.
       if (known?.state === "rests") this.worksAgain(id);
@@ -229,9 +235,11 @@ export class TeamBuddy {
   say({ text, about, kind, thing, read, member }: LeadSays): string {
     const message = this.sent[about - 1];
     if (!message) return TEXT.noSuchMessage(about, this.sent.length);
+    // The teacher can say no now. So nothing that the teacher agreed to before counts any more.
+    const gone = kind === "question" && this.dropAgreed(member) ? TEXT.consentsGone : "";
     if (kind !== "question") {
-      const over = this.questions.goesOn({ about });
-      if (kind === "done") this.asksNoMore(over);
+      this.questions.toldAbout(about, member, this.members.get(member ?? "")?.since);
+      if (kind === "done" && member !== undefined && !this.questions.isOpenFor(member)) this.asksNoMore({ member });
       this.holds.delete(message.matter);
     }
     if (kind === "start" && message.started) return TEXT.startSaidBefore;
@@ -251,13 +259,13 @@ export class TeamBuddy {
       const asker = this.members.get(member ?? "");
       if (asker) asker.asks = true;
       const wait = this.asksWhich ? null : this.questions.refuse(talk, about, member);
-      if (wait !== null) return wait;
+      if (wait !== null) return wait + gone;
       const newest = this.sent.length;
       const unread = talk.connected.messages.waiting ? TEXT.questionHeld : read !== newest ? TEXT.questionUnread(newest) : null;
       const holds = this.holds.get(message.matter) ?? 0;
       if (unread !== null && holds < MAX_HOLDS) {
         this.holds.set(message.matter, holds + 1);
-        return unread;
+        return unread + gone;
       }
       this.holds.clear();
       this.asksWhich = false;
@@ -270,7 +278,7 @@ export class TeamBuddy {
     const words = { start: forFront.narration, question: ask, done: forFront.result, other: (other: string) => other }[kind](text);
     talk.call.say(words, talk === message.talk ? message.delegation : undefined);
     if (kind !== "question") return TEXT.saidIt;
-    return TEXT.questionAsked + (putOff ? TEXT.questionPutOff(putOff.text, putOff.about) : "");
+    return TEXT.questionAsked + gone + (putOff ? TEXT.questionPutOff(putOff.text, putOff.about) : "");
   }
 
   /** A 權限開關 is off, and a 組員 needs it. The 組長 asks the teacher. `member`: its agentId. Resolves with the optionId of the answer. */
@@ -281,15 +289,29 @@ export class TeamBuddy {
       if (grant.tool === ask.tool) this.grants.delete(member);
       return ask.options.find((o) => o.kind === "allow_once")?.optionId ?? null;
     }
+    // The teacher is asked again.
+    this.grants.delete(member);
     const answer = this.questions.permission(ask, member, () => {
       this.placeChanged();
       return this.placeFree();
     });
-    this.screen.release(member);
+    this.screen.waitsForTeacher(member);
     const optionId = await answer;
     this.worksAgain(member);
-    if (!this.grants.has(member)) this.asksNoMore({ member });
+    if (this.grants.has(member)) return optionId;
+    this.asksNoMore({ member });
+    if (optionId !== ask.options.find((o) => o.kind === "allow_once")?.optionId) this.dropAgreed(member);
     return optionId;
+  }
+
+  /** Forget what the teacher agreed to for this 組員. Without `member`, nobody knows whom it is about, so for all of them. Returns if a registered 同意 was there. */
+  private dropAgreed(member?: string): boolean {
+    let dropped = false;
+    for (const id of member === undefined ? [...this.members.keys()] : [member]) {
+      this.grants.delete(id);
+      if (this.toolGate.dropConsent(id)) dropped = true;
+    }
+    return dropped;
   }
 
   /** The teacher answered this 組員, or the time for it is over. It goes on, before all that did not start yet. */
@@ -348,7 +370,7 @@ export class TeamBuddy {
 
   /**
    * `all` false: only the one 組員 at work, or of several the one that has the 畫面, because the teacher sees that one. When none has it,
-   * the 組長 asks which one. When none works, 「停」 is about what comes next, so it stops the same as `all`.
+   * the 組長 asks which one. It also asks when none works and several wait for an answer. When nothing else is there, 「停」 is about what comes next, so it stops the same as `all`.
    * `saidMs`: when the teacher said it, in the 通話.
    */
   private stop(all: boolean, saidMs?: number) {
@@ -359,6 +381,10 @@ export class TeamBuddy {
       // One that waits for the teacher is not at work, but it is there when nothing else is.
       const working = atWork.filter(([id]) => !this.questions.waits(id));
       if (working.length + starts.length) atWork = working;
+      else {
+        const waiting = [...atWork, ...this.asking];
+        if (waiting.length > 1) return this.askWhich(waiting);
+      }
       if (atWork.length + starts.length > 1) {
         atWork = atWork.filter(([id]) => id === this.screen.user);
         if (!atWork.length) return this.askWhich();
@@ -379,7 +405,7 @@ export class TeamBuddy {
       if (saidMs !== undefined && this.talk?.connected?.messages.drop(saidMs)) some = true;
       if (this.questions.drop()) some = true;
       // They stopped their work to ask.
-      stopped.push(...this.block(...[...this.members].filter(([, one]) => one.state === "rests" && one.asks)));
+      stopped.push(...this.block(...this.asking));
       for (const prompt of this.prompts) {
         if (prompt.stopped) continue;
         if (prompt.kind === "message") some = true;
@@ -394,10 +420,11 @@ export class TeamBuddy {
     if (some || ownTurn || unread.length) this.tellStopped(rest ? "all" : "one", stopped, unread, some && !unread.length ? TEXT.stoppedBeforeStart : "");
   }
 
-  private askWhich() {
+  /** `waiting`: none works, and these wait for an answer. */
+  private askWhich(waiting?: [id: string, member: Member][]) {
     this.asksWhich = true;
-    const things = [...this.busy.map(([id, { thing }]) => TEXT.memberAtWork(thing, id)), ...this.starting.map(({ thing }) => TEXT.memberAtWork(thing, null))];
-    void this.notify(TEXT.stopWhich(things, this.sent.length));
+    const things = [...(waiting ?? this.busy).map(([id, { thing }]) => TEXT.memberAtWork(thing, id)), ...this.starting.map(({ thing }) => TEXT.memberAtWork(thing, null))];
+    void this.notify(TEXT.stopWhich(things, this.sent.length, waiting !== undefined));
   }
 
   /** From now on, nothing of these 組員 runs, and nobody asks or agrees for them. */
@@ -499,8 +526,6 @@ export class TeamBuddy {
   /** The rules for the steps of the 組長 and of the 組員 that the gate alone does not know. */
   private refuse(tool: string, by: string, input: StepInput, id: string): string | null {
     if (by !== "") {
-      // The step can come before the news of its start.
-      if (this.starting[0]?.stopped && !this.members.has(by)) return TEXT.stepsStopped;
       return { [SAY]: TEXT.memberCannotSpeak, [ANSWER_PERMISSION]: TEXT.memberCannotPermit, [STOP_MEMBER]: TEXT.memberCannotStop }[tool] ?? null;
     }
     // Claude Code needs a moment to end a turn that was stopped, also one without a prompt. The end of the notice shows that it is over.
@@ -526,6 +551,8 @@ export class TeamBuddy {
     if (tool !== START_MEMBER) return null;
     const thing = typeof input.description === "string" ? input.description : "";
     if (this.full) return this.waits(thing);
+    // Nothing was at work, so what waited before is started or not wanted any more.
+    if (!this.atWork) this.waitingThings.clear();
     this.starting.push({ id, thing, stopped: false });
     this.waitingThings.delete(thing);
     return null;
@@ -534,6 +561,11 @@ export class TeamBuddy {
   /** The 組員 whose work is not over, by agentId. It can wait for a permission. */
   private get busy(): [id: string, member: Member][] {
     return [...this.members].filter(([, { state }]) => state === "works" || state === "called");
+  }
+
+  /** The 組員 that stopped their work to ask the teacher. */
+  private get asking(): [id: string, member: Member][] {
+    return [...this.members].filter(([, { state, asks }]) => state === "rests" && asks);
   }
 
   /** How many 組員 work or start now. One that waits for the teacher does not count. */
@@ -547,10 +579,9 @@ export class TeamBuddy {
     return this.atWork >= MAX_MEMBERS;
   }
 
-  /** For the 組長: things wait, and one can start now. */
+  /** For the 組長: a thing had to wait, maybe it still does, and one can start now. */
   private placeFree(): string {
-    const things = [...this.waitingThings].filter(Boolean);
-    return things.length && !this.full ? TEXT.placeFree(things) : "";
+    return this.waitingThings.size && !this.full ? TEXT.placeFree : "";
   }
 
   /** Maybe one that the teacher answered can go on now. */

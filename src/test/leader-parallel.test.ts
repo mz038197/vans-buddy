@@ -8,6 +8,7 @@ import type { FakeStep } from "./fake-acp-agent";
 import { delegation, teacherSays } from "./fake-call";
 import { ask, atWork, inCall, longWork, ONE_THING, OPEN, permit, register, say, startThing, stopMember, tell } from "./fake-team";
 
+type Team = Awaited<ReturnType<typeof working>>;
 type Work = Awaited<ReturnType<typeof atWork>>;
 const queued = (w: Work) => w.said().map((s) => s.text).filter((text) => text.startsWith("排隊："));
 
@@ -147,6 +148,7 @@ test("先到先用；一個組員失敗或被停掉時，畫面讓給下一個",
   w.buddy.memberChanged("m1", false);
   await w.pass();
   assert.deepEqual([third.result, second.result], [null, undefined]);
+  await third.end();
   w.buddy.stopMember("m3");
   await w.pass();
   assert.equal(second.result, null);
@@ -170,6 +172,33 @@ test("被關卡擋下的步驟不佔畫面", async () => {
   const other = w.step("m2", FOCUS);
   await w.pass();
   assert.deepEqual([close.result, other.result], [TEXT.needsConsent(["close"]), null]);
+});
+
+test("不能做的步驟馬上被擋，不等畫面、聽寫或空位，也不佔畫面：組長用畫面的工具，和沒有同意的步驟", async () => {
+  const w = await working(2);
+  await w.does("m1", FOCUS);
+  w.buddy.dictating(true);
+  const [leader, close] = [w.step("", CLICK), w.step("m2", "mcp__agent-desktop__desktop_close_app")];
+  await w.pass();
+  assert.deepEqual([leader.result, close.result], [TEXT.onlyMembersWork, TEXT.needsConsent(["close"])]);
+  await close.end(false);
+  await leader.end(false);
+  w.buddy.dictating(false);
+  w.buddy.memberChanged("m1", false);
+  await w.step("", OPEN).end(false);
+  await w.does("m2", FOCUS);
+});
+
+test("還沒報到的組員在等畫面時說「全部停」：它的步驟不做", async () => {
+  const w = await working(1);
+  await w.does("m1", FOCUS);
+  const start = w.step("", "Agent", { description: "打開講義" });
+  const early = w.step("m9", FOCUS);
+  await w.pass();
+  assert.deepEqual([start.result, early.result], [null, undefined]);
+  w.buddy.stopAll();
+  await w.pass(4000);
+  assert.equal(early.result, TEXT.stepsStopped);
 });
 
 test("老師聽寫時，用畫面的步驟等它做完，其他的照做；聽寫完，先給原來用畫面的那一個", async () => {
@@ -288,6 +317,26 @@ test("老師回答以後，那個組員排在先問的前面拿畫面，而且�
   assert.equal(early.result, null);
 });
 
+test("讀取視窗和點擊在同一批：點擊先擋下，組員看過讀取的結果，下一批才能做", async () => {
+  const w = await working(1, [...ONE_THING, ...answer(9000, "可以")]);
+  w.buddy.memberChanged("m1", false);
+  w.buddy.say(question("要按下去嗎？", "m1"));
+  await w.to(13_000);
+  await w.call("m1");
+  const { toolGate } = w.buddy;
+  const [read, click] = [toolGate.mayRun("r1", SNAPSHOT, "m1"), toolGate.mayRun("c1", CLICK, "m1")];
+  assert.equal(await read, null);
+  toolGate.ended("r1", true);
+  assert.equal(await click, TEXT.lookFirst);
+  toolGate.batchOver(["r1", "c1"], "m1");
+  // It knows the window now, so later both can come together.
+  await w.does("m1", CLICK);
+  const [again, next] = [toolGate.mayRun("r2", SNAPSHOT, "m1"), toolGate.mayRun("c2", CLICK, "m1")];
+  assert.equal(await again, null);
+  toolGate.ended("r2", true);
+  assert.equal(await next, null);
+});
+
 test("沒有用過畫面就問老師的組員，回答以後也要先讀取視窗；組長沒有填是哪個組員時也一樣", async () => {
   for (const named of ["m1", undefined]) {
     const w = await working(1, [...ONE_THING, ...answer(9000, "可以")]);
@@ -345,7 +394,7 @@ test("等權限的組員讓出畫面，也不算在 3 件裡，組長知道排�
   void w.buddy.permissionRequest(permission("Bash"), "m1").then((r) => (result = r));
   await w.pass();
   assert.equal(other.result, null);
-  assert.match(w.agent.prompts.at(-1)!, /權限請求 1.*現在有空位.*「寫公告」/);
+  assert.match(w.agent.prompts.at(-1)!, /權限請求 1.*現在有空位/);
   await w.begin("寫公告", "m4");
   w.buddy.memberChanged("m3", false);
   w.buddy.say(question("哪一張照片？", "m3"));
@@ -392,6 +441,118 @@ test("組長叫組員再做那一步時，組員剛好先結束了，Claude Code
   void w.buddy.permissionRequest(permission(CLICK), "m1");
   await w.pass();
   assert.equal(w.agent.prompts.length, prompts + 1);
+});
+
+/** The teacher agreed to a click of m1, and m1 read the window again. The click did not run yet. */
+async function agreedClick() {
+  const w = await working(1, [...ONE_THING, ...answer(9000, "可以"), ...answer(16_000, "不要按")]);
+  const click = w.step("m1", CLICK);
+  await w.pass();
+  const first = w.buddy.permissionRequest(permission(CLICK), "m1");
+  w.buddy.say(question("要按下去嗎？", "m1"));
+  await w.to(13_000);
+  w.buddy.answerPermission(1, true);
+  assert.equal(await first, "no");
+  await click.end(false);
+  // It reads the message in the same run.
+  await w.step("", "SendMessage", { to: "m1" }).end();
+  await w.does("m1", SNAPSHOT);
+  return w;
+}
+
+for (const how of ["有填組員", "沒有填組員", "新的權限請求"]) {
+  test(`老師同意過，內容變了又問一次（${how}），老師說不要：舊的同意沒有了，那一步要重新問`, async () => {
+    const w = await agreedClick();
+    let other: Promise<string | null> | undefined;
+    if (how === "新的權限請求") other = w.buddy.permissionRequest(permission(TYPE), "m1");
+    else w.buddy.memberChanged("m1", false);
+    if (how !== "新的權限請求") assert.equal(w.buddy.say(question("內容變了，還要按嗎？", how === "有填組員" ? "m1" : undefined, 2)), TEXT.questionAsked);
+    await w.to(20_000);
+    if (other) {
+      w.buddy.answerPermission(2, false);
+      assert.equal(await other, "no");
+    } else await w.call("m1");
+    const prompts = w.agent.prompts.length;
+    void w.buddy.permissionRequest(permission(CLICK), "m1");
+    await w.pass();
+    assert.equal(w.agent.prompts.length, prompts + 1);
+    assert.match(w.agent.prompts.at(-1)!, /權限請求/);
+  });
+}
+
+const CLOSE = "mcp__agent-desktop__desktop_close_app";
+for (const how of ["有填組員", "沒有填組員", "權限請求"]) {
+  test(`登記過同意以後又問老師（${how}），老師說不要：舊的登記不算，正在等畫面的那一步也不做`, async () => {
+    const w = await working(2, [...ONE_THING, ...answer(9000, "不要關")]);
+    await w.does("m2", FOCUS);
+    w.buddy.toolGate.registerConsent("m1", ["close"]);
+    const waits = w.step("m1", CLOSE);
+    await w.pass();
+    assert.equal(waits.result, undefined);
+    if (how === "權限請求") {
+      const request = w.buddy.permissionRequest(permission("Bash"), "m1");
+      w.buddy.answerPermission(1, false);
+      assert.equal(await request, "no");
+    } else assert.equal(w.buddy.say(question("要關掉嗎？", how === "有填組員" ? "m1" : undefined)), TEXT.questionAsked + TEXT.consentsGone);
+    w.buddy.memberChanged("m2", false);
+    await w.pass();
+    assert.equal(waits.result, TEXT.needsConsent(["close"]));
+  });
+}
+
+test("問題還不能念時，舊的登記也取消，而且組長會知道", async () => {
+  const w = await working(2);
+  assert.equal(w.buddy.say(question("哪一張照片？", "m2")), TEXT.questionAsked);
+  w.buddy.toolGate.registerConsent("m1", ["close"]);
+  assert.equal(w.buddy.say(question("要關掉嗎？", "m1")), TEXT.questionWaits("哪一張照片？", 1) + TEXT.consentsGone);
+});
+
+test("問一個組員的事，不會取消別的組員的登記", async () => {
+  const w = await working(2);
+  w.buddy.toolGate.registerConsent("m2", ["close"]);
+  assert.equal(w.buddy.say(question("哪一份講義？", "m1")), TEXT.questionAsked);
+  const close = w.step("m2", "Bash", { command: "taskkill /IM LINE.exe" });
+  await w.pass();
+  assert.equal(close.result, null);
+});
+
+for (const kind of ["start", "done", "other"] as const) {
+  test(`同一則有好幾件事：組長說別件事的 ${kind} 時，那個組員的問題還開著，回答照樣算數`, async () => {
+    for (const named of ["m2", undefined]) {
+      const w = await working(3, [...ONE_THING, ...answer(9000, "第一份")]);
+      for (const id of ["m1", "m2"]) w.buddy.memberChanged(id, false);
+      w.buddy.say(question("哪一份講義？", "m1"));
+      await w.to(13_000);
+      w.buddy.say({ kind, text: "明天會下雨", about: 1, member: named });
+      assert.equal(w.said().at(-1)?.text.endsWith("明天會下雨"), true);
+      assert.equal(w.buddy.say(question("哪一張照片？", "m3", 2)), TEXT.questionWaits("哪一份講義？", 1));
+      await w.begin("寫公告", "m4");
+      await w.begin("寄信", "m5");
+      // It still waits for this answer, so it does not wait like a new thing, and it reads the window first.
+      await w.call("m1");
+      w.buddy.memberChanged("m4", false);
+      const click = w.step("m1", CLICK);
+      await w.pass();
+      assert.equal(click.result, TEXT.readFirst);
+    }
+  });
+}
+
+test("組長說那個組員自己的事做完時，它的問題就結束；沒有組員的問題，照舊用那一則結束", async () => {
+  const w = await working(2, [...ONE_THING, ...answer(9000, "不要"), ...answer(16_000, "不要")]);
+  w.buddy.memberChanged("m1", false);
+  w.buddy.say(question("要按下去嗎？", "m1"));
+  await w.to(13_000);
+  w.buddy.say({ kind: "done", text: "沒有按", about: 1, member: "m1" });
+  assert.equal(w.buddy.stopMember("m1"), TEXT.memberIsDone);
+  const mail = { kind: "question" as const, text: "要寄嗎？", about: 1, read: 2, thing: "寄信" };
+  assert.equal(w.buddy.say(mail), TEXT.questionAsked);
+  await w.to(20_000);
+  // m2 worked before this question, so the result is about another thing.
+  w.buddy.say({ kind: "done", text: "照片找到了", about: 1, member: "m2" });
+  assert.equal(w.buddy.say({ ...question("哪一張照片？", "m2", 3), about: 2 }), TEXT.questionWaits("要寄嗎？", 1));
+  w.buddy.say({ kind: "done", text: "信沒有寄", about: 1 });
+  assert.equal(w.buddy.say({ ...question("哪一張照片？", "m2", 3), about: 2 }), TEXT.questionAsked);
 });
 
 test("權限請求回答過、之後做完的組員，不算還在等老師", async () => {
@@ -509,7 +670,107 @@ test("只有一件在做，另一件在等權限時說「停」：停掉在做�
 test("停掉一件以後，組長知道排隊的事可以派了", async () => {
   const w = await working(3);
   await w.step("", "Agent", { description: "寫公告" }).end(false);
-  assert.match(w.buddy.stopMember("m2"), /現在有空位.*「寫公告」/);
+  assert.match(w.buddy.stopMember("m2"), /現在有空位/);
+});
+
+test("排隊的事換個說法派出去以後，或老師取消以後，夥伴不會再叫組長派它", async () => {
+  const w = await working(3);
+  await w.step("", "Agent", { description: "寫公告" }).end(false);
+  assert.doesNotMatch(w.buddy.stopMember("m2"), /寫公告/);
+  await w.begin("寫期末公告", "m4");
+  void w.buddy.permissionRequest(permission("Bash"), "m1");
+  await w.pass();
+  assert.match(w.agent.prompts.at(-1)!, /權限請求 1.*現在有空位.*已經派過.*不要再派/);
+  assert.doesNotMatch(w.agent.prompts.at(-1)!, /寫公告/);
+});
+
+test("沒有人在做，兩個以上的組員在等老師回答時說「停」：組長問要停哪一件；只有一個在等時就停它", async () => {
+  for (const byPermission of [false, true]) {
+    const w = await working(2, [...ONE_THING, ...teacherSays(7000, ["停"])]);
+    if (byPermission) void w.buddy.permissionRequest(permission("Bash"), "m1");
+    else w.buddy.memberChanged("m1", false);
+    w.buddy.memberChanged("m2", false);
+    w.buddy.say(question("哪一份講義？", "m1"));
+    // It must wait for the first question, but its work is not over.
+    w.buddy.say(question("哪一張照片？", "m2"));
+    await w.to(10_000);
+    assert.deepEqual(w.agent.stopped, []);
+    assert.equal(w.agent.cancelCalls, 0);
+    assert.match(w.agent.prompts.at(-1)!, /在等老師回答.*「第 1 件」（組員 m1）、「第 2 件」（組員 m2）/);
+    assert.match(w.buddy.stopMember("m2"), /^已經停掉/);
+    assert.equal(await w.buddy.toolGate.mayRun("late", "Read", "m2"), TEXT.stepsStopped);
+  }
+  const one = await working(2, [...ONE_THING, ...teacherSays(7000, ["停"])]);
+  for (const id of ["m1", "m2"]) one.buddy.memberChanged(id, false);
+  one.buddy.say(question("哪一份講義？", "m1"));
+  await one.to(10_000);
+  assert.match(one.agent.prompts.at(-1)!, /「第 1 件」（組員 m1）.*都停了/);
+});
+
+const STOPS = {
+  "stop_member": (w: Team) => void w.buddy.stopMember("m1"),
+  "全部停": (w: Team) => w.buddy.stopAll(),
+  "Claude Code 停掉": (w: Team) => w.buddy.memberChanged("m1", false, true),
+  "停": (w: Team) => w.to(10_000),
+};
+for (const [how, stop] of Object.entries(STOPS)) {
+  test(`${how}：停的時候正在做用畫面的那一步時，3 秒後才把畫面給下一個；沒有在做就馬上給`, async () => {
+    for (const running of [true, false]) {
+      const w = await working(2, how === "停" ? [...ONE_THING, ...teacherSays(7000, ["停"])] : ONE_THING);
+      const typing = w.step("m1", TYPE);
+      if (!running) {
+        await w.pass();
+        await typing.end();
+      }
+      if (how === "停") {
+        // The stop comes in this time. It is one of the moments in it.
+        while (!w.agent.stopped.length) await w.pass(100);
+      } else await stop(w);
+      if (how === "全部停") {
+        w.buddy.memberChanged("m1", false, true);
+        await w.pass();
+        await w.begin("新的事", "m5");
+      }
+      const next = w.step(how === "全部停" ? "m5" : "m2", FOCUS);
+      // Claude Code says at once that the step is over. That does not mean that the tool stopped.
+      if (running) await typing.end(false);
+      await w.pass(2800);
+      assert.equal(next.result, running ? undefined : null, String(running));
+      await w.pass(300);
+      assert.equal(next.result, null);
+    }
+  });
+}
+
+test("Claude Code 先報那一步失敗，才說組員停掉了：畫面也等 3 秒", async () => {
+  const w = await working(2);
+  const typing = w.step("m1", TYPE);
+  const next = w.step("m2", FOCUS);
+  await typing.end(false);
+  w.buddy.memberChanged("m1", false, true);
+  await w.pass(2800);
+  assert.equal(next.result, undefined);
+  await w.pass(300);
+  assert.equal(next.result, null);
+});
+
+test("老師同意以後直接做的那一步，停的時候也等 3 秒；還在等權限的那一步不用等", async () => {
+  for (const agreed of [true, false]) {
+    const w = await working(2, [...ONE_THING, ...answer(9000, "可以")]);
+    w.step("m1", "mcp__vans__open_url");
+    await w.pass();
+    void w.buddy.permissionRequest(permission("mcp__vans__open_url"), "m1");
+    w.buddy.say(question("要打開網頁嗎？", "m1"));
+    await w.to(13_000);
+    if (agreed) assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionAnswered(true));
+    await w.pass();
+    w.buddy.stopMember("m1");
+    const next = w.step("m2", FOCUS);
+    await w.pass(2800);
+    assert.equal(next.result, agreed ? undefined : null);
+    await w.pass(300);
+    assert.equal(next.result, null);
+  }
 });
 
 // ---- the instructions ----

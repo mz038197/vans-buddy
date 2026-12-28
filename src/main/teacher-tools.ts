@@ -82,7 +82,7 @@ export function sayTool(buddy: () => { say(words: LeadSays): string }): BuddyToo
       about: z.number().int().describe("The number N of the message (第 N 則) in which the teacher asked for this thing"),
       thing: z.string().trim().optional().describe("Only for a question, and a question must have it: a short name for the thing that it is about, for example 「寄成績單」. The teacher hears it before the question"),
       read: z.number().int().optional().describe("Only for a question, and a question must have it: the number N of the newest message (第 N 則) that you read. A 夥伴通知 has no number and does not count"),
-      member: z.string().trim().optional().describe("Only for a question that a 組員 needs: its agentId. When that 組員 is stopped, the question ends too"),
+      member: z.string().trim().optional().describe("The agentId of the 組員 that needs the answer, or whose thing this sentence is about. Leave it out only when no 組員 has the thing. When that 組員 is stopped, its question ends too"),
       kind: z.enum(SAY_KINDS).describe("start = the work starts, question = ask the teacher, done = the work is done or cannot be done, other = anything else"),
     },
     run: (words) => buddy().say(words),
