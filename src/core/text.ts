@@ -88,6 +88,7 @@ export const TEXT = {
   teacherTooEarly: "老師（前台還在說話時）",
   saidIt: "已經交給前台念。",
   questionAsked: "已經交給前台念。老師說話以後，你會收到新的訊息，所以這一輪先結束。",
+  questionNeedsThing: "沒有念：問題要填 thing，用幾個字說是哪一件事，例如「寄成績單」。填好再說一次。",
   questionHeld: "沒有念：老師又說了新的話，你還沒看到。這一輪先結束，新的話馬上會給你。看完再決定還要不要問。",
   /** `about`: the number of the message that the open question belongs to. */
   questionWaits: (question: string, about: number) =>

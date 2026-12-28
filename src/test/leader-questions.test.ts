@@ -5,24 +5,26 @@ import assert from "node:assert/strict";
 import { TEXT } from "../core/text";
 import { LEAD_RULES, teamSession } from "../main/team-rules";
 import { delegation, frontSays, teacherSays } from "./fake-call";
-import { atWork, DELETE, inCall, OPEN, permit, register, say, start } from "./fake-team";
+import { ask, atWork, DELETE, inCall, OPEN, permit, register, say, start } from "./fake-team";
 
 const MAIL = [...teacherSays(500, ["把成績單寄給家長"]), ...delegation(2900, "a")];
 /** The 組長 gets it at about `startMs` + 3000. */
 const answer = (startMs: number, text: string) => [...teacherSays(startMs, [text]), ...delegation(startMs + 2000)];
-const question = (text: string, about = 1) => ({ kind: "question" as const, text, about });
+const question = (text: string, about = 1, thing = "寄成績單") => ({ kind: "question" as const, text, about, thing });
 
 // ---- only the words ----
 
-test("問題先說是哪一件事；上一句晚到的後半也算在裡面", async () => {
-  const w = await inCall(MAIL);
-  await w.to(5000);
-  assert.equal(w.buddy.say(question("要寄給 30 位家長嗎？")), TEXT.questionAsked);
-  assert.equal(w.said().at(-1)?.text, "問題：關於「把成績單寄給家長」：要寄給 30 位家長嗎？");
-  const late = await inCall([...teacherSays(500, ["幫我把燈箱"]), ...delegation(2600), ...teacherSays(1800, ["關掉"], { lateMs: 2500 })]);
-  await late.to(6000);
-  late.buddy.say(question("哪一個燈箱？", 2));
-  assert.equal(late.said().at(-1)?.text, "問題：關於「幫我把燈箱關掉」：哪一個燈箱？");
+test("問題先說是哪一件事，用組長給的名稱：同一則有兩件事時，各有自己的名稱；沒有名稱就不念", async () => {
+  const w = await inCall([...teacherSays(500, ["把成績單寄給家長"]), ...teacherSays(3500, ["再查天氣"]), ...delegation(5500), ...answer(9000, "可以")]);
+  await w.to(8000);
+  assert.equal(w.agent.prompts.length, 1);
+  assert.equal(w.buddy.say({ kind: "question", text: "要寄給 30 位家長嗎？", about: 1 }), TEXT.questionNeedsThing);
+  assert.deepEqual(w.said().filter((s) => s.text), []);
+  assert.equal(w.buddy.say(question("要寄給 30 位家長嗎？", 1, "寄成績單")), TEXT.questionAsked);
+  assert.equal(w.said().at(-1)?.text, "問題：關於「寄成績單」：要寄給 30 位家長嗎？");
+  await w.to(13_000);
+  w.buddy.say(question("哪裡的天氣？", 1, "查天氣"));
+  assert.equal(w.said().at(-1)?.text, "問題：關於「查天氣」：哪裡的天氣？");
 });
 
 test("一次只問一個：老師還沒回答時，同一題和別件事的問題都不念；夥伴自己也不重念", async () => {
@@ -179,13 +181,13 @@ test("權限請求：問了以後 10 分鐘沒有回答就不允許；掛斷以�
 // ---- with a fake Claude Code ----
 
 const CLEAN = [...teacherSays(500, ["把舊名單刪掉"]), ...delegation(2600, "a")];
-const ASK = say("question", "要刪除舊名單嗎？");
+const ASK = ask("刪除舊名單", "要刪除舊名單嗎？");
 
 test("老師同意，組長登記以後，組員才刪得掉；老師不同意時，那一步還是被擋，老師聽到沒有做", async (t) => {
   const yes = await atWork(t, {
     prompts: [[[ASK]], [[say("start", "正在刪除舊名單")], [start("m1", [{ tool: OPEN, ms: 400 }], [DELETE])], [register("m1", "delete")]]],
   }, [...CLEAN, ...answer(9000, "好，刪掉")]);
-  await yes.until(() => yes.said().some((s) => s.text === "問題：關於「把舊名單刪掉」：要刪除舊名單嗎？"));
+  await yes.until(() => yes.said().some((s) => s.text === "問題：關於「刪除舊名單」：要刪除舊名單嗎？"));
   assert.ok(!yes.ran().includes("Bash"));
   await yes.pass(6000);
   await yes.until(() => yes.ran().includes("Bash"));
@@ -201,8 +203,8 @@ test("老師同意，組長登記以後，組員才刪得掉；老師不同意�
 
 test("組員做到一半的反問：組長把回答傳給同一個組員以後，就可以問別的事", async (t) => {
   const w = await atWork(t, {
-    prompts: [[[say("start", "正在打開講義")], [start("m1", [{ tool: OPEN }])]], [[{ tool: "SendMessage", member: "m1", inside: [[{ tool: OPEN, ms: 100 }]] }], [say("question", "哪裡的天氣？", 2)]]],
-    ends: [[[say("question", "哪一份講義？")]]],
+    prompts: [[[say("start", "正在打開講義")], [start("m1", [{ tool: OPEN }])]], [[{ tool: "SendMessage", member: "m1", inside: [[{ tool: OPEN, ms: 100 }]] }], [ask("查天氣", "哪裡的天氣？", 2)]]],
+    ends: [[[ask("打開講義", "哪一份講義？")]]],
   }, [...teacherSays(500, ["幫我打開講義"]), ...delegation(2600, "a"), ...answer(9000, "第一份，再查天氣")]);
   await w.until(() => w.said().some((s) => s.text.endsWith("哪一份講義？")));
   await w.pass(6000);
@@ -211,7 +213,7 @@ test("組員做到一半的反問：組長把回答傳給同一個組員以後�
 
 test("權限開關關掉：老師同意後，組員那一步才做；組員自己不能允許", async (t) => {
   const w = await atWork(t, {
-    prompts: [[[start("m1", [permit(1, true)], [{ tool: "Bash", permission: true }])]], [[permit(1, true)], [say("question", "要允許它執行指令嗎？")]], [[permit(1, true)]]],
+    prompts: [[[start("m1", [permit(1, true)], [{ tool: "Bash", permission: true }])]], [[permit(1, true)], [ask("查日期", "要允許它執行指令嗎？")]], [[permit(1, true)]]],
   }, [...teacherSays(500, ["查今天的日期"]), ...delegation(2600, "a"), ...answer(9000, "可以")]);
   await w.until(() => w.said().some((s) => s.text.endsWith("要允許它執行指令嗎？")));
   assert.deepEqual(w.told().filter((text) => text !== TEXT.questionAsked), [TEXT.memberCannotPermit, TEXT.permissionNotAsked]);
@@ -233,6 +235,7 @@ test("組長的說明：什麼不算回答，不同意或沒有回答時告訴�
     "問題念完以前說的話，和對學生說的「好」，不算回答",
     "老師不同意，或 10 分鐘沒有回答時，不登記，也不做。用 say（done）告訴老師沒有做",
     "同一個反問只問一次",
+    "thing 用幾個字說是哪一件事",
     "不能代替老師回答",
     "answer_permission",
   ]) assert.ok(LEAD_RULES.includes(part), part);

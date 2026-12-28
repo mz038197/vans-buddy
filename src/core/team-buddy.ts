@@ -14,8 +14,11 @@ import { isShortAnswer, Transcript, type Line } from "./transcript";
 
 export type TeamPorts = Pick<CallBuddyPorts, "clock" | "call" | "agent" | "log">;
 export const SAY_KINDS = ["start", "question", "done", "other"] as const;
-/** One sentence of the 組長 for the teacher. `about`: the number of the message in which the teacher asked for this thing. */
-export interface LeadSays { text: string; about: number; kind: (typeof SAY_KINDS)[number] }
+/**
+ * One sentence of the 組長 for the teacher. `about`: the number of the message in which the teacher asked for this thing.
+ * `thing`: a short name for it. A question must have it, because one message can have two things.
+ */
+export interface LeadSays { text: string; about: number; kind: (typeof SAY_KINDS)[number]; thing?: string }
 
 const ANSWER_PERMISSION = "mcp__vans__answer_permission";
 /** The only tools of the 組長: it does not work on the computer itself. */
@@ -41,8 +44,6 @@ interface Sent {
   readonly delegation?: string;
   /** When the teacher said its last sentence, in `talk`. */
   readonly teacherMs: number;
-  /** What the teacher asked for, as heard. "" when nobody knows. */
-  readonly words: string;
   /** The 組長 said something about it. */
   spoke: boolean;
   started: boolean;
@@ -109,7 +110,7 @@ export class TeamBuddy {
   }
 
   /** The 組長 speaks to the teacher. Only these words go to the 前台. Returns what the 組長 must know. */
-  say({ text, about, kind }: LeadSays): string {
+  say({ text, about, kind, thing }: LeadSays): string {
     const message = this.sent[about - 1];
     if (!message) return TEXT.noSuchMessage(about, this.sent.length);
     if (kind !== "question") this.questions.goesOn(about);
@@ -124,6 +125,7 @@ export class TeamBuddy {
     }
     const now = talk.connected.now();
     if (kind === "question") {
+      if (!thing) return TEXT.questionNeedsThing;
       const wait = this.questions.refuse(talk, about);
       if (wait !== null) return wait;
       const unread = talk.connected.messages.waiting || [...this.prompts].slice(1).some((prompt) => prompt.news);
@@ -137,7 +139,7 @@ export class TeamBuddy {
     message.spoke = true;
     if (kind === "start") message.started = true;
     talk.saidAt.push(now);
-    const ask = (question: string) => forFront.question(message.words ? TEXT.questionAbout(message.words, question) : question);
+    const ask = (question: string) => forFront.question(thing ? TEXT.questionAbout(thing, question) : question);
     const words = { start: forFront.narration, question: ask, done: forFront.result, other: (other: string) => other }[kind](text);
     talk.call.say(words, talk === message.talk ? message.delegation : undefined);
     return kind === "question" ? TEXT.questionAsked : TEXT.saidIt;
@@ -184,13 +186,12 @@ export class TeamBuddy {
     // Without new words, the 派工 is about the sentence before it.
     const before = this.sent.filter((m) => m.talk === talk).at(-1);
     const teacherMs = teacher?.startMs ?? before?.teacherMs ?? nowMs;
-    const words = `${reason === "rest" || !teacher ? (before?.words ?? "") : ""}${teacher?.text ?? ""}`;
     // The order of the lines does not show it: a line stands where it starts.
     const askedMs = this.questions.askedMs(talk);
     const front = askedMs === null ? [] : talk.transcript.front(askedMs);
     const early = (line: Line) => front.some((f) => f.startMs <= line.startMs && line.startMs < f.endMs);
     if (teacher) this.questions.told(talk, teacher.startMs);
-    const message: Sent = { talk, delegation, teacherMs, words, spoke: false, started: false, frontAnswered: false };
+    const message: Sent = { talk, delegation, teacherMs, spoke: false, started: false, frontAnswered: false };
     const about = TEXT.messageAbout(this.sent.push(message), reason, teacher !== undefined);
     const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), about].join("\n");
     let answer = "";
