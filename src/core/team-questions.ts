@@ -3,12 +3,15 @@ import type { QuestionCall } from "./call-questions";
 import { FIRST_WORDS_MS } from "./call-reports";
 import { permissionQuestion, type PermissionAsk } from "./permissions";
 import type { Clock } from "./ports";
-import { hasWordsOf, isLongEnough, isReading } from "./read-aloud";
+import { hasWordsOf, isLongEnough, isReading, readingEnd } from "./read-aloud";
 import { TEXT } from "./text";
 import { wordsOf } from "./transcript";
 
 /** No answer in this time means 不同意 (ADR 0012). */
 const ANSWER_LIMIT_MS = 10 * 60_000;
+
+/** readingEnd() can find one of the last 3 words, so the last one can come up to 2 words later. */
+const LAST_WORDS = 3;
 
 /** `Talk`: one 通話. */
 interface OpenQuestion<Talk> {
@@ -169,9 +172,20 @@ export class TeamQuestions<Talk> {
     return before;
   }
 
-  /** When the 前台 got the question that is open in `talk`, or null. */
-  askedMs(talk: Talk): number | null {
-    return this.open?.talk === talk ? this.open.askedMs : null;
+  /** The 前台 spoke at `startMs`, and it had not read the question that is open in `talk` to its end. So maybe the teacher did not hear all of it. */
+  tooEarly(talk: Talk, startMs: number): boolean {
+    const { open, call } = this;
+    if (!open || !call || open.talk !== talk) return false;
+    return call.transcript.front(open.askedMs).some((f) => f.startMs <= startMs && startMs < f.endMs) && startMs <= (this.lastWordMs(open, call) ?? Infinity);
+  }
+
+  /** When the 前台 said the last word of it, or null. A result can follow in the same sentence. */
+  private lastWordMs(open: OpenQuestion<Talk>, { transcript }: QuestionCall): number | null {
+    const said = transcript.frontWords(open.askedMs, Infinity);
+    const end = readingEnd(open.text, open.named, said.map(({ word }) => word));
+    if (end === null) return this.readMs(open);
+    const last = wordsOf(open.text).at(-1);
+    return (said.slice(end, end + LAST_WORDS).filter(({ word }) => word === last).at(-1) ?? said[end]).at;
   }
 
   /** The 組長 gets words that the teacher started to say at `startMs`. */

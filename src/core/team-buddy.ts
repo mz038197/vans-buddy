@@ -697,9 +697,7 @@ export class TeamBuddy {
     const before = this.sent.filter((m) => m.talk === talk).at(-1);
     const teacherMs = teacher?.startMs ?? before?.teacherMs ?? nowMs;
     // The order of the lines does not show it: a line stands where it starts.
-    const askedMs = this.questions.askedMs(talk);
-    const front = askedMs === null ? [] : talk.transcript.front(askedMs);
-    const early = (line: Line) => front.some((f) => f.startMs <= line.startMs && line.startMs < f.endMs);
+    const early = (line: Line) => this.questions.tooEarly(talk, line.startMs);
     if (teacher) this.questions.told(talk, teacher.startMs);
     const matter = reason === "rest" && before ? before.matter : this.sent.length + 1;
     const words = teacher?.text ?? before?.words ?? "";
