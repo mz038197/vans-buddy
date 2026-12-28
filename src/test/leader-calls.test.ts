@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TEXT } from "../core/text";
 import { delegation, type FakeCall, frontSays, teacherSays } from "./fake-call";
-import { inCall, ONE_THING } from "./fake-team";
+import { atWork, inCall, longWork, ONE_THING, OPEN, say, startThing } from "./fake-team";
 
 type Words = Awaited<ReturnType<typeof inCall>>;
 /** Message 1 is 「幫我打開講義」, and 組員 m1 does it. The teacher hung up. */
@@ -342,4 +342,168 @@ test("派工的話還沒有送給組長就掛斷：不做，老師看得到；�
   assert.deepEqual(w.agent.prompts, []);
   const sent = await hungUp();
   assert.equal(sent.bubble(), null);
+});
+
+// ---- 開新對話 ----
+
+test("說「開新對話」：通話結束，組員都停，換新的組長；待回報、問題、對話都沒有了，也沒有提示音", async () => {
+  const w = await hungUp();
+  startMember(w, "m2", "查天氣");
+  startMember(w, "m3", "寄成績單");
+  w.buddy.memberChanged("m3", false);
+  done(w, "成績單找到了。", "m3");
+  question(w, { member: "m1" });
+  const call = await w.callAgain([...frontSays(500, ASKED), ...teacherSays(6000, ["開新對話"]), ...delegation(7000, "new")]);
+  await w.pass(9000);
+  assert.equal(call.endCalls, 1);
+  assert.deepEqual(w.agent.stopped, ["m1", "m2"]);
+  assert.equal(w.agent.newConversationCalls, 1);
+  assert.deepEqual(w.cues, ["result", "question"]);
+  assert.equal(w.bubble(), TEXT.newConversationDone);
+  await w.pass(MINUTES_10);
+  assert.equal(w.bubble(), null);
+  assert.ok(!w.agent.prompts.some((text) => text.includes("過了 10 分鐘")));
+  const next = await w.callAgain([...teacherSays(500, ["打開講義"]), ...delegation(2000, "b")]);
+  assert.deepEqual([next.setup.opening, next.setup.history], [undefined, undefined]);
+  await w.pass(5000);
+  assert.match(w.agent.prompts.at(-1)!, /^老師：打開講義\n/);
+});
+
+test("對學生說的話裡有「開新對話」，或沒有派工：不開新對話", async () => {
+  for (const script of [teacherSays(500, ["開新對話"]), [...teacherSays(500, ["等一下按開新對話那個按鈕"]), ...delegation(3000, "b")]]) {
+    const w = await inCall(script);
+    await w.to(10_000);
+    assert.equal(w.agent.newConversationCalls, 0);
+    assert.equal(w.calls.started[0].endCalls, 0);
+  }
+});
+
+test("開新對話以後，舊組員和舊組長晚到的事都沒有作用：不說話、不響、沒有待回報，步驟都不做", async () => {
+  const w = await hungUp();
+  startMember(w, "m2", "查天氣");
+  void w.buddy.toolGate.mayRun("start-late", "Agent", "", { description: "晚開始的事" });
+  const { agent, buddy } = w;
+  let ready = () => {};
+  agent.newConversation = () => new Promise((resolve) => (ready = resolve));
+  const over = buddy.newConversation();
+  await w.pass(100);
+  const next = await w.callAgain([...teacherSays(500, ["打開講義"]), ...delegation(2000, "b")]);
+  await w.pass(5000);
+  const late = async () => {
+    assert.equal(done(w), TEXT.oldConversation);
+    assert.equal(question(w), TEXT.oldConversation);
+    buddy.memberChanged("m2", true);
+    buddy.memberChanged("m2", false);
+    assert.equal(await buddy.toolGate.mayRun(`late-${Math.random()}`, "mcp__vans__open_file", "m1"), TEXT.stepsStopped);
+    assert.equal(await buddy.permissionRequest({ tool: "Bash", options: [{ optionId: "no", kind: "reject_once" }] }, "m1"), "no");
+  };
+  await late();
+  // Nobody heard of this one before, and the old 組長 still works for a moment.
+  buddy.memberChanged("m3", true);
+  assert.equal(await buddy.toolGate.mayRun("late-a", "Agent", "", { description: "舊的事" }), TEXT.stepsStopped);
+  assert.deepEqual(agent.stopped, ["m1", "m2", "m2", "m3"]);
+  // The new message waits for the new 組長.
+  assert.equal(agent.prompts.length, 1);
+  ready();
+  await over;
+  await w.pass(100);
+  assert.equal(agent.prompts.length, 2);
+  await late();
+  assert.equal(await buddy.toolGate.mayRun("late-s", "mcp__vans__open_file", "m3"), TEXT.stepsStopped);
+  assert.deepEqual(next.said, [{ text: "", delegation: "b" }]);
+  buddy.click();
+  assert.deepEqual(w.cues, []);
+  assert.equal(w.bubble() === TEXT.newConversationDone || w.bubble() === null, true);
+  assert.equal(agent.prompts.length, 2);
+});
+
+test("開新對話以後，舊的那一則才出錯或做完：沒有待回報；新的組長不會被舊的停擋住", async () => {
+  for (const fails of [false, true]) {
+    const w = await inCall(ONE_THING);
+    const prompt = w.agent.prompt;
+    let settle = () => {};
+    w.agent.prompt = () => new Promise((resolve, reject) => (settle = () => (fails ? reject(new Error("已結束")) : resolve(""))));
+    await w.to(4000);
+    await w.buddy.newConversation();
+    w.agent.prompt = prompt;
+    assert.equal(await w.buddy.toolGate.mayRun("a1", "Agent", "", { description: "新的事" }), null);
+    settle();
+    await w.pass(6000);
+    assert.deepEqual(w.cues, []);
+    assert.equal(w.bubble(), null);
+    w.buddy.memberChanged("n1", true);
+    assert.equal(await w.buddy.toolGate.mayRun("s1", "mcp__vans__open_file", "n1"), null);
+  }
+});
+
+test("新的對話裡，新的組長照樣能說話、派組員和問問題；沒有事在做時說「停」，夥伴不說話", async () => {
+  const w = await hungUp();
+  await w.buddy.newConversation();
+  w.buddy.memberChanged("m1", false);
+  const next = await w.callAgain([...teacherSays(500, ["打開講義"]), ...delegation(2000, "b"), ...teacherSays(9000, ["停"])]);
+  await w.pass(5000);
+  startMember(w, "n1", "打開講義");
+  assert.equal(question(w, { about: 2, read: 2, member: "n1" }), TEXT.questionAsked);
+  w.buddy.toolGate.registerConsent("n1", ["delete"]);
+  assert.equal(await w.buddy.toolGate.mayRun("d1", "Bash", "n1", { command: "rm 舊名單.txt" }), null);
+  await w.pass(7000);
+  assert.deepEqual(w.agent.stopped, ["m1", "n1"]);
+
+  const idle = await hungUp();
+  await idle.buddy.newConversation();
+  idle.buddy.memberChanged("m1", false);
+  const quiet = await idle.callAgain(teacherSays(500, ["停"]));
+  await idle.pass(4000);
+  assert.deepEqual(quiet.said, []);
+  assert.ok(next.said.some((s) => s.text.startsWith("停掉了：")));
+});
+
+test("開新對話失敗：老師看得到原因；事情還是都停了，原來的組長知道，之後照樣能用", async () => {
+  const w = await hungUp();
+  w.agent.newConversation = () => Promise.reject(new Error("連不到"));
+  await w.buddy.newConversation();
+  assert.equal(w.bubble(), TEXT.newConversationFailed("連不到"));
+  assert.deepEqual(w.agent.stopped, ["m1"]);
+  await w.pass(100);
+  assert.match(w.agent.prompts[1], /老師說停.*「打開講義」（組員 m1）/);
+  await w.callAgain([...teacherSays(500, ["打開講義"]), ...delegation(2000, "b")]);
+  await w.pass(5000);
+  assert.match(w.agent.prompts[2], /^老師：打開講義\n【第 2 則/);
+});
+
+// ---- with a fake Claude Code ----
+
+test("真的連線：掛斷以後組員做完，組長說的結果留到下次通話，新的通話收得到", async (t) => {
+  const w = await atWork(t, {
+    prompts: [[[startThing("打開講義", "m1", [longWork("講義", 300)], [{ tool: OPEN }])]]],
+    ends: [[[{ tool: "mcp__vans__say", input: { kind: "done", text: "講義打開了。", about: 1, member: "m1" } }]]],
+  });
+  await w.until(() => w.started.length === 1);
+  w.buddy.click();
+  await w.until(() => w.told().includes(TEXT.resultKept));
+  assert.deepEqual(w.work, { done: ["講義"], stopped: [] });
+  assert.deepEqual(w.cues, ["result"]);
+  assert.equal(waitingOf(await w.callAgain()), `1. 結果：${DONE}`);
+  assert.equal(w.lines().filter((m) => m.method === "session/new").length, 1);
+});
+
+test("真的連線：開新對話停掉所有組員，正在用的工具中斷，自己不停的組員後面的步驟也不做；新的組長在新的 session", async (t) => {
+  const deaf = { ...startThing("查天氣", "m2", [longWork("天氣")], [{ tool: OPEN }]), deaf: true };
+  const w = await atWork(t, {
+    prompts: [[[startThing("打開講義", "m1", [longWork("講義")], [{ tool: OPEN }]), deaf]], [[startThing("新的事", "n1", [{ tool: "ToolSearch" }])]]],
+    ends: [[[say("done", "舊的結果")]], [[say("done", "舊的結果")]], [[say("done", "新的結果", 2)]]],
+  });
+  await w.until(() => w.started.length === 2);
+  await w.buddy.newConversation();
+  await w.until(() => w.work.stopped.length === 2);
+  assert.deepEqual(w.work.done, []);
+  const next = await w.callAgain([...teacherSays(500, ["做新的事"]), ...delegation(2000, "b")]);
+  await w.pass(5000);
+  await w.until(() => next.said.some((s) => s.text === "結果：新的結果"));
+  assert.ok(!w.ran().includes(OPEN));
+  assert.deepEqual(next.said.filter((s) => s.text), [{ text: "結果：新的結果", delegation: "b" }]);
+  assert.deepEqual(w.cues, []);
+  const sessions = w.lines().filter((m) => m.method === "session/prompt").map((m) => m.params.sessionId);
+  assert.equal(new Set(sessions).size, 2);
+  assert.ok(w.lines().some((m) => m.method === "session/close" && m.params.sessionId === sessions[0]));
 });

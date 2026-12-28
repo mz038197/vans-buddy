@@ -275,6 +275,12 @@ export class TeamQuestions<Talk> {
     return open;
   }
 
+  /** 開新對話: nobody waits for an answer any more, and the 組長 hears nothing of it. */
+  clear(): void {
+    this.end();
+    for (const permission of [...this.permissions.values()]) permission.end(false);
+  }
+
   private end() {
     if (!this.open) return;
     this.clock.clearTimeout(this.open.timer);

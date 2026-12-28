@@ -4,6 +4,7 @@
 import { reasonOf, type CommandEnd } from "./call-commands";
 import { WaitingReports } from "./call-reports";
 import { CALL_LIMITS, Conversation } from "./conversation";
+import { Dispatches } from "./dispatches";
 import { STOP, STOP_ALL } from "./fixed-phrases";
 import { endForFront, forFront, teamFrontInstructions } from "./front";
 import { DEFAULT_LANGUAGE } from "./language";
@@ -55,6 +56,8 @@ interface Talk {
   connected: { messages: TeamMessages; now(): number; at: number } | null;
   /** The 前台 speaks now. */
   frontSpeaks: boolean;
+  /** Finds the 派工 for 「開新對話」. The 組長 gets all others. */
+  readonly dispatches: Dispatches;
   /** When the 前台 got words to say: from the 組長, or why Claude Code failed. */
   readonly saidAt: number[];
   /** The last 「停」 or 「全部停」. */
@@ -101,8 +104,14 @@ interface Sent {
 
 export class TeamBuddy {
   private talk: Talk | null = null;
-  /** Message 1 is the first one. The numbers go on over many 通話. */
+  /** Message 1 is the first one. The numbers go on over many 通話 and 對話, so a late word of an old 組長 never belongs to a new message. */
   private readonly sent: Sent[] = [];
+  /** So many messages belong to an earlier 對話. */
+  private oldSent = 0;
+  /** The 組員 of an earlier 對話. Nothing of them counts any more. */
+  private readonly oldMembers = new Set<string>();
+  /** 開新對話 waits for the new session. Until then, all that comes from Claude Code is old. */
+  private renewing: Promise<void> | null = null;
   /** By agentId. */
   private readonly members = new Map<string, Member>();
   /**
@@ -169,7 +178,7 @@ export class TeamBuddy {
     // The 組員 work on after the turn of the 組長, so the gate never hears of the end of a turn here.
     this.toolGate = new ToolGate(ports.clock, {
       // The step can come before the news of the start of its 組員.
-      working: (by) => by === "" || this.members.has(by) || !this.starting[0]?.stopped,
+      working: (by) => !this.renewing && (by === "" || this.members.has(by) || !this.starting[0]?.stopped),
       dictating: () => this.dictation,
       waits: (by) => this.held.includes(by),
       screen: this.screen,
@@ -204,13 +213,29 @@ export class TeamBuddy {
     const call = this.ports.call.start((event) => {
       if (this.talk === talk) this.callEvent(talk, event);
     }, { instructions: teamFrontInstructions(DEFAULT_LANGUAGE), ...(history.length && { history }), ...(opening !== undefined && { opening }) });
-    const talk: Talk = { call, transcript: new Transcript(this.ports.clock, (sentence) => this.stopWhenSaid(talk, sentence)), connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false } };
+    const transcript = new Transcript(this.ports.clock, (sentence) => {
+      this.stopWhenSaid(talk, sentence);
+      talk.dispatches.update();
+    });
+    const nothing = () => {};
+    const dispatches = new Dispatches(this.ports.clock, transcript, {
+      isFixed: (sentence) => sentence.says(STOP) || sentence.says(STOP_ALL),
+      onNewConversation: () => void this.newConversation(),
+      onWords: nothing, onPageTurn: nothing, onUnclear: nothing, onMaybeSecond: nothing, onNothing: nothing,
+      onMoreWords: () => true,
+    });
+    const talk: Talk = { call, transcript, dispatches, connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false } };
     this.talk = talk;
     this.look.render();
   }
 
   /** The connection to Claude Code tells it: a 組員 starts to work, also when the 組長 called it again, or its work is over. `stopped`: somebody stopped it. */
   memberChanged(id: string, working: boolean, stopped = false): void {
+    if (this.renewing && !this.oldMembers.has(id)) this.leaveBehind(id);
+    if (this.oldMembers.has(id)) {
+      if (working) this.ports.agent.stopMember(id);
+      return;
+    }
     const known = this.members.get(id);
     if (!working) {
       if (known) this.ends++;
@@ -268,8 +293,76 @@ export class TeamBuddy {
     this.stop(true, this.talk?.connected?.now());
   }
 
+  /**
+   * 「開新對話」, from the menu or said: the 通話 ends, every 組員 stops, and a new 組長 starts. Nobody hears of what was before.
+   * When Claude Code cannot do it, the old 組長 goes on, and it knows what was stopped.
+   */
+  newConversation(): Promise<void> {
+    const stopped = this.forget();
+    // Nothing went to the session that comes, so it is still new.
+    if (this.renewing) return this.renewing;
+    const { ready } = this;
+    this.renewing = this.renew(ready, stopped);
+    this.ready = this.renewing.then(() => ready);
+    this.ready.catch(() => {}); // Each message tells it.
+    return this.renewing;
+  }
+
+  private async renew(ready: Promise<void>, stopped: Stopped[]) {
+    let problem: string | null = null;
+    try {
+      await ready;
+      await this.ports.agent.newConversation();
+    } catch (err) {
+      problem = reasonOf(err);
+    }
+    this.renewing = null;
+    // A step of the old 組長 must not hold back the first one of the new 組長.
+    this.toolGate.turnOver();
+    if (problem === null) return this.look.show(TEXT.newConversationDone);
+    this.look.show(TEXT.newConversationFailed(problem), true);
+    void this.notify(TEXT.stopNotice("all", stopped.map(tellMember), false, ""));
+  }
+
+  /** Stop everything, and forget it. Returns what was stopped. */
+  private forget(): Stopped[] {
+    const { busy } = this;
+    const stopped = this.block(...busy, ...this.asking);
+    for (const { thing } of this.starting) stopped.push({ member: null, thing, steps: 0, tools: [] });
+    this.ports.agent.cancel();
+    for (const [id] of busy) this.ports.agent.stopMember(id);
+    for (const id of this.members.keys()) this.leaveBehind(id);
+    this.members.clear();
+    this.starting = [];
+    this.held = [];
+    this.grants.clear();
+    this.waitingThings.clear();
+    this.holds.clear();
+    this.asksWhich = false;
+    for (const prompt of this.prompts) prompt.stopped = true;
+    this.prompts.clear();
+    this.stopRead = Promise.resolve();
+    this.ends = this.endsRead = 0;
+    this.oldSent = this.sent.length;
+    this.questions.clear();
+    this.reports.clear();
+    this.talk?.connected?.messages.drop(Infinity);
+    this.endCall();
+    this.look.silence();
+    this.conversation = new Conversation();
+    return stopped;
+  }
+
+  /** This 組員 belongs to an earlier 對話. */
+  private leaveBehind(id: string) {
+    this.oldMembers.add(id);
+    this.toolGate.stop(id);
+    this.screen.release(id, true);
+  }
+
   /** The 組長 speaks to the teacher. Only these words go to the 前台. Returns what the 組長 must know. */
   say({ text, about, kind, thing, read, member }: LeadSays): string {
+    if (this.renewing || (about > 0 && about <= this.oldSent)) return TEXT.oldConversation;
     const message = this.sent[about - 1];
     if (!message) return TEXT.noSuchMessage(about, this.sent.length);
     // The teacher can say no now. So nothing that the teacher agreed to before counts any more.
@@ -346,6 +439,7 @@ export class TeamBuddy {
 
   /** A 權限開關 is off, and a 組員 needs it. The 組長 asks the teacher. `member`: its agentId. Resolves with the optionId of the answer. */
   async permissionRequest(ask: PermissionAsk, member: string): Promise<string | null> {
+    if (this.renewing || this.oldMembers.has(member)) return ask.options.find((o) => o.kind === "reject_once")?.optionId ?? null;
     const grant = this.grants.get(member);
     // The teacher agreed to this step before. To read the window again belongs to it.
     if (grant && (grant.tool === ask.tool || readsWindow(ask.tool ?? ""))) {
@@ -360,6 +454,7 @@ export class TeamBuddy {
     });
     this.screen.waitsForTeacher(member);
     const optionId = await answer;
+    if (this.oldMembers.has(member)) return optionId;
     this.worksAgain(member);
     if (this.grants.has(member)) return optionId;
     this.asksNoMore({ member });
@@ -421,12 +516,16 @@ export class TeamBuddy {
       if (!event.text.trim()) return;
       talk.transcript.hear(event);
       talk.connected?.messages.heard();
+      talk.dispatches.update();
       if (event.who === "front") this.frontSpoke();
     } else if (event.type === "sound") {
       if (event.who !== "front") return;
       talk.frontSpeaks = event.on;
       if (!event.on) this.frontSpoke();
-    } else if (event.type === "delegation") talk.connected?.messages.dispatched(event.id);
+    } else if (event.type === "delegation") {
+      talk.connected?.messages.dispatched(event.id);
+      talk.dispatches.add(event.id, event.atMs);
+    }
     else if (event.type === "ended") this.endCall();
   }
 
@@ -559,6 +658,7 @@ export class TeamBuddy {
       const { at } = talk.connected;
       this.conversation.add(talk.transcript.dialogue(CALL_LIMITS.lines).map(({ who, text, startMs }) => ({ who, text, at: at + startMs })));
     }
+    talk.dispatches.close();
     talk.transcript.close();
     void talk.call.end();
     // What the teacher did not hear to its end waits now. Without a connected 通話, its sound came already.
@@ -581,13 +681,14 @@ export class TeamBuddy {
     const matter = reason === "rest" && before ? before.matter : this.sent.length + 1;
     const words = teacher?.text ?? before?.words ?? "";
     const message: Sent = { talk, delegation, teacherMs, words, matter, spoke: false, started: false, frontAnswered: false };
-    const about = TEXT.messageAbout(this.sent.push(message), reason, teacher !== undefined);
+    const n = this.sent.push(message);
+    const about = TEXT.messageAbout(n, reason, teacher !== undefined);
     const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), about].join("\n");
     try {
       await this.prompt(text, "message");
     } catch (err) {
       // Without a 派工, the teacher does not wait for anything.
-      if (delegation !== undefined) this.tellResult(message, words, { ok: false, text: reasonOf(err) });
+      if (delegation !== undefined && n > this.oldSent) this.tellResult(message, words, { ok: false, text: reasonOf(err) });
       return;
     }
     // The 前台 must not wait for words about a 派工 that has nothing to do.
@@ -626,6 +727,7 @@ export class TeamBuddy {
     if (tool === "TaskStop") return TEXT.useStopMember;
     if (!LEAD_TOOLS.has(tool)) return TEXT.onlyMembersWork;
     if (tool === CALL_MEMBER) {
+      if (this.oldMembers.has(String(input.to))) return TEXT.memberStopped;
       const member = this.members.get(String(input.to));
       if (member?.state === "stopped") return TEXT.memberStopped;
       const grant = this.grants.get(String(input.to));

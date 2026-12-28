@@ -145,6 +145,8 @@ export const TEXT = {
   consentsGone: "問老師以前登記的同意已經取消。老師這次同意時，再用 register_consent 登記一次。問的是別件事時，也把原來那件事再登記一次，不用再問老師。",
   permissionAnswered: (agree: boolean) => (agree ? "已經允許這一次，組員會接著做。" : "已經告訴組員不能做這一步。"),
   noSuchMessage: (about: number, last: number) => `沒有念：沒有第 ${about} 則，最新的是第 ${last} 則。用對的編號再說一次。`,
+  /** 開新對話 came, so nobody wants it any more. */
+  oldConversation: "沒有念：老師開了新的對話，那是以前的事，已經停了。不用重說。如果是編號填錯，用這個對話裡的編號再說一次。",
   startSaidBefore: "沒有念：這一則已經說過開始了。不要重說，等做完再說結果。",
   callIsOver: "沒有念：現在沒有通話，所以這句話也不會留下來。它是結果時，改用 done 再說一次；要問老師時，用 question。其他的不用重說。",
   /** The answer to a result without a 通話. */
