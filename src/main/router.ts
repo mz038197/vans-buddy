@@ -1,5 +1,5 @@
 // The shared request code for vans_coding_router. The 轉錄器 (transcriber.ts), the 聽寫 translation (translator.ts),
-// the answer judge (answer-judge.ts), the 派工 reader (dispatch-reader.ts) and the step judge (step-judge.ts) use it.
+// the answer judge (answer-judge.ts) and the 派工 reader (dispatch-reader.ts) use it.
 import { TEXT } from "../core/text";
 
 export const ROUTER_BASE_URL = "https://ai.vanscoding.com";

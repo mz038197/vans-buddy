@@ -6,9 +6,13 @@
 import type { PermissionSwitch } from "./permissions";
 import type { Sentence } from "./ports";
 import { DEFAULT_LANGUAGE } from "./language";
+import type { ConfirmedAction } from "./teacher-question";
 
 /** A sentence of the 夥伴's own text: it is 繁體中文 in every 夥伴語言. */
 export const ownSentence = (text: string): Sentence => ({ text, language: DEFAULT_LANGUAGE });
+
+const ACTION_NAMES: Record<ConfirmedAction, string> = { pay: "付款", send: "送出", delete: "刪除", close: "關閉" };
+const actionNames = (actions: readonly ConfirmedAction[]) => actions.map((action) => ACTION_NAMES[action]).join("、");
 
 /** The 夥伴's own text. */
 export const TEXT = {
@@ -68,13 +72,15 @@ export const TEXT = {
   earlierStepFailed: "夥伴擋住這一步：同一批前面的步驟沒有做成。先看前面的結果，再決定怎麼做。",
   afterAskTeacher: "夥伴擋住這一步：同一批前面有問老師。先讀老師的回答，再決定要不要做；還要做的話，再呼叫一次。",
   stepsStopped: "夥伴擋住這一步：老師停掉了這個指令，或指令已經結束。",
-  needsConsent:
-    "夥伴擋住這一步，所以沒有做：它會付款、送出、刪除或關閉未存檔的內容，或是看不出來會不會，而老師還沒有同意。" +
-    "先用 mcp__vans__ask_teacher（kind: \"confirm\"）問老師，並填 action 和 targets。老師同意以後，再做一次同一步。" +
-    "一個同意只能用在問題裡說的對象，每個對象一次；同意以後又點選別的東西或改了內容，就要再問。不要換別的方法做這件事。",
-  /** The small model cannot read all of it. A 同意 does not change that. */
-  stepTooLong: "夥伴擋住這一步，所以沒有做：它的內容太長，夥伴看不完。再問老師也沒有用。把這一步變小再做一次，例如縮短內容，或分成幾步，每一步都看得到全部內容。",
-  questionNotAsked: (why: string) => `沒有問老師：${why}action、targets 裡每一個 name，都要出現在問題裡，老師才知道自己同意了什麼。改好再問一次。`,
+  /** `missing`: the kinds without a 同意. Only the 新版 of now has ask_teacher. A 組員 tells the 組長. */
+  needsConsent: (missing: readonly ConfirmedAction[]) =>
+    `夥伴擋住這一步，所以沒有做：它會${actionNames(missing)}，而老師還沒有同意。` +
+    "你有 mcp__vans__ask_teacher 時，用它（kind: \"confirm\"）問老師，並填 action；有好幾類時，每一類問一次。" +
+    "沒有這個工具時，停下來告訴組長，請組長先問老師。老師同意以後，再做一次同一步。不要換別的方法做這件事。",
+  onlyLeaderRegisters: "夥伴擋住這一步：組員不能登記同意。停下來告訴組長要做什麼，請組長先問老師。",
+  /** What the 組長 reads after it registered a 同意. */
+  consentRegistered: (actions: readonly ConfirmedAction[]) => `已經登記：這個組員可以${actionNames(actions)}。`,
+  questionNotAsked: "沒有問老師：確認點要填 action。填好再問一次。不是付款、送出、刪除或關閉時，用 kind: \"ask_back\" 問。",
   stepTooLate: "夥伴擋住這一步：它等太久，或這一批已經結束。",
   /** A 補充 in the same session. Other 指令 can be between it and its own 指令, so it names that one. */
   addition: (goal: string, text: string) => `這是對「${goal}」的補充，不是新的指令：${text}`,
@@ -138,8 +144,6 @@ export const TEXT = {
   dispatchNotJson: "router 的派工回覆不是 JSON",
   noDispatch: "router 的派工回覆沒有指令",
   noVerdict: "router 的判斷回覆不是 agree、disagree 或 unclear",
-  noStepVerdict: "router 的判斷回覆不是 safe、dangerous 或 unclear",
-  noComparison: "router 的比對回覆沒有對象",
   emptyCallWords: "呼叫詞不能是空的，請至少填一個。",
   endPhraseTwice: (word: string) => `「${word}」放在兩個結尾口令裡，請只放在一個。`,
   noEncryption: "這台電腦不能加密儲存金鑰，請改用環境變數 VCR_API_KEY。",

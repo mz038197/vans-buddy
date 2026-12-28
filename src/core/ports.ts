@@ -1,6 +1,6 @@
 import type { PasteEnd } from "./heard";
 import type { BuddyLanguage } from "./language";
-import type { ConfirmedStep, Verdict } from "./teacher-question";
+import type { Verdict } from "./teacher-question";
 
 /**
  * `starting` (準備中): Claude Code is not ready yet. `idle`: the 夥伴 rests.
@@ -221,36 +221,5 @@ export interface Slides {
    */
   turn(to: PageTurn): Promise<boolean>;
 }
-/** What the 工具關卡 knows of one step, for the small model. */
-export interface StepFacts {
-  tool: string;
-  input: Record<string, unknown>;
-  /** What the step points at, from an earlier result. null: it points at something, and nobody knows its name. */
-  element?: string | null;
-  /** The window or the page of the element, when it is known. */
-  window?: string;
-  /** The window that this agent read or chose last. Only when nobody knows the window of the step. */
-  lastWindow?: string;
-  /** Only for covered(): the 工具關卡 stopped exactly this step, and then the agent asked the teacher. */
-  stoppedBefore?: true;
-  /** Only for covered(): what the agent did after the teacher agreed, oldest first. Steps that only read are not in it. */
-  sinceConsent?: DoneStep[];
-  /** The file is there already, and this step replaces all of it. */
-  replacesFile?: true;
-}
-/** A step that ran. Its long texts are cut. */
-export type DoneStep = Pick<StepFacts, "tool" | "input" | "element" | "window" | "lastWindow">;
-/** Does a step pay, send, delete, or close unsaved content? */
-export type StepVerdict = "safe" | "dangerous" | "unclear";
-/** What the teacher agreed to in one 確認點. */
-export interface AgreedStep extends ConfirmedStep {
-  question: string;
-}
-/** The small text model of the router. It reads the steps that the 工具關卡 cannot judge itself. Both reject when it fails. */
-export interface StepJudge {
-  judge(step: StepFacts): Promise<StepVerdict>;
-  /** The numbers (from 0) of the targets in `agreed` that this step acts on. Empty: it does something else too, or it is not sure. */
-  covered(agreed: AgreedStep, step: StepFacts): Promise<number[]>;
-}
 /** The ports of the 新版: the 通話 on top of the ports that both cores use. */
-export interface CallBuddyPorts extends BuddyPorts { call: CallPort; dispatchReader: DispatchReader; slides: Slides; stepJudge: StepJudge }
+export interface CallBuddyPorts extends BuddyPorts { call: CallPort; dispatchReader: DispatchReader; slides: Slides }

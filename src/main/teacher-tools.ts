@@ -1,8 +1,8 @@
 // ask_teacher on the 夥伴 MCP: a 確認點 or a 反問. The call waits until the teacher answers (or the time is over).
+// register_consent: the 組長 read the answer of the teacher itself, and tells the 工具關卡 what the teacher agreed to.
 import { z } from "zod";
 import { CALL_ANSWER_LIMIT_MS } from "../core/call-questions";
-import { unclearQuestion } from "../core/consent";
-import { answerForAgent, type TeacherAnswer, type TeacherQuestion } from "../core/teacher-question";
+import { answerForAgent, type ConfirmedAction, type TeacherAnswer, type TeacherQuestion } from "../core/teacher-question";
 import { TEXT } from "../core/text";
 import { defineTool, type BuddyTool } from "./buddy-mcp";
 
@@ -17,10 +17,11 @@ export interface TeacherAsker {
  */
 export const TEACHER_WAIT_ENV = { CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(60 * 60_000) };
 
+const ACTION = z.enum(["pay", "send", "delete", "close"]);
 const CALL_ANSWER_MINUTES = CALL_ANSWER_LIMIT_MS / 60_000;
 
 /**
- * ask_teacher of the 新版. The 夥伴 reads the answer to a 確認點, not Claude Code, and the 同意 opens the 工具關卡 only for `targets` (ADR 0012).
+ * ask_teacher of the 新版. The 夥伴 reads the answer to a 確認點, not Claude Code, and the 同意 opens the 工具關卡 for the agent that asked and for `action` (ADR 0012).
  */
 function askTeacherInCall(teacher: TeacherAsker): BuddyTool {
   const limit = `${CALL_ANSWER_MINUTES} 分鐘`;
@@ -30,28 +31,42 @@ function askTeacherInCall(teacher: TeacherAsker): BuddyTool {
       `Ask the teacher a question by voice and wait for the answer (up to ${CALL_ANSWER_MINUTES} minutes). ` +
       "kind=confirm: a 確認點, call it right before a payment, purchase or booking is submitted; before a message, email, post or form is sent; " +
       "before a file or data is deleted; before unsaved content is closed. Also when the 夥伴 stopped a step because the teacher did not agree yet. " +
-      "Fill in action and targets, and say the action and the name of each target in the question. " +
-      "The 夥伴 reads the answer and tells you if the teacher agrees. An agreement is only for these targets, one time each, and only for you. " +
-      "First choose the recipient and fill in all the content, then ask. After you choose something else or change the content, ask again. " +
+      "Fill in action, and say the action and the name of each thing that it is about in the question. " +
+      "The 夥伴 reads the answer and tells you if the teacher agrees. Ask one time for the whole job. After an agreement, do all of it. " +
+      "Ask again only when the things or the content are not what the teacher heard. An agreement is only for you. " +
       "kind=ask_back: a 反問, when you are not sure what the teacher wants. The answer is the teacher's words, and it is never an agreement. " +
       "Write the question as one short sentence in the 夥伴語言 of the command (Traditional Chinese by default).",
     inputSchema: {
       question: z.string().min(1).describe("One short sentence, spoken to the teacher. For confirm, for example 「要刪除舊報告和名單嗎？」"),
       kind: z.enum(["confirm", "ask_back"]).default("confirm").describe("confirm = 確認點 (yes/no), ask_back = 反問 (free answer)"),
-      action: z.enum(["pay", "send", "delete", "close", "other"]).optional().describe("For confirm: what the step does. other = a stopped step that does none of the four"),
-      targets: z
-        .array(z.object({ name: z.string().min(1).describe("The name exactly as in the question"), exact: z.string().optional().describe("The full path, address, program name or id") }))
-        .optional()
-        .describe("For confirm: each thing that the step acts on, one item for each file or message"),
-      content: z.string().optional().describe("For send: the full text that goes out"),
+      action: ACTION.optional().describe("For confirm: what the step does"),
       asker: z.string().optional().describe("Leave it out. The 夥伴 fills it in."),
     },
-    run: async ({ question, kind, action, targets, content, asker }, { signal }) => {
+    run: async ({ question, kind, action, asker }, { signal }) => {
       if (kind === "ask_back") return answerForAgent(await teacher.askTeacher({ question, kind, signal }), limit);
-      const unclear = unclearQuestion(question, { action, targets });
-      if (unclear) throw new Error(TEXT.questionNotAsked(unclear));
-      const step = { action: action!, targets: targets!, ...(content !== undefined && { content }) };
-      return answerForAgent(await teacher.askTeacher({ question, kind, signal, step, asker }), limit);
+      if (!action) throw new Error(TEXT.questionNotAsked);
+      return answerForAgent(await teacher.askTeacher({ question, kind, signal, action, asker }), limit);
+    },
+  });
+}
+
+/**
+ * For the 組長 only: the 工具關卡 stops it for each 組員. The 新版 of now must not have it, because there Claude Code does the work itself.
+ * `gate`: its ToolGate.
+ */
+export function registerConsentTool(gate: () => { registerConsent(agent: string, actions: readonly ConfirmedAction[]): void }): BuddyTool {
+  return defineTool({
+    name: "register_consent",
+    description:
+      "Register that the teacher agreed, so that the 夥伴 lets one 組員 do these kinds of steps until its work is done. " +
+      "Call it only after you asked the teacher and the answer clearly agrees. An order that the teacher gave before the question is not an agreement.",
+    inputSchema: {
+      member: z.string().trim().min(1).describe("The agentId of the 組員, as the Agent tool gave it"),
+      actions: z.array(ACTION).min(1).describe("What the teacher agreed to: pay = 付款, send = 送出, delete = 刪除, close = 關閉未存檔的內容"),
+    },
+    run: ({ member, actions }) => {
+      gate().registerConsent(member, actions);
+      return TEXT.consentRegistered(actions);
     },
   });
 }

@@ -145,7 +145,7 @@ export class CallBuddy implements BuddyCore {
       mustWait: () => this.quiet || this.questions.unread || this.commands.readsAnswer || (this.dispatches?.open ?? false),
       privacyMode: () => this.privacyMode,
     });
-    this.toolGate = new ToolGate(ports.clock, { working: () => this.commands.asking !== null, dictating: () => this.dictating }, ports.stepJudge, ports.log);
+    this.toolGate = new ToolGate(ports.clock, { working: () => this.commands.asking !== null, dictating: () => this.dictating }, ports.log);
     this.dictation = new CallDictation(ports, {
       changed: () => this.dictationChanged(),
       translationFailed: () => this.showDictationNotice(TEXT.translationFailed),
@@ -619,13 +619,13 @@ export class CallBuddy implements BuddyCore {
     return this.commands.history();
   }
 
-  /** The 大腦 asks the teacher. No answer in CALL_ANSWER_LIMIT_MS is 不同意. A 同意 opens the 工具關卡 for what the question told. */
+  /** The 大腦 asks the teacher. No answer in CALL_ANSWER_LIMIT_MS is 不同意. A 同意 opens the 工具關卡 for the asker and this action, until the end of the turn. */
   async askTeacher(question: TeacherQuestion): Promise<TeacherAnswer> {
     const command = this.commands.asking;
     const answer = await this.ask(question);
-    const { asker, step } = question;
+    const { asker, action } = question;
     // Without an asker, nobody knows who may use the 同意.
-    if (answer.kind === "agree" && step && asker !== undefined && command === this.commands.asking) this.toolGate.agreed(asker, question.question, step);
+    if (answer.kind === "agree" && action && asker !== undefined && command === this.commands.asking) this.toolGate.registerConsent(asker, [action]);
     return answer;
   }
   /** Claude Code wants a tool that a switched-off 權限開關 covers. Only 同意 allows it, one time. */

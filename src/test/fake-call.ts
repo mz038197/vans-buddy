@@ -1,8 +1,7 @@
 // The 假通話: a test writes events with times, and the fake clock sends them.
 // The shapes and the times come from the real 通話 of VC-329 (its comment 「給正式版用的經驗」). The sentences are made up.
 // A clean 假通話 hid two bugs there, so start from MESSY or from the builders below, not from one tidy event.
-import type { Call, CallBuddyPorts, CallEvent, CallPort, CallSetup, Clock, Dispatch, DispatchReader, DispatchWords, PageTurn, Slides, Speaker, StepJudge } from "../core/ports";
-import type { AgreedStep, StepFacts, StepVerdict } from "../core/ports";
+import type { Call, CallBuddyPorts, CallEvent, CallPort, CallSetup, Clock, Dispatch, DispatchReader, DispatchWords, PageTurn, Slides, Speaker } from "../core/ports";
 import { makeFakes } from "./fakes";
 
 /** How the next 通話 goes. */
@@ -21,9 +20,8 @@ export function makeCallFakes({ call = {}, ...opts }: Parameters<typeof makeFake
   const calls = new FakeCalls(f.clock, call);
   const reader = new FakeDispatchReader();
   const slides = new FakeSlides();
-  const stepJudge = new FakeStepJudge();
-  const ports: CallBuddyPorts = { ...f.ports, call: calls, dispatchReader: reader, slides, stepJudge };
-  return { ...f, ports, calls, reader, slides, stepJudge };
+  const ports: CallBuddyPorts = { ...f.ports, call: calls, dispatchReader: reader, slides };
+  return { ...f, ports, calls, reader, slides };
 }
 
 /** A slide show runs and each step works, unless the test gives another answer. */
@@ -45,24 +43,6 @@ export class FakeDispatchReader implements DispatchReader {
   read(said: DispatchWords): Promise<Dispatch> {
     this.got.push(said);
     return this.answer(said);
-  }
-}
-
-/** The small model that reads a step. Every step is safe, and no step is what the teacher agreed to, unless the test gives another answer. */
-export class FakeStepJudge implements StepJudge {
-  /** The steps that the 工具關卡 asked about, oldest first. */
-  readonly got: StepFacts[] = [];
-  /** The steps that it compared with a 同意. */
-  readonly compared: { agreed: AgreedStep; step: StepFacts }[] = [];
-  answer: (step: StepFacts) => Promise<StepVerdict> = async () => "safe";
-  same: (agreed: AgreedStep, step: StepFacts) => Promise<number[]> = async () => [];
-  judge(step: StepFacts): Promise<StepVerdict> {
-    this.got.push(step);
-    return this.answer(step);
-  }
-  covered(agreed: AgreedStep, step: StepFacts): Promise<number[]> {
-    this.compared.push({ agreed, step });
-    return this.same(agreed, step);
   }
 }
 
