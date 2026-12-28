@@ -81,6 +81,15 @@ test("老師同意以後，那一類做很多次也不再問；中間做了別�
   }
 });
 
+test("老師同意以後，Gmail 工具可以寄信或刪信；同意寄信不能刪信，同意刪信也不能寄信", async (t) => {
+  const mail: FakeStep = { tool: "mcp__claude_ai_Gmail__send_message", input: { to: "a@example.com" } };
+  const trash: FakeStep = { tool: "mcp__claude_ai_Gmail__trash_message", input: { messageId: "m1" } };
+  for (const [question, step, other] of [[ask("要寄出給王媽媽的信嗎？", "send"), mail, trash], [ask("要刪除王媽媽的信嗎？", "delete"), trash, mail]] as const) {
+    const w = await done(t, [step, question, step, other], { verdict: "agree" });
+    assert.deepEqual(w.ran(), [ASK, step.tool], step.tool);
+  }
+});
+
 test("被擋下來以後問老師，老師同意，再做同一步：做得到", async (t) => {
   const w = await done(t, [rm(A), ASK_A, rm(A)], { verdict: "agree" });
   assert.equal(count(w.ran(), "Bash"), 1);
