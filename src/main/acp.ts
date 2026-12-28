@@ -38,9 +38,10 @@ export interface AcpAgentOptions {
   onSession?: (sessionId: string) => void;
   /**
    * A 組員 starts to work (`working` true), or its work is over. `member`: its agentId, which is also its `agent_id` in the hooks.
+   * `stopped`: its work is over because somebody stopped it.
    * With this, the turn of the 組長 ends while its 組員 still work, and their steps and those of the 組長 are reported at any time (ADR 0012).
    */
-  onMember?: (member: string, working: boolean) => void;
+  onMember?: (member: string, working: boolean, stopped: boolean) => void;
   /** Rules that go after the system prompt of Claude Code. Its subagents do not get them. */
   instructions?: string;
   /** Claude Code sent a tool call. `by`: the tool call of the subagent that did it, or with onMember the 組員. Maybe the tool never runs. */
@@ -80,8 +81,8 @@ export class AcpAgent implements AgentPort {
   private exitError: Error | null = null;
   /** The 組員 of this session. Only with onMember. */
   private readonly members = new Set<string>();
-  /** session/request_permission ids that wait for an answer. An abort tells the handler that nobody waits any more. */
-  private readonly openPermissions = new Map<number, AbortController>();
+  /** session/request_permission ids that wait for an answer, with the session that asked. An abort tells the handler that nobody waits any more. */
+  private readonly openPermissions = new Map<number, { sessionId: string; abort: AbortController }>();
   /** The id of the current 對話 (ACP session), or null before start(). */
   sessionId: string | null = null;
 
@@ -146,6 +147,12 @@ export class AcpAgent implements AgentPort {
     for (const id of this.openPermissions.keys()) this.withdrawPermission(id);
   }
 
+  /** Stop the work of one 組員. The 組長 and the others go on. Only with onMember, which then tells the end of the work. */
+  stopMember(member: string): void {
+    this.notify("session/cancel", { sessionId: member });
+    for (const [id, { sessionId }] of this.openPermissions) if (sessionId === member) this.withdrawPermission(id);
+  }
+
   /** End the adapter. Closing stdin makes it exit. */
   close(): void {
     const child = this.child;
@@ -205,7 +212,7 @@ export class AcpAgent implements AgentPort {
     if (own && this.opts.onMember && u.sessionUpdate === "subagent_update" && u.state) {
       this.members.add(u.sessionId);
       // "unknown": nobody can see it any more. "requires_action" is still at work.
-      this.opts.onMember(u.sessionId, u.state.state !== "idle" && u.state.state !== "unknown");
+      this.opts.onMember(u.sessionId, u.state.state !== "idle" && u.state.state !== "unknown", u.state.stopReason === "cancelled");
     }
     if (this.members.has(params.sessionId)) return this.reportTool(u, params.sessionId);
     if (!own) return;
@@ -237,7 +244,7 @@ export class AcpAgent implements AgentPort {
 
   private async onPermission(id: number, req: PermissionRequest) {
     const abort = new AbortController();
-    this.openPermissions.set(id, abort);
+    this.openPermissions.set(id, { sessionId: req.sessionId, abort });
     const handler = this.opts.onPermission ?? allowOnce;
     let optionId: string | null;
     try {
@@ -250,9 +257,9 @@ export class AcpAgent implements AgentPort {
 
   /** Claude Code does not wait for this answer any more. */
   private withdrawPermission(id: number) {
-    const abort = this.openPermissions.get(id);
+    const open = this.openPermissions.get(id);
     this.answerPermission(id, null);
-    abort?.abort();
+    open?.abort.abort();
   }
 
   /** Answer one permission request once. A request that withdrawPermission() already answered gets nothing more. */
