@@ -3,13 +3,13 @@
 // - When a step of a batch did not work, the later steps of that batch do not run.
 // - When a step of a batch asks the teacher (ask_teacher), the later steps of that batch do not run. Claude Code reads the answer, then calls them again if they are still needed.
 // - A step that uses the 畫面 waits for the 聽寫 of the teacher.
-// - A step that pays, sends, deletes or closes unsaved content does not run without the 同意 of the teacher (ADR 0012). The same when nobody can tell.
+// - A step that plainly pays, sends, deletes or closes does not run without the 同意 of the teacher for that kind (ADR 0012).
 import { switchForTool } from "./permissions";
-import { Consents, type Consent } from "./consent";
+import { Consents } from "./consent";
 import { ElementNames } from "./element-names";
-import type { Clock, StepJudge } from "./ports";
-import { checkStep, doneStep, effectOf, fitsComparison, stepFacts, type StepInput } from "./step-check";
-import type { ConfirmedStep } from "./teacher-question";
+import type { Clock } from "./ports";
+import { seenActions, type StepInput } from "./step-check";
+import type { ConfirmedAction } from "./teacher-question";
 import { TEXT } from "./text";
 
 export interface ToolGateState {
@@ -28,11 +28,9 @@ interface Step {
   tool: string | null;
   /** Claude Code waits for the answer. */
   asked: (StepRequest & { answer(blocked: string | null): void }) | null;
-  /** May it run without a 同意, or with one? "wait": nobody knows yet. undefined: its turn did not come yet. */
-  permit?: "wait" | string | null;
 }
-/** `by`: the subagent, as the hooks name it. `replacesFile`: see StepFacts. */
-interface StepRequest { tool: string; by: string; input: StepInput; replacesFile: boolean }
+/** `by`: the subagent, as the hooks name it. */
+interface StepRequest { tool: string; by: string; input: StepInput }
 /** The steps of the batch that is at work now, in their order. Claude Code and each of its subagents have their own. */
 type Lane = Step[];
 
@@ -41,8 +39,6 @@ type Lane = Step[];
  * example because the message of Claude Code broke off and came again.
  */
 const LOST_MS = 5000;
-/** The longest wait for the small model. After it, the step counts as dangerous. */
-export const STEP_JUDGE_LIMIT_MS = 8000;
 
 /** These bring a window to the front. They are outside the 權限開關 「操作畫面」. */
 const FRONT_TOOLS = new Set([
@@ -51,10 +47,10 @@ const FRONT_TOOLS = new Set([
   ...["tabs_context_mcp", "tabs_create_mcp"].map((tool) => `mcp__claude-in-chrome__${tool}`),
 ]);
 const usesScreen = (tool: string) => switchForTool(tool) === "desktop" || FRONT_TOOLS.has(tool);
-/** Such a step can choose something in a window, also when the teacher agreed to it. A command can work in a window too. Another tool, for example one that sends a message, has all of it in its input. */
-const worksInWindow = (tool: string) => /^(?:mcp__(?:agent-desktop|claude-in-chrome)__|(?:Bash|PowerShell|Monitor)$)/.test(tool);
 /** A 確認點 or a 反問. The answer of the teacher can change the later steps of the batch. */
 const ASK_TEACHER = "mcp__vans__ask_teacher";
+/** Only the 組長 reads the answer of the teacher, so no subagent can register a 同意. */
+const REGISTER_CONSENT = "mcp__vans__register_consent";
 
 export class ToolGate {
   /** null: its batch is over, so a late event of it must not go into the next batch. */
@@ -63,12 +59,10 @@ export class ToolGate {
   private readonly lanes = new Map<string, Lane>();
 
   private readonly names = new ElementNames();
-  private readonly consents: Consents;
+  private readonly consents = new Consents();
 
   /** `log` gets only the names of the tools and what the gate decided. */
-  constructor(private readonly clock: Clock, private readonly state: ToolGateState, private readonly judge: StepJudge, private readonly log?: (line: string) => void) {
-    this.consents = new Consents(clock);
-  }
+  constructor(private readonly clock: Clock, private readonly state: ToolGateState, private readonly log?: (line: string) => void) {}
 
   /** Claude Code sent this step. Maybe it never asks for it, because it refuses the step itself. `by`: the subagent. */
   seen(id: string, by = ""): void {
@@ -76,11 +70,11 @@ export class ToolGate {
   }
 
   /** May this step run? Answers with null for yes, or with the reason for Claude Code. The answer can take as long as a 聽寫 or an earlier step. */
-  mayRun(id: string, tool: string, by = "", input: StepInput = {}, replacesFile = false): Promise<string | null> {
+  mayRun(id: string, tool: string, by = "", input: StepInput = {}): Promise<string | null> {
     return new Promise((answer) => {
       const step = this.note(id, by);
       if (step?.state !== "open") return answer(TEXT.stepTooLate);
-      step.asked = { tool, by, input, replacesFile, answer };
+      step.asked = { tool, by, input, answer };
       step.known = true;
       step.tool = tool;
       const maybeLost = step.lane.slice(0, step.lane.indexOf(step)).filter((s) => s.state === "open" && !s.known);
@@ -94,9 +88,14 @@ export class ToolGate {
     this.names.learn(by, tool, input, response);
   }
 
-  /** The teacher agreed to this in a 確認點 of `by`. */
-  agreed(by: string, question: string, step: ConfirmedStep): void {
-    this.consents.add(by, { ...step, question });
+  /** The teacher agreed: `agent` may do these kinds of steps, until dropConsent() or turnOver(). `agent`: as the hooks name it. */
+  registerConsent(agent: string, actions: readonly ConfirmedAction[]): void {
+    this.consents.register(agent, actions);
+  }
+
+  /** The work of `agent` is done, or it was stopped. */
+  dropConsent(agent: string): void {
+    this.consents.drop(agent);
   }
 
   /** A step is over. `ok` false: it did not work, or it did not run at all. */
@@ -131,81 +130,34 @@ export class ToolGate {
   check(): void {
     for (const step of [...this.steps.values()]) {
       if (!step?.asked) continue;
-      const blocked = this.decide(step, step.asked.tool);
+      const blocked = this.decide(step, step.asked);
       if (blocked !== "wait") this.answer(step, blocked);
     }
   }
 
-  private decide(step: Step, tool: string): "wait" | string | null {
+  private decide(step: Step, request: StepRequest): "wait" | string | null {
     if (!this.state.working()) return TEXT.stepsStopped;
     const before = step.lane.slice(0, step.lane.indexOf(step));
     if (before.some(({ state }) => state === "failed")) return TEXT.earlierStepFailed;
     // At once, also while the teacher did not answer yet.
     if (before.some((s) => s.tool === ASK_TEACHER)) return TEXT.afterAskTeacher;
     if (before.some(({ state }) => state === "open")) return "wait";
-    if (usesScreen(tool) && this.state.dictating()) return "wait";
-    if (step.permit === undefined) {
-      step.permit = "wait";
-      // Its turn came, so all earlier results are here.
-      void this.permit(step, step.asked!).catch(() => TEXT.needsConsent).then((permit) => {
-        step.permit = permit;
-        this.check();
-      });
-    }
-    return step.permit;
+    if (usesScreen(request.tool) && this.state.dictating()) return "wait";
+    // Its turn came, so all earlier results are here.
+    return this.permit(request);
   }
 
   /** null: the step may run. Else the reason for Claude Code. */
-  private async permit(step: Step, request: StepRequest): Promise<string | null> {
-    const { tool, by, input } = request;
-    const element = this.names.of(by, tool, input);
-    const check = checkStep(tool, input, element?.name);
+  private permit({ tool, by, input }: StepRequest): string | null {
     const log = (result: string) => this.log?.(`gate ${tool}: ${result}`);
-    const lastWindow = element?.window === undefined ? this.names.lastWindow(by, tool, input) : undefined;
-    const place = { element: element && element.label, window: element?.window, ...(lastWindow !== undefined && { lastWindow }) };
-    /** The step runs. `used`: the 同意 for it. */
-    const runs = (used?: Consent) => {
-      const effect = effectOf(tool, input);
-      if (effect !== "looks") this.consents.did(by, doneStep(tool, input, place), { changes: effect === "changes", name: element?.name, used, onlyActs: (check.kind === "dangerous" && check.action !== undefined) || !worksInWindow(tool) });
-      return null;
-    };
-    if (check.kind === "safe") {
-      log("safe");
-      return runs();
+    if (tool === REGISTER_CONSENT && by !== "") {
+      log("not the leader");
+      return TEXT.onlyLeaderRegisters;
     }
-    const facts = stepFacts(tool, input, { ...place, ...(request.replacesFile && { replacesFile: true }) });
-    let why = "dangerous";
-    if (check.kind === "unclear") {
-      const verdict = facts ? await this.inTime(() => this.judge.judge(facts)) : "too long";
-      if (verdict === "safe") {
-        log("judge says safe");
-        return runs();
-      }
-      why = verdict === "dangerous" || verdict === "unclear" ? `judge says ${verdict}` : verdict === "too long" ? "too long to judge" : "judge failed";
-    }
-    const used = await this.consents.use(by, { tool, input, action: check.kind === "dangerous" ? check.action : undefined }, {
-      covered: async (agreed, { stoppedBefore, since }) => {
-        if (!facts || !fitsComparison(since)) return [];
-        return (await this.inTime(() => this.judge.covered(agreed, { ...facts, ...(stoppedBefore && { stoppedBefore }), ...(since.length && { sinceConsent: [...since] }) }))) ?? [];
-      },
-      stillAsked: () => step.asked !== null && this.state.working(),
-    });
-    log(`${why}, ${used ? "consent" : "no consent"}`);
-    if (used) return runs(used);
-    return facts ? TEXT.needsConsent : TEXT.stepTooLong;
-  }
-
-  /** The answer of the small model, or null when it failed or was too slow. */
-  private async inTime<T>(ask: () => Promise<T>): Promise<T | null> {
-    let timer: unknown;
-    try {
-      const limit = new Promise<null>((resolve) => (timer = this.clock.setTimeout(() => resolve(null), STEP_JUDGE_LIMIT_MS)));
-      return await Promise.race([ask(), limit]);
-    } catch {
-      return null;
-    } finally {
-      this.clock.clearTimeout(timer);
-    }
+    const actions = seenActions(tool, input, this.names.of(by, tool, input));
+    const missing = this.consents.missing(by, actions);
+    log(!actions.length ? "runs" : missing.length ? "no consent" : "consent");
+    return missing.length ? TEXT.needsConsent(missing) : null;
   }
 
   private answer(step: Step, blocked: string | null) {

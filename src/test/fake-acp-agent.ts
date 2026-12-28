@@ -90,8 +90,9 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
     if (inside) await runBatches(sessionId, inside, id);
     await new Promise((resolve) => setTimeout(resolve, ms));
     let failed = how === "fails";
-    if (tool === "mcp__vans__ask_teacher" && vans.has(sessionId)) {
-      const answer = await callVans(sessionId, "ask_teacher", step.tool_input);
+    const own = /^mcp__vans__(ask_teacher|register_consent)$/.exec(tool)?.[1];
+    if (own && vans.has(sessionId)) {
+      const answer = await callVans(sessionId, own, step.tool_input);
       told((response = answer.text));
       failed = answer.isError;
     }

@@ -1,6 +1,5 @@
 // The way from Claude Code to the 工具關卡 in the 夥伴核心 (src/core/tool-gate.ts): Claude Code sends each step to this local
 // server with its HTTP hooks and waits for the answer. Tested with the real Claude Code and Chrome in VC-337.
-import { existsSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { randomBytes } from "node:crypto";
@@ -85,7 +84,7 @@ export class ToolGateHook {
       return {};
     }
     if (event !== "PreToolUse") throw new Error("not an event of the gate");
-    const blocked = await gate.mayRun(id, tool, by, input, tool === "Write" && existsSync(String(input.file_path)));
+    const blocked = await gate.mayRun(id, tool, by, input);
     if (blocked !== null) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: blocked } };
     // No "allow" here: that would also skip the 權限開關. The 夥伴 must know who asks, and only the hook knows it (VC-650).
     return tool === ASK_TEACHER ? { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { ...input, asker: by ?? "" } } } : {};

@@ -659,7 +659,7 @@ test("ask_teacher：新版說 10 分鐘，舊版照舊是 60 秒；Claude Code �
   const teacher = { askTeacher: async (): Promise<TeacherAnswer> => ({ kind: "disagree", reason: "timeout" }) };
   const run = async (newVersion?: boolean) => {
     const tool = askTeacherTool(teacher, newVersion);
-    return `${tool.description} ${JSON.stringify(await tool.run({ question: "要送出報名表嗎？", kind: "confirm", ...(newVersion && { action: "send", targets: [{ name: "報名表" }] }) }, { signal: new AbortController().signal } as never))}`;
+    return `${tool.description} ${JSON.stringify(await tool.run({ question: "要送出報名表嗎？", kind: "confirm", ...(newVersion && { action: "send" }) }, { signal: new AbortController().signal } as never))}`;
   };
   assert.match(await run(true), /up to 10 minutes.*老師 10 分鐘沒有回答，當作不同意/);
   assert.match(await run(), /up to 60 s.*老師 60 秒沒有回答，當作不同意/);

@@ -8,7 +8,7 @@ import { createBuddy } from "../core/buddy-core";
 import type { Verdict } from "../core/teacher-question";
 import { AcpAgent } from "../main/acp";
 import { startBuddyMcp } from "../main/buddy-mcp";
-import { askTeacherTool } from "../main/teacher-tools";
+import { askTeacherTool, registerConsentTool } from "../main/teacher-tools";
 import { ToolGateHook } from "../main/tool-gate-hook";
 import { delegation, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
 import type { FakeStep } from "./fake-acp-agent";
@@ -23,7 +23,7 @@ interface GateWork {
   /** What the answer judge says to each answer. */
   verdict?: Verdict;
   failJudge?: string;
-  /** ask_teacher reaches the 夥伴核心. Without it, the fake agent only pretends to call it. */
+  /** ask_teacher and register_consent reach the 夥伴核心. Without this, the fake agent only pretends to call them. */
   asks?: boolean;
 }
 
@@ -33,7 +33,7 @@ export async function atWork(t: TestContext, batches: FakeStep[][], { answerLimi
   const log = path.join(dir, "sent.jsonl");
   const gate = new ToolGateHook(() => buddy.toolGate!);
   await gate.start();
-  const mcp = asks ? await startBuddyMcp([askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) }, true)]) : null;
+  const mcp = asks ? await startBuddyMcp([askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) }, true), registerConsentTool(() => buddy.toolGate!)]) : null;
   const agent = new AcpAgent({
     command: process.execPath,
     args: [path.join(__dirname, "fake-acp-agent.js")],
@@ -62,7 +62,7 @@ export async function atWork(t: TestContext, batches: FakeStep[][], { answerLimi
   if (gateGone) gate.close();
   const lines = () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
   const ran = (): string[] => lines().flatMap((line) => line.ran ?? []);
-  /** What Claude Code read for each step that did not run, and for each answer of ask_teacher. */
+  /** What Claude Code read for each step that did not run, and for each answer of these two tools. */
   const told = (): string[] => lines().flatMap((line) => line.told ?? []);
   const pass = async (ms: number) => {
     for (let left = ms; left > 0; left -= 100) {
