@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { Cue } from "../core/ports";
 import { TeamBuddy } from "../core/team-buddy";
 import { AcpAgent } from "../main/acp";
 import { z } from "zod";
@@ -32,6 +33,18 @@ export const longWork = (name: string, ms = 400): FakeStep => ({ tool: LONG, inp
 export const OPEN = "mcp__vans__open_file";
 export const DELETE: FakeStep = { tool: "Bash", input: { command: "rm 舊名單.txt" } };
 export const ONE_THING = [...teacherSays(500, ["幫我打開講義"]), ...delegation(2600, "a")];
+
+/** What the 夥伴 shows and plays. */
+export function fakeView() {
+  const cues: Cue[] = [];
+  const shows = { bubble: null as string | null };
+  const view = {
+    playCue: (cue: Cue) => void cues.push(cue),
+    showBubble: (text: string) => void (shows.bubble = text),
+    hideBubble: () => void (shows.bubble = null),
+  };
+  return { view, cues, bubble: () => shows.bubble };
+}
 
 /** With a fake Claude Code: the real ACP client, 工具關卡 hooks and 夥伴 MCP are between them. `script`: the 通話, in the time of the fake clock. The first 8 seconds pass at once. */
 export async function atWork(t: TestContext, lead: LeadScript, script: TimedEvent[] = ONE_THING) {
@@ -76,7 +89,8 @@ export async function atWork(t: TestContext, lead: LeadScript, script: TimedEven
     void mcp.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
-  const buddy: TeamBuddy = new TeamBuddy({ clock, call: calls, agent });
+  const { view, cues, bubble } = fakeView();
+  const buddy: TeamBuddy = new TeamBuddy({ clock, call: calls, agent, view });
   await buddy.start();
   buddy.click();
   const pass = async (ms: number) => {
@@ -101,8 +115,16 @@ export async function atWork(t: TestContext, lead: LeadScript, script: TimedEven
   const order = (): string[] => lines().flatMap((line) => line.ran ?? (line.promptOver ? "over" : []));
   /** The texts that the 組長 got as a prompt. */
   const prompts = (): string[] => lines().flatMap((line) => (line.method === "session/prompt" ? [line.params.prompt[0].text] : []));
-  return { buddy, work, started, prompts, lines, ran, told, said, until, order, pass };
+  return { buddy, calls, cues, bubble, work, started, prompts, lines, ran, told, said, until, order, pass, callAgain: callAgain(calls, buddy, pass) };
 }
+
+/** The teacher starts the next 通話, and `script` happens in it. It is connected when this resolves. */
+const callAgain = (calls: FakeCalls, buddy: TeamBuddy, pass: (ms: number) => Promise<void>) => async (script: TimedEvent[] = []) => {
+  calls.plan = { script };
+  buddy.click();
+  await pass(1700);
+  return calls.started.at(-1)!;
+};
 
 /** Only the words, without Claude Code. `lead`: what the 組長 does when it gets message `n`. */
 export async function inCall(script: TimedEvent[], lead: (n: number, buddy: TeamBuddy) => void = () => {}) {
@@ -133,7 +155,8 @@ export async function inCall(script: TimedEvent[], lead: (n: number, buddy: Team
     stopped: [] as string[],
     stopMember: (member: string) => void agent.stopped.push(member),
   });
-  const buddy: TeamBuddy = new TeamBuddy({ clock, call: calls, agent });
+  const { view, cues, bubble } = fakeView();
+  const buddy: TeamBuddy = new TeamBuddy({ clock, call: calls, agent, view });
   await buddy.start();
   buddy.click();
   const pass = async (ms: number) => {
@@ -148,5 +171,5 @@ export async function inCall(script: TimedEvent[], lead: (n: number, buddy: Team
     await pass(ms - at);
     at = ms;
   };
-  return { buddy, agent, clock, to, pass: (ms = 0) => (ms ? pass(ms) : flush()), said: () => calls.started[0].said };
+  return { buddy, agent, calls, cues, bubble, clock, to, callAgain: callAgain(calls, buddy, pass), pass: (ms = 0) => (ms ? pass(ms) : flush()), said: () => calls.started[0].said };
 }
