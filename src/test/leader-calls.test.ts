@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TEXT } from "../core/text";
+import { LEAD_RULES } from "../main/team-rules";
 import { delegation, type FakeCall, frontSays, teacherSays } from "./fake-call";
 import { atWork, inCall, longWork, ONE_THING, OPEN, say, startThing } from "./fake-team";
 
@@ -109,7 +110,7 @@ test("下次通話先念結果；念完的不再念，沒有念完的留到再�
 test("前台念待回報時，不算它自己回應老師：之後的講課不會送給組長", async () => {
   const w = await hungUp();
   done(w);
-  await w.callAgain([...frontSays(500, DONE), ...teacherSays(5000, ["同學們翻到第三頁"])]);
+  await w.callAgain([...teacherSays(200, ["同學們翻到第三頁"]), ...frontSays(2500, DONE)]);
   await w.pass(15_000);
   assert.equal(w.agent.prompts.length, 1);
 });
@@ -369,6 +370,22 @@ test("說「開新對話」：通話結束，組員都停，換新的組長；�
   assert.match(w.agent.prompts.at(-1)!, /^老師：打開講義\n/);
 });
 
+test("「開新對話」還沒有送給組長：不會說最後那句話沒有做，組長也沒有收到它；選單在沒有通話時也可以", async () => {
+  const w = await inCall([...teacherSays(500, ["開新對話"]), ...delegation(2400, "new")]);
+  let ready = () => {};
+  w.agent.newConversation = () => new Promise((resolve) => (ready = resolve));
+  await w.to(3500);
+  assert.equal(w.calls.started[0].endCalls, 1);
+  assert.equal(w.bubble(), null);
+  ready();
+  await w.pass(1000);
+  assert.equal(w.bubble(), TEXT.newConversationDone);
+  assert.deepEqual(w.agent.prompts, []);
+  const menu = await hungUp();
+  await menu.buddy.newConversation();
+  assert.deepEqual(menu.agent.stopped, ["m1"]);
+});
+
 test("對學生說的話裡有「開新對話」，或沒有派工：不開新對話", async () => {
   for (const script of [teacherSays(500, ["開新對話"]), [...teacherSays(500, ["等一下按開新對話那個按鈕"]), ...delegation(3000, "b")]]) {
     const w = await inCall(script);
@@ -402,6 +419,7 @@ test("開新對話以後，舊組員和舊組長晚到的事都沒有作用：�
   buddy.memberChanged("m3", true);
   assert.equal(await buddy.toolGate.mayRun("late-a", "Agent", "", { description: "舊的事" }), TEXT.stepsStopped);
   assert.deepEqual(agent.stopped, ["m1", "m2", "m2", "m3"]);
+  buddy.toolGate.seen("never-asked");
   // The new message waits for the new 組長.
   assert.equal(agent.prompts.length, 1);
   ready();
@@ -410,10 +428,11 @@ test("開新對話以後，舊組員和舊組長晚到的事都沒有作用：�
   assert.equal(agent.prompts.length, 2);
   await late();
   assert.equal(await buddy.toolGate.mayRun("late-s", "mcp__vans__open_file", "m3"), TEXT.stepsStopped);
+  assert.equal(await buddy.toolGate.mayRun("new-a", "Agent", "", { description: "新的事" }), null);
   assert.deepEqual(next.said, [{ text: "", delegation: "b" }]);
   buddy.click();
   assert.deepEqual(w.cues, []);
-  assert.equal(w.bubble() === TEXT.newConversationDone || w.bubble() === null, true);
+  assert.equal(w.bubble(), TEXT.newConversationDone);
   assert.equal(agent.prompts.length, 2);
 });
 
@@ -450,8 +469,8 @@ test("新的對話裡，新的組長照樣能說話、派組員和問問題；�
   assert.deepEqual(w.agent.stopped, ["m1", "n1"]);
 
   const idle = await hungUp();
-  await idle.buddy.newConversation();
   idle.buddy.memberChanged("m1", false);
+  await idle.buddy.newConversation();
   const quiet = await idle.callAgain(teacherSays(500, ["停"]));
   await idle.pass(4000);
   assert.deepEqual(quiet.said, []);
@@ -506,4 +525,19 @@ test("真的連線：開新對話停掉所有組員，正在用的工具中斷�
   const sessions = w.lines().filter((m) => m.method === "session/prompt").map((m) => m.params.sessionId);
   assert.equal(new Set(sessions).size, 2);
   assert.ok(w.lines().some((m) => m.method === "session/close" && m.params.sessionId === sessions[0]));
+});
+
+test("組長的說明：掛斷以後照樣說結果和問題，不重說；新的通話是同一個對話；開新對話由夥伴做", () => {
+  for (const part of ["照樣用 say 說結果（done）和問題（question）", "下次通話開始時先念。不用重說", "下一次通話還是同一個對話", "沒有回答以前，不要做那一步", "老師要「開新對話」時，由夥伴自己做"])
+    assert.ok(LEAD_RULES.includes(part), part);
+});
+
+test("掛斷以後才要排隊的事：不說話，也不響；有空位時組長照樣知道可以派了", async () => {
+  const w = await hungUp();
+  startMember(w, "m2", "查天氣");
+  startMember(w, "m3", "寄成績單");
+  assert.equal(await w.buddy.toolGate.mayRun("a4", "Agent", "", { description: "印考卷" }), TEXT.membersFull);
+  assert.deepEqual(w.said().filter((s) => s.text), []);
+  assert.deepEqual(w.cues, []);
+  assert.ok(w.buddy.stopMember("m1").endsWith(TEXT.placeFree));
 });

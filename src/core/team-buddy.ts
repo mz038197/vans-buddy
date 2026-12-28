@@ -1,6 +1,7 @@
 // The 夥伴核心 with a 組長 and its 組員 (ADR 0012). It stands beside CallBuddy, and no setting starts it yet.
 // VC-652 has the way of one thing: the teacher says it, the 組長 gives it to one 組員, and the teacher hears the result.
-// VC-653 adds the questions of the 組長, VC-654 「停」, and VC-655 three things at a time with one 畫面. 掛斷 and the other things of CallBuddy come with VC-656 and VC-657.
+// VC-653 adds the questions of the 組長, VC-654 「停」, and VC-655 three things at a time with one 畫面. VC-656 adds what
+// happens after 掛斷, the next 通話 and 開新對話. The other things of CallBuddy come with VC-657.
 import { reasonOf, type CommandEnd } from "./call-commands";
 import { WaitingReports } from "./call-reports";
 import { CALL_LIMITS, Conversation } from "./conversation";
@@ -128,7 +129,7 @@ export class TeamBuddy {
   private readonly grants = new Map<string, { readonly tool: string; ends: number | null }>();
   /** 「停」 came, and the 組長 must ask which one. That question does not wait for another one. */
   private asksWhich = false;
-  /** The teacher heard that these things wait, by the name that the 組長 gave. It can start one with another name, so an old name can stay here. */
+  /** These things had to wait, by the name that the 組長 gave. It can start one with another name, so an old name can stay here. */
   private readonly waitingThings = new Set<string>();
   private readonly prompts = new Set<Prompt>();
   /** The 組長 read the notice that everything stopped. New texts wait for it. */
@@ -328,7 +329,7 @@ export class TeamBuddy {
   private forget(): Stopped[] {
     const { busy } = this;
     const stopped = this.block(...busy, ...this.asking);
-    for (const { thing } of this.starting) stopped.push({ member: null, thing, steps: 0, tools: [] });
+    for (const { thing } of this.starting.filter((one) => !one.stopped)) stopped.push({ member: null, thing, steps: 0, tools: [] });
     this.ports.agent.cancel();
     for (const [id] of busy) this.ports.agent.stopMember(id);
     for (const id of this.members.keys()) this.leaveBehind(id);
@@ -785,13 +786,11 @@ export class TeamBuddy {
     this.toolGate.check();
   }
 
-  /** The teacher hears it one time. Returns what the 組長 must know. */
+  /** In a 通話 the teacher hears it, one time. Returns what the 組長 must know. */
   private waits(thing: string): string {
     const { talk } = this;
-    if (talk?.connected && !this.waitingThings.has(thing)) {
-      this.waitingThings.add(thing);
-      this.sayTo(talk, forFront.waits(TEXT.thingWaits(thing)));
-    }
+    if (talk?.connected && !this.waitingThings.has(thing)) this.sayTo(talk, forFront.waits(TEXT.thingWaits(thing)));
+    this.waitingThings.add(thing);
     return TEXT.membersFull;
   }
 }
