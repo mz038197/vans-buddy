@@ -1,6 +1,6 @@
 // The 夥伴核心 with a 組長 and its 組員 (ADR 0012). It stands beside CallBuddy, and no setting starts it yet.
 // VC-652 has the way of one thing: the teacher says it, the 組長 gives it to one 組員, and the teacher hears the result.
-// VC-653 adds the questions of the 組長, and VC-654 「停」. 掛斷 and the other things of CallBuddy come with VC-655 to VC-657.
+// VC-653 adds the questions of the 組長, VC-654 「停」, and VC-655 three things at a time with one 畫面. 掛斷 and the other things of CallBuddy come with VC-656 and VC-657.
 import { reasonOf } from "./call-commands";
 import { STOP, STOP_ALL } from "./fixed-phrases";
 import { forFront, teamFrontInstructions } from "./front";
@@ -29,9 +29,9 @@ export const SAY_KINDS = ["start", "question", "done", "other"] as const;
 export interface LeadSays { text: string; about: number; kind: (typeof SAY_KINDS)[number]; thing?: string; read?: number; member?: string }
 
 const ANSWER_PERMISSION = "mcp__vans__answer_permission";
-/** The only tools of the 組長: it does not work on the computer itself. */
 const REGISTER_CONSENT = "mcp__vans__register_consent";
 const STOP_MEMBER = "mcp__vans__stop_member";
+/** The only tools of the 組長: it does not work on the computer itself. */
 const LEAD_TOOLS = new Set(["Agent", "SendMessage", "ToolSearch", "mcp__vans__say", REGISTER_CONSENT, ANSWER_PERMISSION, STOP_MEMBER]);
 const START_MEMBER = "Agent";
 const CALL_MEMBER = "SendMessage";
@@ -288,6 +288,7 @@ export class TeamBuddy {
     this.screen.release(member);
     const optionId = await answer;
     this.worksAgain(member);
+    if (!this.grants.has(member)) this.asksNoMore({ member });
     return optionId;
   }
 
@@ -368,8 +369,8 @@ export class TeamBuddy {
     // First hold back all steps, then stop: so no step comes between.
     const stopped = this.block(...atWork);
     for (const { thing } of starts) stopped.push({ member: null, thing, steps: 0, tools: [] });
-    if (all) this.waitingThings.clear();
     const rest = all || !stopped.length;
+    if (rest) this.waitingThings.clear();
     let some = stopped.length > 0;
     let ownTurn = false;
     /** What the 組長 did not read yet, because the cancellation also ends that notice. */

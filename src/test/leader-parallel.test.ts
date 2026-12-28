@@ -394,6 +394,17 @@ test("組長叫組員再做那一步時，組員剛好先結束了，Claude Code
   assert.equal(w.agent.prompts.length, prompts + 1);
 });
 
+test("權限請求回答過、之後做完的組員，不算還在等老師", async () => {
+  const w = await working(1, [...ONE_THING, ...answer(9000, "可以")]);
+  void w.buddy.permissionRequest(permission("Bash"), "m1");
+  w.buddy.say(question("要執行嗎？", "m1"));
+  await w.to(13_000);
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionAnswered(true));
+  await w.pass();
+  w.buddy.memberChanged("m1", false);
+  assert.equal(w.buddy.stopMember("m1"), TEXT.memberIsDone);
+});
+
 test("權限開關關掉時，只是讀取視窗的那一步同意後馬上做；畫面正在給別人用時就先擋下", async () => {
   for (const busy of [false, true]) {
     const w = await working(2, [...ONE_THING, ...answer(9000, "可以")]);
