@@ -34,6 +34,21 @@ for (const words of ["停", "全部停"]) {
   });
 }
 
+// Claude Code lets a subagent start its own subagents (code.claude.com/docs/en/sub-agents). The 夥伴 does not hear of these, so it cannot stop them.
+test("組員不能再開幫手：它自己做，所以「停」以後沒有工作還在做", async (t) => {
+  const helper = startThing("找圖片", "h1", [longWork("幫手")]);
+  const w = await atWork(t, { prompts: [[[startThing("打開講義", "m1", [helper], [longWork("講義")])]]] }, [...ONE_THING, ...teacherSays(6500, ["停"])]);
+  await w.until(() => w.started.includes("講義"));
+  await w.pass(3000);
+  await w.until(() => w.prompts().length === 2);
+  assert.deepEqual(w.work.done, []); // The stop came before the end of any work.
+  await workTime();
+  assert.deepEqual(w.work, { done: [], stopped: ["講義"] });
+  assert.deepEqual(w.told(), [TEXT.memberCannotStart]);
+  assert.deepEqual(w.ran(), ["Agent", LONG]);
+  assert.ok(teamSession().claudeOptions.agents.member.disallowedTools.includes("Agent"));
+});
+
 test("老師說的話裡有「停」，但不是整句：夥伴不停", async (t) => {
   const w = await atWork(t, { prompts: [[[HANDOUT]]] }, [...ONE_THING, ...teacherSays(6500, ["停車場在哪裡"])]);
   await w.until(() => w.started.length === 1);

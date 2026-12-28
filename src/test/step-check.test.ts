@@ -197,7 +197,7 @@ test("網頁的按鈕：從 read_page 和 find 查名稱；同一個編號有兩
 });
 
 test("每個 subagent 只查自己讀到的名稱；別人又讀了同一個分頁以後，舊的名稱不算", async (t) => {
-  const inside = (...steps: FakeStep[]): FakeStep => ({ tool: "Agent", inside: steps.map((s) => [s]) });
+  const inside = (...steps: FakeStep[]): FakeStep => ({ tool: "Skill", inside: steps.map((s) => [s]) });
   const read = { ...chrome("read_page"), response: PAGE };
   const cases: [FakeStep[], number[]][] = [
     [[inside(read, clickRef("ref_2"))], [0, 1]],

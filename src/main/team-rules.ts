@@ -148,7 +148,7 @@ export const teamSession = () => ({
         description: "組員：在背景做組長交代的一件事",
         prompt: MEMBER_RULES,
         background: true,
-        disallowedTools: ["mcp__vans__say", "mcp__vans__register_consent", "mcp__vans__answer_permission", "mcp__vans__stop_member"],
+        disallowedTools: ["Agent", "mcp__vans__say", "mcp__vans__register_consent", "mcp__vans__answer_permission", "mcp__vans__stop_member"],
       },
     },
   },

@@ -54,12 +54,13 @@ test("前一步不見了，沒有人問它也沒有結果：5 秒後擋住後一
   assert.deepEqual(w.ran(), [FIND]);
 });
 
+// A 組員 cannot use Agent. A skill can also run in a subagent (context: fork).
 test("subagent 的步驟不等叫它的那一步；它裡面失敗的步驟，不擋外面的步驟", async (t) => {
   const inside: FakeStep[][] = [[{ tool: FILL, how: "fails" }, { tool: SUBMIT }], [{ tool: FIND }]];
-  const w = await atWork(t, [[{ tool: "Agent", inside }, { tool: "Read" }]]);
+  const w = await atWork(t, [[{ tool: "Skill", inside }, { tool: "Read" }]]);
   await w.go();
   await w.over();
-  assert.deepEqual(w.ran(), ["Agent", FILL, FIND, "Read"]);
+  assert.deepEqual(w.ran(), ["Skill", FILL, FIND, "Read"]);
 });
 
 test("聽寫時：不用畫面的步驟照做，用畫面的步驟等；貼上以後才繼續", async (t) => {

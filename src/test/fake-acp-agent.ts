@@ -148,7 +148,7 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
       // It reads the message after the step that it does now.
       if (busy) busy.batches.push(...inside);
       else {
-        const work = background(sessionId, inside, id, starts, deaf);
+        const work = background(sessionId, inside, id, starts, deaf, updates);
         if (!subagents) await work;
       }
     } else if (inside) await runBatches(sessionId, inside, id);
@@ -211,10 +211,11 @@ const workers = new Map<string, { batches: FakeStep[][]; stopped: boolean; stop(
 
 /**
  * A background 組員 works. Its end, also after a stop, starts the next turn of the 組長, which has no prompt.
+ * `parent`: the ACP session of the one that started it. The adapter tells of it there.
  * As in the trial of VC-407, a stop ends the 組員 at once, but its running 夥伴 tool hears nothing of it.
  */
-async function background(sessionId: string, batches: FakeStep[][], call: string, member: string, deaf = false) {
-  const state = (now: object) => subagents && update(sessionId, { sessionUpdate: "subagent_update", sessionId: member, state: now });
+async function background(sessionId: string, batches: FakeStep[][], call: string, member: string, deaf = false, parent = sessionId) {
+  const state = (now: object) => subagents && update(parent, { sessionUpdate: "subagent_update", sessionId: member, state: now });
   state({ state: "running" });
   let stop = () => {};
   const stopped = new Promise<void>((resolve) => (stop = resolve));

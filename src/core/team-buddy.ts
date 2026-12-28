@@ -1336,7 +1336,8 @@ export class TeamBuddy implements BuddyCore {
   /** The rules for the steps of the 組長 and of the 組員 that the gate alone does not know. */
   private refuse(tool: string, by: string, input: StepInput, id: string): string | null {
     if (by !== "") {
-      return { [SAY]: TEXT.memberCannotSpeak, [ANSWER_PERMISSION]: TEXT.memberCannotPermit, [STOP_MEMBER]: TEXT.memberCannotStop }[tool] ?? null;
+      // The 夥伴 does not hear of a subagent of a 組員, so it could not stop it.
+      return { [START_MEMBER]: TEXT.memberCannotStart, [SAY]: TEXT.memberCannotSpeak, [ANSWER_PERMISSION]: TEXT.memberCannotPermit, [STOP_MEMBER]: TEXT.memberCannotStop }[tool] ?? null;
     }
     // Claude Code needs a moment to end a turn that was stopped, also one without a prompt. The end of the notice shows that it is over.
     if ([...this.prompts].some((prompt) => prompt.stopped || prompt.kind === "allStopped")) return TEXT.leaderStopped;
