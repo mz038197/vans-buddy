@@ -80,7 +80,20 @@ export const TEXT = {
   onlyLeaderRegisters: "夥伴擋住這一步：組員不能登記同意。停下來告訴組長要做什麼，請組長先問老師。",
   /** What the 組長 reads after it registered a 同意. */
   consentRegistered: (actions: readonly ConfirmedAction[]) => `已經登記：這個組員可以${actionNames(actions)}。`,
+  /** After `stopped`. `far`: how far this 組員 was. */
+  stoppedThing: (thing: string, far: string) => (thing ? `「${thing}」${far}` : far),
   // For the 組長 and its 組員 (ADR 0012).
+  /** One 組員 that was stopped. `member`: null when it did not start yet. `tools`: what it used at the stop. */
+  stoppedMember: (thing: string, member: string | null, far: string, tools: string[]) =>
+    `${thing ? `「${thing}」` : ""}（${member === null ? "還沒開始的組員" : `組員 ${member}`}）${far}${tools.length ? `停的時候正在用 ${tools.join("、")}，這一步可能只做了一半。` : ""}`,
+  /** `which`: who stopped what. `stopped`: from stoppedMember. `heard`: the teacher got the same. */
+  stopNotice: (which: "one" | "all" | "leader", stopped: string[], heard: boolean) =>
+    `【夥伴通知。${which === "leader" ? "你停掉了組員" : "老師說停，夥伴已經停了"}：${stopped.join("") || "還沒有組員在做。"}` +
+    "做完的步驟沒有復原。停掉的組員不能再叫回來，它的問題和登記也沒有了。" +
+    (which === "all" ? "老師以前說的、還沒做的事和還在等的問題也都停了，不要再做，也不要再問。" : "其他的事照樣做。") +
+    `${heard ? "夥伴已經告訴老師停在哪裡，不用再說。" : ""}】`,
+  leaderStopped: "夥伴擋住這一步：老師說停。這一輪先結束，不要再做。",
+  memberStopped: "夥伴擋住這一步：這個組員已經停掉，不能再叫回來。老師要接著做時，用 Agent 開新的組員，告訴它做到哪裡。",
   /** The last line of each message for the 組長. `words`: the teacher said something new in it. */
   messageAbout: (n: number, reason: "dispatch" | "answered" | "rest", words: boolean) =>
     `【第 ${n} 則。${{ dispatch: `派工：前台認為現在有事要做${words ? "" : "，但是老師沒有新的字"}`, answered: "沒有派工：前台回應了老師", rest: "上一句晚到的後半" }[reason]}】`,

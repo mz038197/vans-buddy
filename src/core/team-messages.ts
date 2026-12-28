@@ -29,12 +29,14 @@ export class TeamMessages {
   private wordsAt = -Infinity;
   /** The messages have all pieces of the 逐字稿 until this one. */
   private sentPieces = 0;
+  /** Words before this time go nowhere: 「全部停」 came after them. */
+  private dropBeforeMs = -Infinity;
   /** The end of the last sentence of the teacher that was sent. */
   private sentEndMs = -Infinity;
 
   /**
    * `now`: the time in the 通話. `saidAt`: when the 前台 got words to say, oldest first. `onMessage` gets each message at the time to send it.
-   * `onReplaced`: a newer 派工 came before the message of this one, so one message is for both.
+   * `onReplaced`: a newer 派工 came before the message of this one, so one message is for both. Or drop() came.
    */
   constructor(
     private readonly clock: Clock,
@@ -61,6 +63,16 @@ export class TeamMessages {
     return this.next(this.unsent()) !== null;
   }
 
+  /** The teacher stopped all that was said before `beforeMs`. Returns if a message with it had to go out. */
+  drop(beforeMs: number): boolean {
+    const { waiting, dispatch } = this;
+    this.dispatch = null;
+    this.dropBeforeMs = beforeMs;
+    if (dispatch) this.events.onReplaced(dispatch.id);
+    this.check();
+    return waiting;
+  }
+
   close(): void {
     this.clock.clearTimeout(this.timer);
   }
@@ -80,7 +92,7 @@ export class TeamMessages {
   }
 
   private unsent(): Line[] {
-    return this.transcript.linesAfter(this.sentPieces, this.now() - WINDOW_MS);
+    return this.transcript.linesAfter(this.sentPieces, Math.max(this.now() - WINDOW_MS, this.dropBeforeMs));
   }
 
   /** Why and when these lines go to the 組長, or null while there is no reason. */
