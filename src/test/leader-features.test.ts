@@ -1,7 +1,9 @@
 // The things that the 通話 of CallBuddy can do, on the core with a 組長 and its 組員 (VC-657): 隱私模式, English, 換投影片, 聽寫, 指令紀錄 and the end of a 通話.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { teamFrontInstructions } from "../core/front";
 import { TEXT } from "../core/text";
+import { LEAD_RULES } from "../main/team-rules";
 import { delegation, frontSays, teacherSays, type TimedEvent } from "./fake-call";
 import { inCall, ONE_THING } from "./fake-team";
 import { audio } from "./fakes";
@@ -10,8 +12,10 @@ type Words = Awaited<ReturnType<typeof inCall>>;
 const EMPTY: TimedEvent[] = [];
 /** 組員 `id` starts to do `thing`. */
 function startMember(w: Words, id: string, thing: string) {
-  assert.equal(w.buddy.toolGate.mayRun(`start-${id}`, "Agent", "", { description: thing }) instanceof Promise, true);
+  void w.buddy.toolGate.mayRun(`start-${id}`, "Agent", "", { description: thing });
   w.buddy.memberChanged(id, true);
+  w.buddy.toolGate.ended(`start-${id}`, true);
+  w.buddy.toolGate.batchOver([`start-${id}`]);
 }
 const done = (w: Words, text: string, member?: string, about = 1) => w.buddy.say({ kind: "done", text, about, member });
 const texts = (w: Words) => w.said().map((s) => s.text).filter(Boolean);
@@ -260,4 +264,143 @@ test("聽寫翻成夥伴語言，失敗時說明；按鍵停止運作時，通�
   assert.deepEqual([w.f.view.state, w.f.view.bubble], ["error", TEXT.wakeKeyLost]);
   await w.pass(8000);
   assert.equal(w.f.view.bubble, TEXT.earphoneKeyLost);
+});
+
+// ---- 隱私模式 ----
+
+/** Words of the things, the results and the reasons in these tests. */
+const CONTENT = /講義|成績|天氣|60|雷尼/;
+/** Every text that a 通話 got and every bubble. A question is not in it. */
+async function inPrivacy(script: TimedEvent[] = ONE_THING) {
+  const w = await inCall(script);
+  const bubbles: string[] = [];
+  const { view } = w.f.ports;
+  const showBubble = view.showBubble.bind(view);
+  view.showBubble = (text) => (bubbles.push(text), showBubble(text));
+  w.buddy.settingsChanged({ privacyMode: true });
+  await w.to(4000);
+  const noContent = () => {
+    for (const { said, setup } of w.calls.started) assert.doesNotMatch([...said.map((s) => s.text), setup.opening ?? "", ...(setup.history ?? []).filter((line) => line.who === "front").map((line) => line.text)].join("\n"), CONTENT);
+    assert.doesNotMatch(bubbles.join("\n"), CONTENT);
+  };
+  return { ...w, noContent };
+}
+
+test("隱私模式：前台和對話框只說「完成」或「失敗」，組長說做不到時是「失敗」", async () => {
+  for (const [failed, said, shown] of [[undefined, "結果：完成", "完成"], [true, "沒有做成：失敗", "失敗"]] as const) {
+    const w = await inPrivacy();
+    w.buddy.say({ kind: "start", text: "正在打開講義", about: 1 });
+    startMember(w, "m1", "打開講義");
+    w.buddy.say({ kind: "other", text: "講義有兩份", about: 1 });
+    assert.equal(w.f.view.bubble, "通話中 0:04");
+    w.buddy.say({ kind: "done", text: "找不到「雷尼」這個講義", about: 1, member: "m1", failed });
+    assert.deepEqual(w.said().filter((s) => s.text), [{ text: said, delegation: "a" }]);
+    assert.equal(w.f.view.bubble, `通話中 0:04｜${shown}`);
+    w.noContent();
+  }
+});
+
+test("隱私模式關著時：做不到的事說「沒有做成」和原因，也顯示", async () => {
+  const w = await inCall(ONE_THING);
+  await w.to(4000);
+  w.buddy.say({ kind: "start", text: "正在打開講義", about: 1 });
+  assert.equal(w.f.view.bubble, "通話中 0:04｜正在打開講義");
+  w.buddy.say({ kind: "done", text: "找不到「雷尼」", about: 1, failed: true });
+  assert.deepEqual(texts(w), ["還在做：正在打開講義", "沒有做成：找不到「雷尼」"]);
+  assert.equal(w.f.view.bubble, "通話中 0:04｜找不到「雷尼」");
+});
+
+test("隱私模式：確認點和反問照樣念和顯示，通話中和掛斷後都一樣", async () => {
+  const w = await inPrivacy();
+  asksTeacher(w);
+  assert.deepEqual(texts(w), [ASKED]);
+  assert.equal(w.f.view.bubble, `通話中 0:04｜${ASKED.slice(3)}`);
+  w.buddy.click();
+  assert.deepEqual([w.f.view.state, w.f.view.bubble], ["confirming", ASKED.slice(3)]);
+  assert.equal((await w.callAgain()).setup.opening?.split("待回報：\n")[1], `1. ${ASKED}`);
+});
+
+test("隱私模式：排隊和停掉不說是哪件事；待回報和下次通話知道的對話也沒有內容；念過「完成」就不再念", async () => {
+  const w = await inPrivacy();
+  for (const [id, thing] of [["m1", "打開講義"], ["m2", "查天氣"], ["m3", "算成績"]]) startMember(w, id, thing);
+  assert.equal(await w.buddy.toolGate.mayRun("a4", "Agent", "", { description: "印講義" }), TEXT.membersFull);
+  assert.deepEqual(texts(w), ["排隊：這件事等前面的事做完再做。"]);
+  w.buddy.stopMember("m3");
+  assert.equal(texts(w)[1], "停掉了：已經停下來了。");
+  assert.match(w.f.view.bubble!, /｜已經停下來了。$/);
+  w.buddy.click();
+  w.buddy.memberChanged("m1", false);
+  done(w, "講義打開了。", "m1");
+  assert.equal(w.f.view.bubble, "完成");
+  const next = await w.callAgain(frontSays(500, "完成。"));
+  assert.equal(next.setup.opening?.split("待回報：\n")[1], "1. 結果：完成");
+  assert.deepEqual(next.setup.history?.filter((line) => line.who === "front").map((line) => line.text), ["指令紀錄：停掉了：已經停下來了。", "指令紀錄：結果：完成", "指令紀錄：還在做。"]);
+  await w.pass(3000);
+  w.noContent();
+  w.buddy.click();
+  assert.equal(w.f.view.bubble, null);
+});
+
+test("隱私模式在通話中打開或關掉：對話框馬上換，下一句話照新的", async () => {
+  const w = await inCall(ONE_THING);
+  await w.to(4000);
+  w.buddy.wakeKeyDown();
+  done(w, "講義打開了。");
+  assert.equal(w.f.view.bubble, "通話中 0:04｜講義打開了。");
+  w.buddy.settingsChanged({ privacyMode: true });
+  assert.equal(w.f.view.bubble, "通話中 0:04｜完成");
+  await w.pass(1000);
+  w.buddy.wakeKeyUp();
+  await w.buddy.recorded(audio());
+  assert.deepEqual(texts(w), ["結果：完成"]);
+  w.buddy.settingsChanged({ privacyMode: false });
+  done(w, "天氣晴。");
+  assert.equal(texts(w)[1], "結果：天氣晴。");
+});
+
+// ---- 夥伴語言 ----
+
+test("English：前台、組長的話、問題和結果都是英文，待回報也是", async () => {
+  const w = await inCall(EMPTY);
+  w.buddy.click();
+  w.buddy.languageChanged("en");
+  const call = await w.callAgain(ONE_THING);
+  assert.equal(call.setup.instructions, teamFrontInstructions("en"));
+  await w.pass(4000);
+  assert.deepEqual(w.agent.promptLanguages, ["en"]);
+  w.buddy.say({ kind: "start", text: "Opening the notes", about: 1 });
+  assert.match(w.f.view.bubble!, /｜Opening the notes$/);
+  startMember(w, "m1", "Open the notes");
+  w.buddy.say({ kind: "question", text: "Send it to 30 parents?", about: 1, read: 1, thing: "Send grades" });
+  assert.equal(call.said.at(-1)!.text, "問題：About “Send grades”: Send it to 30 parents?");
+  assert.match(w.f.view.bubble!, /｜About “Send grades”: Send it to 30 parents\?$/);
+  w.buddy.click();
+  w.buddy.memberChanged("m1", false);
+  done(w, "The notes are open.", "m1");
+  const next = await w.callAgain();
+  assert.equal(next.setup.opening?.split("待回報：\n")[1], "1. 問題：About “Send grades”: Send it to 30 parents?\n2. 結果：About “Open the notes”: The notes are open.");
+});
+
+test("通話中改夥伴語言：這次通話照原來的，下一次通話才換；通知也一樣", async () => {
+  const w = await inCall([...ONE_THING, ...teacherSays(6000, ["再查天氣"]), ...delegation(8000, "b")]);
+  await w.to(5000);
+  startMember(w, "m1", "打開講義");
+  w.buddy.languageChanged("en");
+  await w.to(10_000);
+  asksTeacher2(w);
+  assert.equal(texts(w).at(-1), ASKED);
+  w.buddy.memberChanged("m1", false, true);
+  await w.pass(100);
+  assert.deepEqual(w.agent.promptLanguages, ["zh-TW", "zh-TW", "zh-TW"]);
+  w.buddy.click();
+  const next = await w.callAgain(ONE_THING);
+  assert.equal(next.setup.instructions, teamFrontInstructions("en"));
+  await w.pass(4000);
+  assert.equal(w.agent.promptLanguages.at(-1), "en");
+});
+const asksTeacher2 = (w: Words) => w.buddy.say({ kind: "question", text: "要寄給 30 位家長嗎？", about: 1, read: 2, thing: "寄成績單" });
+
+test("組長的說明：說的話、事情的名稱都用夥伴語言；沒有做成時要填 failed", () => {
+  for (const part of ["用夥伴語言說", "thing 和 description 也一樣", "done 都要填 failed: true"]) assert.ok(LEAD_RULES.includes(part), part);
+  assert.doesNotMatch(LEAD_RULES, /每次一句短話，用台灣的繁體中文/);
 });

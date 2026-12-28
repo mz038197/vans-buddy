@@ -4,6 +4,7 @@ import type { CommandEnd } from "./call-commands";
 import type { QuestionCall } from "./call-questions";
 import { plain } from "./fixed-phrases";
 import { endForFront, forFront } from "./front";
+import type { BuddyLanguage } from "./language";
 import type { Clock } from "./ports";
 import { ofEnd, type Output, shown } from "./privacy";
 import { hasWordsOf, readingEnd } from "./read-aloud";
@@ -90,9 +91,9 @@ export class WaitingReports<Source> {
     return this.waiting.at(-1)?.text ?? null;
   }
 
-  /** A 指令 ended. In a connected 通話, the 前台 gets the result at the same time. `about`: the 指令, in the words of the teacher. `later`: a 聽寫 goes on, so it gets the result at told(). */
-  add(source: Source, about: string, end: CommandEnd, later = false): void {
-    const named = (text: string): CommandEnd => ({ ...end, text: TEXT.questionAbout(about, text) });
+  /** A 指令 ended. In a connected 通話, the 前台 gets the result at the same time. `about`: the 指令, in the words of the teacher. `later`: a 聽寫 goes on, so it gets the result at told(). `language`: that of the result, when it can be another one than 繁體中文. */
+  add(source: Source, about: string, end: CommandEnd, later = false, language?: BuddyLanguage): void {
+    const named = (text: string): CommandEnd => ({ ...end, text: TEXT.questionAbout(about, text, language) });
     const letters = [...end.text];
     const core = letters.length > READ_LETTERS ? `${letters.slice(0, READ_LETTERS).join("")}…` : end.text;
     const hidden = end.ok ? DONE : FAILED;

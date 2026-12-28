@@ -16,7 +16,8 @@ import { IdleRule } from "./idle-rule";
 import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
 import type { PermissionAsk } from "./permissions";
 import type { AgentPort, Call, CallBuddyPorts, CallEvent } from "./ports";
-import { around, failure, fixed, ofEnd, type Output, secret } from "./privacy";
+import { around, failure, fixed, ofEnd, type Output, secret, shown } from "./privacy";
+import type { OutputOptions } from "./presentation";
 import { needsRead, readsWindow, ScreenTurn } from "./screen-turn";
 import type { StepInput } from "./step-check";
 import { TeamLook } from "./team-look";
@@ -36,8 +37,9 @@ export const SAY_KINDS = ["start", "question", "done", "other"] as const;
  * `thing`: a short name for it. A question must have it, because one message can have two things.
  * `read`: the number of the newest message that the 組長 read. For a question.
  * `member`: the agentId of the 組員 that needs the answer, or that has the thing. Without it, no 組員 has the thing.
+ * `failed`: with "done", the thing was not done. 隱私模式 leaves only this.
  */
-export interface LeadSays { text: string; about: number; kind: (typeof SAY_KINDS)[number]; thing?: string; read?: number; member?: string }
+export interface LeadSays { text: string; about: number; kind: (typeof SAY_KINDS)[number]; thing?: string; read?: number; member?: string; failed?: boolean }
 
 const ANSWER_PERMISSION = "mcp__vans__answer_permission";
 const REGISTER_CONSENT = "mcp__vans__register_consent";
@@ -57,6 +59,8 @@ const MAX_MEMBERS = 3;
 /** One 通話. */
 interface Talk {
   readonly call: Call;
+  /** The 夥伴語言 at its start. Nothing can give the 前台 another one later. */
+  readonly language: BuddyLanguage;
   readonly transcript: Transcript;
   /** null: not connected yet. `at`: when it connected. */
   connected: { messages: TeamMessages; now(): number; at: number } | null;
@@ -190,6 +194,10 @@ export class TeamBuddy {
   private unsaid: Unsaid[] = [];
   /** The computer sleeps, or goes to sleep now. */
   private asleep = false;
+  /** The 夥伴語言 of the next 通話. */
+  private language: BuddyLanguage = DEFAULT_LANGUAGE;
+  /** The 夥伴語言 of the last 通話. All that the 組長 says is in it. */
+  private spoken: BuddyLanguage = DEFAULT_LANGUAGE;
   private hearing = true;
 
   constructor(private readonly ports: TeamPorts) {
@@ -210,7 +218,7 @@ export class TeamBuddy {
       },
       onRead: () => {},
       mustWait: () => this.quiet || this.questions.unread,
-      privacyMode: () => false,
+      privacyMode: () => this.look.privacyMode,
     });
     this.look = new TeamLook(ports.clock, ports.view, {
       call: () => this.talk && { connectedAt: this.talk.connected?.at ?? null },
@@ -271,10 +279,12 @@ export class TeamBuddy {
     // The 前台 reads the 待回報 first. During a 聽寫 the 通話 starts in silence, and after it the 前台 gets them one by one.
     const opening = this.dictation ? undefined : this.reports.opening(this.questions.opening());
     const open = [...[...this.busy, ...this.asking].map(([, one]) => one), ...this.starting.filter((one) => !one.stopped)].flatMap(({ thing }) => (thing ? [{ goal: thing, running: true }] : []));
-    const history = this.conversation.forCall(open, opening, false);
+    const history = this.conversation.forCall(open, opening, this.look.privacyMode);
+    const { language } = this;
+    this.spoken = language;
     const call = this.ports.call.start((event) => {
       if (this.talk === talk) this.callEvent(talk, event);
-    }, { instructions: teamFrontInstructions(DEFAULT_LANGUAGE), ...(history.length && { history }), ...(opening !== undefined && { opening }) });
+    }, { instructions: teamFrontInstructions(language), ...(history.length && { history }), ...(opening !== undefined && { opening }) });
     const transcript = new Transcript(this.ports.clock, (sentence) => {
       if (sentence.says(HANG_UP)) return this.endCall();
       this.stopWhenSaid(talk, sentence);
@@ -292,7 +302,7 @@ export class TeamBuddy {
       onMoreWords: () => true,
     });
     const idle = new IdleRule(this.ports.clock, () => this.endCall());
-    const talk: Talk = { call, transcript, dispatches, idle, guard: null, connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false } };
+    const talk: Talk = { call, language, transcript, dispatches, idle, guard: null, connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false } };
     this.talk = talk;
     if (this.recording) idle.pause("dictation");
     if (!this.hearing) call.setHearing(false);
@@ -407,9 +417,17 @@ export class TeamBuddy {
     this.sayUnsaid();
   }
 
-  /** A new 夥伴語言 applies to the next 聽寫. */
+  /** A new 夥伴語言 applies to the next 通話 and to the next 聽寫. */
   languageChanged(language: BuddyLanguage): void {
+    this.language = language;
     this.dictations.language = language;
+  }
+
+  /** 隱私模式 applies from the next words. The bubble changes at once. */
+  settingsChanged({ privacyMode }: Partial<OutputOptions>): void {
+    if (privacyMode === undefined) return;
+    this.look.privacyMode = privacyMode;
+    this.look.render();
   }
 
   heardWordsChanged(words: HeardWords): void {
@@ -513,7 +531,7 @@ export class TeamBuddy {
   }
 
   /** The 組長 speaks to the teacher. Only these words go to the 前台. Returns what the 組長 must know. */
-  say({ text, about, kind, thing, read, member }: LeadSays): string {
+  say({ text, about, kind, thing, read, member, failed }: LeadSays): string {
     if (this.renewing || (about > 0 && about <= this.oldSent)) return TEXT.oldConversation;
     const message = this.sent[about - 1];
     if (!message) return TEXT.noSuchMessage(about, this.sent.length);
@@ -525,7 +543,7 @@ export class TeamBuddy {
       this.holds.delete(message.matter);
     }
     if (kind === "start" && message.started) return TEXT.startSaidBefore;
-    if (kind === "done") return this.tellResult(message, thing || this.members.get(member ?? "")?.thing || message.words, { ok: true, text });
+    if (kind === "done") return this.tellResult(message, thing || this.members.get(member ?? "")?.thing || message.words, { ok: !failed, text });
     if (kind === "question") return this.ask(message, { text, about, thing, read, member }) + gone;
     const { talk } = this;
     if (!talk?.connected) return TEXT.callIsOver;
@@ -535,9 +553,10 @@ export class TeamBuddy {
       message.frontAnswered = true;
       return TEXT.frontAnswered(own);
     }
-    message.spoke = true;
-    if (kind === "start") message.started = true;
+    // 隱私模式 leaves nothing of it. Then the 前台 must not wait for more words about its 派工.
+    message.spoke ||= kind === "start" || !this.look.privacyMode;
     if (kind === "start") {
+      message.started = true;
       this.sayTo(talk, secret(forFront.narration(text)), message, "newer");
       this.look.starts(secret(text));
     } else this.sayTo(talk, secret(text), message, "call");
@@ -563,7 +582,7 @@ export class TeamBuddy {
     this.holds.clear();
     this.asksWhich = false;
     message.spoke = true;
-    const named = TEXT.questionAbout(thing, text);
+    const named = TEXT.questionAbout(thing, text, this.spoken);
     const putOff = this.questions.asked(talk?.connected ? { talk, askedMs: talk.connected.now() } : null, { about, text, named, member });
     if (talk && !this.quiet) this.sayNow(talk, fixed(forFront.question(named)), message);
     if (!talk) {
@@ -576,8 +595,8 @@ export class TeamBuddy {
 
   /** A thing is over. The teacher hears it now or in the next 通話. `name`: the thing. Returns what the 組長 must know. */
   private tellResult(message: Sent, name: string, end: CommandEnd): string {
-    name ||= TEXT.someThing;
-    this.reports.add(message, name, end, this.dictation);
+    name ||= this.spoken === "en" ? TEXT.someThingEnglish : TEXT.someThing;
+    this.reports.add(message, name, end, this.dictation, this.spoken);
     this.conversation.ended(name, end, this.ports.clock.now());
     message.spoke = true;
     const { talk } = this;
@@ -602,8 +621,10 @@ export class TeamBuddy {
 
   /** The only way for words to the 前台. Only its own 通話 knows a 派工. */
   private sayNow(talk: Talk, words: Output, about?: Sent) {
+    const text = shown(words, this.look.privacyMode);
+    if (text === null) return;
     if (talk.connected) talk.saidAt.push(talk.connected.now());
-    talk.call.say(words.full, talk === about?.talk ? about.delegation : undefined);
+    talk.call.say(text, talk === about?.talk ? about.delegation : undefined);
   }
 
   /** The 前台 must not get a new text to say now. */
@@ -955,6 +976,8 @@ export class TeamBuddy {
 
   private async prompt(text: string, kind: Prompt["kind"], tells: Stopped[] = [], said?: Said) {
     const prompt: Prompt = { kind, tells, said, stopped: false };
+    // Later, the next 通話 can have another one.
+    const language = said?.talk?.language ?? this.spoken;
     this.prompts.add(prompt);
     const { stopRead } = this;
     try {
@@ -962,7 +985,7 @@ export class TeamBuddy {
       if (kind !== "allStopped") await stopRead;
       if (prompt.stopped) return;
       const { ends } = this;
-      await this.ports.agent.prompt(text, { onStep: () => {}, onNarration: () => {} }, DEFAULT_LANGUAGE);
+      await this.ports.agent.prompt(text, { onStep: () => {}, onNarration: () => {} }, language);
       // The 組長 does one turn after the other. A cancelled prompt can be over before the turns in front of it.
       if (!prompt.stopped) this.endsRead = ends;
     } catch (err) {
