@@ -653,7 +653,7 @@ export class CallBuddy implements BuddyCore {
 const isFixed = (sentence: TeacherSentence) => [HANG_UP, STOP, STOP_ALL].some((command) => sentence.says(command));
 
 /** 「1:05」, or 「1:01:05」 from one hour on. */
-function callTime(ms: number): string {
+export function callTime(ms: number): string {
   const seconds = Math.floor(ms / 1000);
   const two = (n: number) => String(n).padStart(2, "0");
   const minutes = Math.floor(seconds / 60);

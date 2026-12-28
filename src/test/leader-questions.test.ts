@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { TEXT } from "../core/text";
 import { LEAD_RULES, teamSession } from "../main/team-rules";
 import { delegation, frontSays, teacherSays } from "./fake-call";
-import { ask, atWork, DELETE, inCall, ONE_THING, OPEN, permit, register, say, start } from "./fake-team";
+import { ask, atWork, DELETE, inCall, ONE_THING, OPEN, permit, register, say, start, staysOn } from "./fake-team";
 
 const MAIL = [...teacherSays(500, ["把成績單寄給家長"]), ...delegation(2900, "a")];
 /** The 組長 gets it at about `startMs` + 3000. */
@@ -129,7 +129,7 @@ test("老師回去對學生講課：那些話不會送給組長，所以問題�
 const MINUTES_10 = 10 * 60_000;
 
 test("10 分鐘沒有回答：告訴組長當作不同意，之後可以問別的", async () => {
-  const w = await inCall([...MAIL, ...answer(6000, "再查天氣")]);
+  const w = await inCall([...MAIL, ...answer(6000, "再查天氣"), ...staysOn(MINUTES_10)]);
   await w.to(5000);
   w.buddy.say(question("要寄給 30 位家長嗎？"));
   await w.to(4900 + MINUTES_10);

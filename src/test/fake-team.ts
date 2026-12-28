@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Cue } from "../core/ports";
+import type { CallBuddyPorts, Cue } from "../core/ports";
 import { TeamBuddy } from "../core/team-buddy";
 import { AcpAgent } from "../main/acp";
 import { z } from "zod";
@@ -13,8 +13,8 @@ import { permissionAsk } from "../main/permission-settings";
 import { answerPermissionTool, registerConsentTool, sayTool, stopMemberTool } from "../main/teacher-tools";
 import { ToolGateHook } from "../main/tool-gate-hook";
 import type { FakeStep, LeadScript } from "./fake-acp-agent";
-import { delegation, FakeCalls, teacherSays, type TimedEvent } from "./fake-call";
-import { FakeAgent, FakeClock, flush } from "./fakes";
+import { delegation, type FakeCalls, makeCallFakes, sound, teacherSays, type TimedEvent } from "./fake-call";
+import { FakeAgent, flush } from "./fakes";
 
 export const say = (kind: string, text: string, about = 1): FakeStep => ({ tool: "mcp__vans__say", input: { kind, text, about } });
 /** A question of the 組長. `thing`: its name for what the question is about. `read`: the newest message that it read. */
@@ -34,24 +34,36 @@ export const OPEN = "mcp__vans__open_file";
 export const DELETE: FakeStep = { tool: "Bash", input: { command: "rm 舊名單.txt" } };
 export const ONE_THING = [...teacherSays(500, ["幫我打開講義"]), ...delegation(2600, "a")];
 
-/** What the 夥伴 shows and plays. */
-export function fakeView() {
+/** The 前台 makes a short sound now and then, so the 20 秒 rule does not end the 通話 before `untilMs`. */
+export const staysOn = (untilMs: number): TimedEvent[] => Array.from({ length: Math.ceil(untilMs / 15_000) }, (_, i) => sound("front", i * 15_000 + 10_000, i * 15_000 + 10_100)).flat();
+
+/** All that the 夥伴 has around it, without Claude Code. `script`: the 通話. */
+function teamFakes(script: TimedEvent[]) {
+  const f = makeCallFakes({ transcript: "今天交作業", call: { script } });
+  /** The sounds that something waits for the teacher. `f.log` has all sounds. */
   const cues: Cue[] = [];
-  const shows = { bubble: null as string | null };
-  const view = {
-    playCue: (cue: Cue) => void cues.push(cue),
-    showBubble: (text: string) => void (shows.bubble = text),
-    hideBubble: () => void (shows.bubble = null),
+  const view: CallBuddyPorts["view"] = {
+    ...f.ports.view,
+    playCue: (cue) => {
+      f.ports.view.playCue(cue);
+      if (cue === "result" || cue === "question") cues.push(cue);
+    },
   };
-  return { view, cues, bubble: () => shows.bubble };
+  return {
+    ...f,
+    ports: { ...f.ports, view },
+    cues,
+    /** What waits for the teacher without a 通話. `f.view` has all that the 夥伴 shows, also the time of a 通話. */
+    bubble: () => (["connecting", "in-call"].includes(f.view.state) ? null : f.view.bubble),
+  };
 }
 
 /** With a fake Claude Code: the real ACP client, 工具關卡 hooks and 夥伴 MCP are between them. `script`: the 通話, in the time of the fake clock. The first 8 seconds pass at once. */
 export async function atWork(t: TestContext, lead: LeadScript, script: TimedEvent[] = ONE_THING) {
   const dir = mkdtempSync(path.join(tmpdir(), "leader-work-"));
   const log = path.join(dir, "sent.jsonl");
-  const clock = new FakeClock();
-  const calls = new FakeCalls(clock, { script });
+  const f = teamFakes(script);
+  const { clock, calls, cues, bubble } = f;
   const gate = new ToolGateHook(() => buddy.toolGate);
   await gate.start();
   /** What the fake work did: all of it, or only until its stop. */
@@ -82,6 +94,7 @@ export async function atWork(t: TestContext, lead: LeadScript, script: TimedEven
     ...gate.agentOptions,
     onPermission: (req, signal) => buddy.permissionRequest({ ...permissionAsk(req), signal }, req.sessionId),
     onMember: (member, working, stopped) => buddy.memberChanged(member, working, stopped),
+    onMemberStep: (member, title) => buddy.memberStep(member, title),
   });
   t.after(() => {
     agent.close();
@@ -89,8 +102,7 @@ export async function atWork(t: TestContext, lead: LeadScript, script: TimedEven
     void mcp.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
-  const { view, cues, bubble } = fakeView();
-  const buddy: TeamBuddy = new TeamBuddy({ clock, call: calls, agent, view });
+  const buddy: TeamBuddy = new TeamBuddy({ ...f.ports, agent });
   await buddy.start();
   buddy.click();
   const pass = async (ms: number) => {
@@ -115,7 +127,7 @@ export async function atWork(t: TestContext, lead: LeadScript, script: TimedEven
   const order = (): string[] => lines().flatMap((line) => line.ran ?? (line.promptOver ? "over" : []));
   /** The texts that the 組長 got as a prompt. */
   const prompts = (): string[] => lines().flatMap((line) => (line.method === "session/prompt" ? [line.params.prompt[0].text] : []));
-  return { buddy, calls, cues, bubble, work, started, prompts, lines, ran, told, said, until, order, pass, callAgain: callAgain(calls, buddy, pass) };
+  return { f, buddy, calls, cues, bubble, work, started, prompts, lines, ran, told, said, until, order, pass, callAgain: callAgain(calls, buddy, pass) };
 }
 
 /** The teacher starts the next 通話, and `script` happens in it. It is connected when this resolves. */
@@ -128,8 +140,8 @@ const callAgain = (calls: FakeCalls, buddy: TeamBuddy, pass: (ms: number) => Pro
 
 /** Only the words, without Claude Code. `lead`: what the 組長 does when it gets message `n`. */
 export async function inCall(script: TimedEvent[], lead: (n: number, buddy: TeamBuddy) => void = () => {}) {
-  const clock = new FakeClock();
-  const calls = new FakeCalls(clock, { script });
+  const f = teamFakes(script);
+  const { clock, calls, cues, bubble } = f;
   let n = 0;
   const fake = new FakeAgent(() => (lead(++n, buddy), "組長寫的文字"));
   const prompt = fake.prompt.bind(fake);
@@ -155,8 +167,7 @@ export async function inCall(script: TimedEvent[], lead: (n: number, buddy: Team
     stopped: [] as string[],
     stopMember: (member: string) => void agent.stopped.push(member),
   });
-  const { view, cues, bubble } = fakeView();
-  const buddy: TeamBuddy = new TeamBuddy({ clock, call: calls, agent, view });
+  const buddy: TeamBuddy = new TeamBuddy({ ...f.ports, agent });
   await buddy.start();
   buddy.click();
   const pass = async (ms: number) => {
@@ -171,5 +182,5 @@ export async function inCall(script: TimedEvent[], lead: (n: number, buddy: Team
     await pass(ms - at);
     at = ms;
   };
-  return { buddy, agent, calls, cues, bubble, clock, to, callAgain: callAgain(calls, buddy, pass), pass: (ms = 0) => (ms ? pass(ms) : flush()), said: () => calls.started[0].said };
+  return { f, buddy, agent, calls, cues, bubble, clock, to, callAgain: callAgain(calls, buddy, pass), pass: (ms = 0) => (ms ? pass(ms) : flush()), said: () => calls.started[0].said };
 }

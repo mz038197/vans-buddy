@@ -42,6 +42,8 @@ export interface AcpAgentOptions {
    * With this, the turn of the 組長 ends while its 組員 still work, and their steps and those of the 組長 are reported at any time (ADR 0012).
    */
   onMember?: (member: string, working: boolean, stopped: boolean) => void;
+  /** A 組員 takes a step. `title`: the same as in AgentProgress.onStep. Only with onMember. */
+  onMemberStep?: (member: string, title: string) => void;
   /** Rules that go after the system prompt of Claude Code. Its subagents do not get them. */
   instructions?: string;
   /** Claude Code sent a tool call. `by`: the tool call of the subagent that did it, or with onMember the 組員. Maybe the tool never runs. */
@@ -214,7 +216,11 @@ export class AcpAgent implements AgentPort {
       // "unknown": nobody can see it any more. "requires_action" is still at work.
       this.opts.onMember(u.sessionId, u.state.state !== "idle" && u.state.state !== "unknown", u.state.stopReason === "cancelled");
     }
-    if (this.members.has(params.sessionId)) return this.reportTool(u, params.sessionId);
+    if (this.members.has(params.sessionId)) {
+      const toolName: string = u._meta?.claudeCode?.toolName ?? u.title ?? "";
+      if (u.sessionUpdate === "tool_call" && u.status === "pending" && !HIDDEN_TOOLS.has(toolName)) this.opts.onMemberStep?.(params.sessionId, String(u.title ?? toolName));
+      return this.reportTool(u, params.sessionId);
+    }
     if (!own) return;
     if (turn || this.opts.onMember) this.reportTool(u, u._meta?.claudeCode?.parentToolUseId);
     if (!turn) return;

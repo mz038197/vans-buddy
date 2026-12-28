@@ -78,12 +78,13 @@ export function sayTool(buddy: () => { say(words: LeadSays): string }): BuddyToo
     name: "say",
     description: "Only for the 組長: say one short sentence to the teacher. The teacher hears only `text`, through the 前台, and nothing else that you write.",
     inputSchema: {
-      text: z.string().trim().min(1).describe("One short sentence, for example 「正在打開講義」"),
+      text: z.string().trim().min(1).describe("One short sentence in the 夥伴語言, for example 「正在打開講義」"),
       about: z.number().int().describe("The number N of the message (第 N 則) in which the teacher asked for this thing"),
       thing: z.string().trim().optional().describe("Only for a question, and a question must have it: a short name for the thing that it is about, for example 「寄成績單」. The teacher hears it before the question"),
       read: z.number().int().optional().describe("Only for a question, and a question must have it: the number N of the newest message (第 N 則) that you read. A 夥伴通知 has no number and does not count"),
       member: z.string().trim().optional().describe("The agentId of the 組員 that needs the answer, or whose thing this sentence is about. Leave it out only when no 組員 has the thing. When that 組員 is stopped, its question ends too"),
       kind: z.enum(SAY_KINDS).describe("start = the work starts, question = ask the teacher, done = the work is done or cannot be done, other = anything else"),
+      failed: z.boolean().optional().describe("Only for done: true when the thing was not done, for any reason. With 隱私模式 the teacher hears only this"),
     },
     run: (words) => buddy().say(words),
   });

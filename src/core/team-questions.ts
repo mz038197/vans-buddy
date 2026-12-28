@@ -24,7 +24,7 @@ interface OpenQuestion<Talk> {
   readonly about: number;
   /** The 組員 that needs the answer, when the 組長 told it. */
   readonly member?: string;
-  /** When the 前台 got it, in `talk`. */
+  /** When the 前台 got it, in `talk`. Infinity: it gets it after the 聽寫. */
   askedMs: number;
   /** The start of a 通話 had it, so maybe the 前台 does not read it. */
   opening: boolean;
@@ -57,6 +57,8 @@ export interface TeamQuestionEvents {
   onAsk(named: string): void;
   /** Another question is open now, or none. */
   onChange(): void;
+  /** A 聽寫 goes on, so the 前台 must not get the question now. speakAgain() tells the end of this. */
+  quiet(): boolean;
 }
 
 export class TeamQuestions<Talk> {
@@ -92,7 +94,21 @@ export class TeamQuestions<Talk> {
     if (!open) return;
     Object.assign(open, { talk, askedMs: 0, opening: open === this.opened, fromStart: open === this.opened, againMs: null });
     if (open.opening) this.frontSpoke();
-    else this.events.onAsk(open.named);
+    else this.ask(open);
+  }
+
+  /** The 前台 gets it now, or after the 聽寫. */
+  private ask(open: OpenQuestion<Talk>) {
+    open.askedMs = this.events.quiet() || !this.call ? Infinity : this.call.now();
+    if (open.askedMs !== Infinity) this.events.onAsk(open.named);
+  }
+
+  /** The 聽寫 is over. Returns true when the question waited for this. */
+  speakAgain(): boolean {
+    const { open, call } = this;
+    if (!open || !call || open.askedMs !== Infinity) return false;
+    this.ask(open);
+    return true;
   }
 
   /** The 通話 is over. The open question waits for the next one, and its time goes on. */
@@ -113,7 +129,7 @@ export class TeamQuestions<Talk> {
   private askAgain() {
     const { open, call } = this;
     if (!open?.opening || !call) return;
-    if (call.frontSpeaks()) return this.frontSpoke();
+    if (call.frontSpeaks() || this.events.quiet()) return this.frontSpoke();
     open.opening = false;
     if (!this.unread) return;
     open.againMs = call.now();
@@ -163,7 +179,7 @@ export class TeamQuestions<Talk> {
       this.end();
       this.events.tell(TEXT.questionTimeout(text, about), { member });
     }, ANSWER_LIMIT_MS);
-    this.open = { talk: given?.talk ?? null, about, text, named, member, askedMs: given?.askedMs ?? 0, opening: false, fromStart: false, againMs: null, at: this.clock.now(), replied: false, timer };
+    this.open = { talk: given?.talk ?? null, about, text, named, member, askedMs: given ? (this.events.quiet() ? Infinity : given.askedMs) : 0, opening: false, fromStart: false, againMs: null, at: this.clock.now(), replied: false, timer };
     for (const permission of this.permissions.values()) {
       if (isFor(this.open, permission.member)) permission.question = this.open;
       permission.restart();

@@ -5,7 +5,7 @@
 
 import type { PermissionSwitch } from "./permissions";
 import type { Sentence } from "./ports";
-import { DEFAULT_LANGUAGE } from "./language";
+import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
 import type { ConfirmedAction } from "./teacher-question";
 
 /** A sentence of the 夥伴's own text: it is 繁體中文 in every 夥伴語言. */
@@ -63,8 +63,11 @@ export const TEXT = {
   nextCommand: (words: string) => `接著做：${words}`,
   /** In the bubble: more results wait for the next 通話. */
   moreReports: (count: number) => `另外有 ${count} 件結果等著告訴你`,
-  /** A question, or a result that waits, and its 指令. A long 指令 must not push the question out of what the 前台 can get. */
-  questionAbout: (command: string, question: string) => `關於「${command.length > 30 ? `${command.slice(0, 30)}…` : command}」：${question}`,
+  /** A question, or a result that waits, and its 指令. A long 指令 must not push the question out of what the 前台 can get. `language`: that of the question, when a 組長 asks it. */
+  questionAbout: (command: string, question: string, language: BuddyLanguage = DEFAULT_LANGUAGE) => {
+    const name = command.length > 30 ? `${command.slice(0, 30)}…` : command;
+    return language === "en" ? `About “${name}”: ${question}` : `關於「${name}」：${question}`;
+  },
   /** Before the question again: the 前台 talked, but gave no 派工. */
   noAnswerYet: "我還沒有收到你的回答。",
   // ---- for Claude Code ----
@@ -163,6 +166,7 @@ export const TEXT = {
   resultKept: "現在沒有通話，所以還沒有念。夥伴已經記下這個結果，會告訴老師有事，下次通話開始時先念。不用重說。",
   /** The name of a thing when the 組長 and the 逐字稿 give none. */
   someThing: "你交代的事",
+  someThingEnglish: "what you asked for",
   frontAnswered: (words: string) => `沒有念：前台已經回答了「${words}」。意思對就不要再說。它說錯了，或沒有回答到老師，才再說一次。`,
   onlyMembersWork: "夥伴擋住這一步：組長不自己做事。用 Agent 派一個組員去做。",
   membersFull: "夥伴擋住這一步：已經有 3 件事在做，所以這件事先排隊。夥伴會告訴老師它在排隊，你不用說。記住它，有一件做完、停掉或在等老師回答時，再派一次。",
