@@ -10,11 +10,14 @@ import type { TeacherAnswer, TeacherQuestion } from "./teacher-question";
 import { TeamBuddy } from "./team-buddy";
 import type { ToolGate } from "./tool-gate";
 
+/** What the teacher used for a click. buddy.log names it when the click hangs up. */
+export type ClickSource = "picture" | "wake key" | "earphone key";
+
 /** The interface of a 夥伴核心. The old one (Buddy) and the 新版 (TeamBuddy) both have it, so the shell gives its events to both in the same way. Only what connects the 組長 needs to know which one runs. */
 export interface BuddyCore {
   start(): Promise<void>;
   /** The teacher clicked the 夥伴圖案 (or pressed the 耳機鍵 once). */
-  click(): void;
+  click(from?: ClickSource): void;
   /** The teacher pressed the 耳機鍵 two times: 聽寫. Only the 新版 has it; in the old core a double press does nothing. */
   dictate?(): void;
   /** The computer goes to sleep, and it woke again. Only the 新版 has them, for its 通話. */

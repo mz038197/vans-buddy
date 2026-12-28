@@ -187,3 +187,22 @@ test("20 秒規則可以暫停；每個原因都放開後，重新算 20 秒", (
   clock.advance(1);
   assert.equal(over, 1);
 });
+
+// ---- buddy.log ----
+
+test("每次掛斷，記錄多一行原因；沒有老師說的話", () => {
+  const reasons = (script: TimedEvent[], act: (w: ReturnType<typeof inCall>) => void) => {
+    const w = inCall(script);
+    act(w);
+    assert.equal(w.call.endCalls, 1);
+    return w.logLines.filter((line) => line.startsWith("call ends:"));
+  };
+  assert.deepEqual(reasons([], ({ buddy }) => buddy.click("picture")), ["call ends: click on the picture"]);
+  assert.deepEqual(reasons([], ({ buddy }) => buddy.click("earphone key")), ["call ends: earphone key"]);
+  assert.deepEqual(reasons([], ({ buddy }) => (buddy.wakeKeyDown(), buddy.wakeKeyUp())), ["call ends: wake key"]);
+  assert.deepEqual(reasons(teacherSays(1000, ["先這樣。"]), ({ clock }) => clock.advance(5000)), ["call ends: the teacher said it"]);
+  assert.deepEqual(reasons([], ({ clock }) => clock.advance(20_000)), ["call ends: the 前台 did nothing for 20 seconds"]);
+  assert.deepEqual(reasons([], ({ buddy }) => void buddy.newConversation()), ["call ends: new conversation"]);
+  assert.deepEqual(reasons([], ({ call }) => call.emit({ type: "ended", problem: "通話斷線了" })), ["call ends: 通話斷線了"]);
+  assert.deepEqual(reasons([], ({ call }) => call.emit({ type: "ended" })), ["call ends: the 夥伴 ends"]);
+});

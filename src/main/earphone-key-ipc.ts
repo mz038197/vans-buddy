@@ -10,7 +10,7 @@ import type { SettingsStore } from "./settings";
 
 export function wireEarphoneKey(root: string, buddy: BuddyCore, settings: SettingsStore): EarphoneKeySource {
   const source = new EarphoneKeySource(launchHelper(path.join(root, "helpers", "earphone-key.ps1")), {
-    pressed: () => buddy.click(),
+    pressed: () => buddy.click("earphone key"),
     doublePressed: () => buddy.dictate?.(),
     exited: (code, error) => {
       console.error(`earphone-key helper exited (${error?.message ?? code}); the 耳機鍵 does not work until the 夥伴 restarts`);

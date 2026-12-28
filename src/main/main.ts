@@ -33,6 +33,7 @@ import { ToolGateHook } from "./tool-gate-hook";
 import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog } from "./log";
 import { PageVoice } from "./page-voice";
+import { PictureClick } from "./picture-click";
 import { launchHelper } from "./helper-process";
 import { PowerPointSlides } from "./slides";
 import { clipboardPaste } from "./paste";
@@ -166,7 +167,9 @@ function start() {
   // Start Claude Code when the page can show the 準備中 state.
   buddyWindow.webContents.once("did-finish-load", () => void Promise.all([mcpReady, gateReady]).then(() => buddy.start()));
 
-  ipcMain.on("buddy:click", () => buddy.click());
+  const picture = new PictureClick(clock, () => buddy.click("picture"), log);
+  ipcMain.on("buddy:drag-start", () => picture.pressed());
+  ipcMain.on("buddy:click", () => picture.clicked());
   ipcMain.on("buddy:speech-ended", () => buddy.speechEnded());
   ipcMain.on("buddy:mic-ready", () => {
     log("microphone ready");
@@ -216,6 +219,7 @@ function start() {
     settings,
     buddyWindow,
     tray,
+    picture,
     actions: {
       ...(buddy.stopAll && { stopAll: () => buddy.stopAll?.() }),
       openSettings,

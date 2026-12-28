@@ -1,6 +1,6 @@
 // The 夥伴核心 of the 新版 (ADR 0008 to 0012): the teacher talks with the 前台 in a 通話, the 組長 understands the words, and its 組員 do the work.
 // Like the old core, it gets events through its methods and acts only through the injected ports.
-import type { BuddyCore } from "./buddy-core";
+import type { BuddyCore, ClickSource } from "./buddy-core";
 import { CallDictation } from "./call-dictation";
 import { CallGuard } from "./call-guard";
 import { WaitingReports } from "./call-reports";
@@ -351,8 +351,8 @@ export class TeamBuddy implements BuddyCore {
   }
 
   /** Start a 通話, or end the one that is on. A 聽寫 of the 耳機鍵 without a 通話 ends first: in a noisy room it does not end by itself. */
-  click(): void {
-    if (this.talk) this.endCall();
+  click(from: ClickSource = "picture"): void {
+    if (this.talk) this.endCall(undefined, from === "picture" ? "click on the picture" : from);
     else if (!this.dictations.stop()) this.startCall();
   }
 
@@ -367,7 +367,7 @@ export class TeamBuddy implements BuddyCore {
       if (this.talk === talk) this.callEvent(talk, event);
     }, { instructions: frontInstructions(language), ...(history.length && { history }), ...(opening !== undefined && { opening }) });
     const transcript = new Transcript(this.ports.clock, (sentence) => {
-      if (sentence.says(HANG_UP)) return this.endCall();
+      if (sentence.says(HANG_UP)) return this.endCall(undefined, "the teacher said it");
       this.stopWhenSaid(talk, sentence);
       talk.dispatches.update();
     });
@@ -378,7 +378,7 @@ export class TeamBuddy implements BuddyCore {
       onPageTurn: (id, to, sentence) => void this.turnPage(talk, id, to, sentence),
       onOther: decided,
     });
-    const idle = new IdleRule(this.ports.clock, () => this.endCall());
+    const idle = new IdleRule(this.ports.clock, () => this.endCall(undefined, "the 前台 did nothing for 20 seconds"));
     const talk: Talk = { call, language, transcript, dispatches, idle, guard: null, connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false } };
     this.talk = talk;
     if (this.recording) idle.pause("dictation");
@@ -587,7 +587,7 @@ export class TeamBuddy implements BuddyCore {
   }
 
   wakeKeyUp(): void {
-    if (this.dictations.keyUp()) this.click();
+    if (this.dictations.keyUp()) this.click("wake key");
     this.sayUnsaid(); // After the click: a tap can end the 通話.
   }
 
@@ -705,7 +705,7 @@ export class TeamBuddy implements BuddyCore {
     this.forgetWork();
     this.reports.clear();
     this.talk?.connected?.messages.drop(Infinity);
-    this.endCall();
+    this.endCall(undefined, "new conversation");
     this.look.silence();
     this.conversation = new Conversation();
     return stopped;
@@ -1017,7 +1017,7 @@ export class TeamBuddy implements BuddyCore {
       if (talk.dispatches.has(event.id)) return;
       talk.connected?.messages.dispatched(event.id);
       talk.dispatches.add(event.id, event.atMs);
-    } else this.endCall(event.problem);
+    } else this.endCall(event.problem, event.problem ?? "the 夥伴 ends"); // Only the end of the 夥伴 gives no problem (LiveCalls.endAll).
   }
 
   /** 「下一頁」 and 「上一頁」: a 快速動作. When PowerPoint shows no slides, the teacher can mean another program, and that is for the 組長. */
@@ -1165,10 +1165,11 @@ export class TeamBuddy implements BuddyCore {
     this.look.show(words);
   }
 
-  /** The only way out of a 通話. A lost connection is the same as 掛斷: the 組員 go on. `problem`: what the teacher must know. */
-  private endCall(problem?: string) {
+  /** The only way out of a 通話. A lost connection is the same as 掛斷: the 組員 go on. `problem`: what the teacher must know. `why`: for buddy.log. */
+  private endCall(problem: string | undefined, why = problem) {
     const { talk } = this;
     if (!talk) return;
+    this.ports.log?.(`call ends: ${why}`);
     // No more words come, so a last 「停」 does not wait for them.
     const last = talk.transcript.between(0, Infinity).at(-1);
     if (last && !last.complete) this.stopWhenSaid(talk, last);
