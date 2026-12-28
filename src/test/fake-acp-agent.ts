@@ -110,7 +110,9 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
     const over = (status: string): void => {
       if (!(subagents && starts && status === "completed")) update(updates, { sessionUpdate: "tool_call_update", toolCallId: id, status });
     };
-    if (how === "invalid" || (await hook("PreToolUse", step)) || how === "refused") return over("failed");
+    // Claude Code looks at the task before any hook.
+    const notRunning = tool === "TaskStop" && !workers.has(String(input.task_id));
+    if (how === "invalid" || notRunning || (await hook("PreToolUse", step)) || how === "refused") return over("failed");
     if (permission && !(await allowed(updates, id, tool, permission))) {
       told("no permission");
       return over("failed");
@@ -125,10 +127,9 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
         if (!subagents) await work;
       }
     } else if (inside) await runBatches(sessionId, inside, id);
-    if (tool === "TaskStop") workers.get(String(input.task_id))?.stop();
     await new Promise((resolve) => setTimeout(resolve, ms));
     let failed = how === "fails";
-    const own = /^mcp__vans__(ask_teacher|register_consent|say|answer_permission|long_work)$/.exec(tool)?.[1];
+    const own = /^mcp__vans__(ask_teacher|register_consent|say|answer_permission|stop_member|long_work)$/.exec(tool)?.[1];
     if (own && vans.has(sessionId)) {
       const answer = await callVans(sessionId, own, step.tool_input, id);
       if (worker?.stopped) return; // Claude Code did not wait for it.
@@ -181,7 +182,7 @@ const leadTurn = (turn: () => Promise<void>): Promise<void> => (leadTurns = lead
 const workers = new Map<string, { batches: FakeStep[][]; stopped: boolean; stop(): void }>();
 
 /**
- * A background 組員 works. Its end starts the next turn of the 組長, which has no prompt.
+ * A background 組員 works. Its end, also after a stop, starts the next turn of the 組長, which has no prompt.
  * As in the trial of VC-407, a stop ends the 組員 at once, but its running 夥伴 tool hears nothing of it.
  */
 async function background(sessionId: string, batches: FakeStep[][], call: string, member: string, deaf = false) {
@@ -194,7 +195,6 @@ async function background(sessionId: string, batches: FakeStep[][], call: string
   await Promise.race([runBatches(sessionId, batches, call, member), stopped]);
   workers.delete(member);
   state({ state: "idle", stopReason: worker.stopped ? "cancelled" : "end_turn" });
-  if (worker.stopped) return;
   const next = lead?.ends?.shift();
   if (next) await (subagents ? leadTurn(() => runBatches(sessionId, next)) : runBatches(sessionId, next));
 }

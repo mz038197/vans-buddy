@@ -104,6 +104,18 @@ export function answerPermissionTool(buddy: () => { answerPermission(request: nu
   });
 }
 
+/** For the 組長 only: stop one 組員 (ADR 0012). `buddy`: the 夥伴核心, a TeamBuddy. */
+export function stopMemberTool(buddy: () => { stopMember(member: string): string }): BuddyTool {
+  return defineTool({
+    name: "stop_member",
+    description:
+      "Only for the 組長: stop one 組員, because the teacher does not want its work any more. Use it in place of TaskStop. " +
+      "It also works for a 組員 that stopped to ask something. Steps that are done stay done. The 夥伴 tells the teacher where it stopped.",
+    inputSchema: { member: z.string().trim().min(1).describe("The agentId of the 組員, as the Agent tool gave it") },
+    run: ({ member }) => buddy().stopMember(member),
+  });
+}
+
 /** `newVersion`: with a 工具關卡, and the teacher has CALL_ANSWER_LIMIT_MS in place of 60 seconds. */
 export function askTeacherTool(teacher: TeacherAsker, newVersion = false): BuddyTool {
   if (newVersion) return askTeacherInCall(teacher);

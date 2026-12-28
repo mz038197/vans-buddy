@@ -86,12 +86,20 @@ export const TEXT = {
   /** One 組員 that was stopped. `member`: null when it did not start yet. `tools`: what it used at the stop. */
   stoppedMember: (thing: string, member: string | null, far: string, tools: string[]) =>
     `${thing ? `「${thing}」` : ""}（${member === null ? "還沒開始的組員" : `組員 ${member}`}）${far}${tools.length ? `停的時候正在用 ${tools.join("、")}，這一步可能只做了一半。` : ""}`,
-  /** `which`: who stopped what. `stopped`: from stoppedMember. `heard`: the teacher got the same. */
-  stopNotice: (which: "one" | "all" | "leader", stopped: string[], heard: boolean) =>
-    `【夥伴通知。${which === "leader" ? "你停掉了組員" : "老師說停，夥伴已經停了"}：${stopped.join("") || "還沒有組員在做。"}` +
+  /** `which`: what was stopped. "other": Claude Code stopped it itself. `stopped`: from stoppedMember. `heard`: the teacher got the same. */
+  stopNotice: (which: "one" | "all" | "other", stopped: string[], heard: boolean) =>
+    `【夥伴通知。${which === "other" ? "有組員被停掉了" : "老師說停，夥伴已經停了"}：${stopped.join("") || "還沒有組員在做。"}` +
     "做完的步驟沒有復原。停掉的組員不能再叫回來，它的問題和登記也沒有了。" +
     (which === "all" ? "老師以前說的、還沒做的事和還在等的問題也都停了，不要再做，也不要再問。" : "其他的事照樣做。") +
     `${heard ? "夥伴已經告訴老師停在哪裡，不用再說。" : ""}】`,
+  /** The answer to stop_member. `stopped`: from stoppedMember. `heard`: the teacher heard where it stopped. */
+  stoppedByLeader: (stopped: string, heard: boolean) =>
+    `已經停掉：${stopped}做完的步驟沒有復原。這個組員不能再叫回來，它的問題和登記也沒有了。${heard ? "夥伴已經告訴老師停在哪裡，不用再說。" : ""}`,
+  noSuchMember: (id: string) => `沒有停：沒有組員 ${id}。用 Agent 給你的 agentId 再試一次。`,
+  memberStoppedBefore: "這個組員以前就停掉了，不用再停。",
+  memberIsDone: "沒有停：這個組員已經做完了，沒有事可以停。做完的步驟不會復原。",
+  useStopMember: "夥伴擋住這一步：停組員要用 mcp__vans__stop_member，不要用 TaskStop。",
+  memberCannotStop: "夥伴擋住這一步：組員不能停掉組員。有需要時告訴組長。",
   leaderStopped: "夥伴擋住這一步：老師說停。這一輪先結束，不要再做。",
   memberStopped: "夥伴擋住這一步：這個組員已經停掉，不能再叫回來。老師要接著做時，用 Agent 開新的組員，告訴它做到哪裡。",
   /** The last line of each message for the 組長. `words`: the teacher said something new in it. */

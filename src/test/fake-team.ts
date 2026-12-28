@@ -9,7 +9,7 @@ import { AcpAgent } from "../main/acp";
 import { z } from "zod";
 import { defineTool, startBuddyMcp } from "../main/buddy-mcp";
 import { permissionAsk } from "../main/permission-settings";
-import { answerPermissionTool, registerConsentTool, sayTool } from "../main/teacher-tools";
+import { answerPermissionTool, registerConsentTool, sayTool, stopMemberTool } from "../main/teacher-tools";
 import { ToolGateHook } from "../main/tool-gate-hook";
 import type { FakeStep, LeadScript } from "./fake-acp-agent";
 import { delegation, FakeCalls, teacherSays, type TimedEvent } from "./fake-call";
@@ -25,7 +25,7 @@ export const start = (member: string, ...inside: FakeStep[][]): FakeStep => ({ t
 export const startThing = (description: string, member: string, ...inside: FakeStep[][]): FakeStep => ({ ...start(member, ...inside), input: { description } });
 /** The 組長 gives a message to a 組員 that it knows. */
 export const tell = (member: string, ...inside: FakeStep[][]): FakeStep => ({ tool: "SendMessage", member, inside, input: { to: member } });
-export const taskStop = (member: string): FakeStep => ({ tool: "TaskStop", input: { task_id: member } });
+export const stopMember = (member: string): FakeStep => ({ tool: "mcp__vans__stop_member", input: { member } });
 /** A 夥伴 tool that works for `ms`. */
 export const LONG = "mcp__vans__long_work";
 export const longWork = (name: string, ms = 400): FakeStep => ({ tool: LONG, input: { name, ms } });
@@ -59,7 +59,7 @@ export async function atWork(t: TestContext, lead: LeadScript, script: TimedEven
       return "ok";
     },
   });
-  const mcp = await startBuddyMcp([sayTool(() => buddy), registerConsentTool(() => buddy.toolGate), answerPermissionTool(() => buddy), longTool], (call) => buddy.toolGate.stopSignal(call));
+  const mcp = await startBuddyMcp([sayTool(() => buddy), registerConsentTool(() => buddy.toolGate), answerPermissionTool(() => buddy), stopMemberTool(() => buddy), longTool], (call) => buddy.toolGate.stopSignal(call));
   const agent = new AcpAgent({
     command: process.execPath,
     args: [path.join(__dirname, "fake-acp-agent.js")],

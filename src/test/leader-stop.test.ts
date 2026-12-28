@@ -3,10 +3,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TEXT } from "../core/text";
-import { LEAD_RULES } from "../main/team-rules";
+import { LEAD_RULES, teamSession } from "../main/team-rules";
 import type { FakeStep } from "./fake-acp-agent";
 import { delegation, teacherSays } from "./fake-call";
-import { ask, atWork, DELETE, inCall, LONG, longWork, ONE_THING, OPEN, permit, register, say, startThing, taskStop, tell } from "./fake-team";
+import { ask, atWork, DELETE, inCall, LONG, longWork, ONE_THING, OPEN, permit, register, say, startThing, stopMember, tell } from "./fake-team";
 
 // atWork() is at 6300 in the 通話 when it gives the test its first turn.
 
@@ -110,6 +110,42 @@ for (const words of ["停", "全部停"]) {
   });
 }
 
+for (const second of ["停", "全部停"]) {
+  test(`說「停」以後，組長還沒讀到通知又說「${second}」：組長照樣知道停了什麼、做到哪裡，也知道全部都停了；它自己開始的那一輪不再派下一件`, async (t) => {
+    const w = await atWork(
+      t,
+      {
+        // The 組長 is still in its first turn, so it cannot read the first notice yet.
+        prompts: [[[HANDOUT], [{ tool: "ToolSearch", ms: 1200 }]]],
+        ends: [[[startThing("查天氣", "m2", [longWork("天氣", 50)])]]],
+      },
+      [...ONE_THING, ...teacherSays(6500, ["停"]), ...teacherSays(9500, [second])],
+    );
+    await w.until(() => w.started.length === 1);
+    await w.pass(2500);
+    await w.until(() => w.work.stopped.length === 1);
+    await w.pass(3500);
+    await w.until(() => w.prompts().length === 3 && w.order().filter((x) => x === "over").length === 3);
+    assert.deepEqual(w.told(), [TEXT.leaderStopped]);
+    assert.deepEqual(w.work, { done: [], stopped: ["講義"] });
+    assert.match(w.prompts()[2], /老師說停.*「打開講義」（組員 m1）做到第 2 步.*long_work.*還沒做的事.*都停了/);
+    assert.equal(stops(w).filter((s) => s.text.includes("打開講義")).length, 1);
+  });
+}
+
+test("第一個「停」的通知讀過了，停掉的組員讓組長開始的那一輪還沒完：再說「停」時照樣擋住，也告訴組長", async () => {
+  const w = await inCall([...ONE_THING, ...teacherSays(6500, ["停"]), ...teacherSays(12_000, ["停"])]);
+  await w.to(5000);
+  w.buddy.memberChanged("m1", true);
+  await w.to(10_000);
+  w.buddy.memberChanged("m1", false, true);
+  w.agent.hold();
+  await w.to(15_000);
+  assert.equal(w.agent.prompts.length, 3);
+  assert.match(w.agent.prompts[2], /還沒做的事.*都停了/);
+  assert.equal(await w.buddy.toolGate.mayRun("a1", "Agent"), TEXT.leaderStopped);
+});
+
 test("組長還在讀停的通知時，步驟都被擋；老師說的新事等它讀完才送，所以不會被擋", async () => {
   const w = await inCall([...ONE_THING, ...teacherSays(6500, ["全部停"]), ...order(9000, "查天氣")]);
   await w.to(5000);
@@ -189,7 +225,7 @@ test("「全部停」：剛剛說的、還沒送給組長的事也不做；之�
 
 test("「天氣不用查了」：組長停那個組員，效果和夥伴停的一樣", async (t) => {
   const weather: FakeStep = { ...startThing("查天氣", "m1", [longWork("天氣")], [DELETE]), deaf: true };
-  const w = await atWork(t, { prompts: [[[weather], [register("m1", "delete")]], [[taskStop("m1")]]] }, [...ONE_THING, ...order(6500, "天氣不用查了")]);
+  const w = await atWork(t, { prompts: [[[weather], [register("m1", "delete")]], [[stopMember("m1")]]] }, [...ONE_THING, ...order(6500, "天氣不用查了")]);
   await w.until(() => w.started.length === 1 && w.told().length === 1);
   await w.pass(4500);
   await w.until(() => w.told().includes(TEXT.stepsStopped));
@@ -197,15 +233,18 @@ test("「天氣不用查了」：組長停那個組員，效果和夥伴停的�
   assert.deepEqual(w.work, { done: [], stopped: ["天氣"] });
   assert.ok(!w.ran().includes("Bash"));
   assert.deepEqual(stops(w).map((s) => s.text), ["停掉了：已經停下來了。「查天氣」做到第 1 步。"]);
-  await w.until(() => w.prompts().length === 3);
-  assert.match(w.prompts()[2], /你停掉了組員：「查天氣」（組員 m1）做到第 1 步/);
+  assert.ok(w.told().some((text) => /^已經停掉：「查天氣」（組員 m1）做到第 1 步/.test(text)));
+  // The answer of the tool told the 組長 all of it.
+  assert.equal(w.prompts().length, 2);
+  // Claude Code gets the stop too, not only the 夥伴 tool.
+  assert.ok(w.lines().some((m) => m.method === "session/cancel" && m.params.sessionId === "m1"));
 });
 
-test("「天氣不用查了」，但那個組員正停下來等老師回答：TaskStop 就算失敗，也照樣擋住、問題失效、老師聽到停在哪裡", async (t) => {
+test("「天氣不用查了」，但那個組員正停下來等老師回答：組長停它時，也照樣擋住、問題失效、老師聽到停在哪裡", async (t) => {
   const question: FakeStep = { ...ask("查天氣", "哪裡的天氣？"), input: { ...ask("查天氣", "哪裡的天氣？").input, member: "m1" } };
   const w = await atWork(
     t,
-    { prompts: [[[startThing("查天氣", "m1", [{ tool: "Read" }])]], [[{ ...taskStop("m1"), how: "fails" }], [ask("印講義", "要印幾份？", 2)]]], ends: [[[register("m1", "delete")], [question]]] },
+    { prompts: [[[startThing("查天氣", "m1", [{ tool: "Read" }])]], [[stopMember("m1")], [ask("印講義", "要印幾份？", 2)]]], ends: [[[register("m1", "delete")], [question]]] },
     [...ONE_THING, ...order(6500, "天氣不用查了")],
   );
   await w.until(() => w.said().some((s) => s.text.endsWith("哪裡的天氣？")));
@@ -213,26 +252,36 @@ test("「天氣不用查了」，但那個組員正停下來等老師回答：Ta
   await w.until(() => w.said().some((s) => s.text.endsWith("要印幾份？")));
   assert.deepEqual(stops(w).map((s) => s.text), ["停掉了：已經停下來了。「查天氣」做到第 1 步。"]);
   assert.equal(await w.buddy.toolGate.mayRun("s1", "Bash", "m1", DELETE.input), TEXT.stepsStopped);
-  await w.until(() => w.prompts().length === 3);
-  assert.match(w.prompts()[2], /你停掉了組員：「查天氣」（組員 m1）/);
+  assert.ok(w.told().some((text) => /^已經停掉：「查天氣」（組員 m1）/.test(text)));
 });
 
-test("組長對已經做完的組員用 TaskStop：不說停掉了什麼，它也還能再叫回來", async () => {
+test("組長停已經做完、不認得或停過的組員：組長會知道沒有停，老師不會聽到，做完的也還能再叫回來", async () => {
   const w = await inCall([]);
   w.buddy.memberChanged("m1", true);
   w.buddy.memberChanged("m1", false);
-  assert.equal(await w.buddy.toolGate.mayRun("s1", "TaskStop", "", { task_id: "m1" }), null);
-  w.buddy.toolGate.ended("s1", false);
-  w.buddy.toolGate.batchOver(["s1"]);
+  assert.equal(w.buddy.stopMember("m1"), TEXT.memberIsDone);
+  assert.equal(w.buddy.stopMember("m9"), TEXT.noSuchMember("m9"));
+  w.buddy.memberChanged("m2", true);
+  assert.match(w.buddy.stopMember("m2"), /^已經停掉/);
+  assert.equal(w.buddy.stopMember("m2"), TEXT.memberStoppedBefore);
+  assert.deepEqual(w.agent.stopped, ["m2"]);
   assert.deepEqual(w.said(), []);
   assert.deepEqual(w.agent.prompts, []);
   assert.equal(await w.buddy.toolGate.mayRun("s2", "SendMessage", "", { to: "m1" }), null);
 });
 
-test("組長用別的名字停組員：Claude Code 回報停掉時，工具照樣中斷，老師也聽到", async (t) => {
+test("組長用 TaskStop 時，關卡告訴它改用 stop_member，組員還在做；組員不能用 stop_member", async (t) => {
+  const w = await atWork(t, { prompts: [[[startThing("打開講義", "m1", [longWork("講義")], [stopMember("m1")])], [{ tool: "TaskStop", input: { task_id: "m1" } }]]] });
+  await w.until(() => w.told().includes(TEXT.memberCannotStop));
+  assert.ok(w.told().includes(TEXT.useStopMember));
+  assert.deepEqual(w.work, { done: ["講義"], stopped: [] });
+  assert.deepEqual(w.ran(), ["Agent", LONG]);
+  assert.ok(teamSession().claudeOptions.agents.member.disallowedTools.includes("mcp__vans__stop_member"));
+});
+
+test("不是夥伴停的，Claude Code 回報組員停掉時，工具照樣中斷，老師也聽到", async (t) => {
   const w = await atWork(t, { prompts: [[[HANDOUT]]] });
   await w.until(() => w.started.length === 1);
-  // Claude Code stops it, and the 夥伴 did not see which one.
   w.buddy.memberChanged("m1", false, true);
   await w.until(() => w.work.stopped.length === 1);
   assert.equal(stops(w).length, 1);
@@ -370,10 +419,10 @@ test("組員做了幾步、問完又被叫回來時說「停」：步數接著�
 
 // ---- the instructions ----
 
-test("組長的說明：補充交給原來的組員，用 TaskStop 停一件，不重停夥伴停掉的，也不說已經復原", () => {
+test("組長的說明：補充交給原來的組員，用 stop_member 停一件，不重停夥伴停掉的，也不說已經復原", () => {
   for (const part of [
     "用 SendMessage 交給原來的組員，不要停掉它，也不要重開",
-    "用 TaskStop 停那個組員，task_id 填它的 agentId",
+    "用 stop_member 停那個組員，member 填它的 agentId",
     "老師只說「停」或「全部停」時，夥伴已經自己停了",
     "停掉的組員不能再叫回來",
     "不要說已經復原",

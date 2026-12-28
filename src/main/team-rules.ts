@@ -39,7 +39,7 @@ export const LEAD_RULES = `# 組長
 ## 補充和停
 
 - 老師對還在做或剛做完的事補一句時，用 SendMessage 交給原來的組員，不要停掉它，也不要重開。還在做的組員做完手上那一步才讀到。
-- 老師說「天氣不用查了」這類的話時，用 TaskStop 停那個組員，task_id 填它的 agentId。夥伴會告訴老師停在哪裡，所以你不用再說。
+- 老師說「天氣不用查了」這類的話時，用 stop_member 停那個組員，member 填它的 agentId。它停下來等老師回答時也一樣。不要用 TaskStop。夥伴會告訴老師停在哪裡，所以你不用再說。
 - 老師只說「停」或「全部停」時，夥伴已經自己停了，再通知你停了什麼、做到哪裡。看到這樣的話，不用再停，也不用說話。
 - 停掉的組員不能再叫回來。老師要接著做時，開新的組員，告訴它前面做到哪裡。
 - 停掉不會復原做完的步驟。不要說已經復原。
@@ -125,7 +125,7 @@ export const teamSession = () => ({
         description: "組員：在背景做組長交代的一件事",
         prompt: MEMBER_RULES,
         background: true,
-        disallowedTools: ["mcp__vans__say", "mcp__vans__register_consent", "mcp__vans__answer_permission"],
+        disallowedTools: ["mcp__vans__say", "mcp__vans__register_consent", "mcp__vans__answer_permission", "mcp__vans__stop_member"],
       },
     },
   },
