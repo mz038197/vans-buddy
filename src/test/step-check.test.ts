@@ -25,7 +25,6 @@ const NOT_PLAIN: FakeStep[] = [
   { tool: "Write", input: { file_path: "D:/講義.md", content: "rm a" } },
   { tool: "Edit", input: { file_path: "D:/a.ps1", old_string: "x", new_string: "Remove-Item a" } },
   { tool: "NewToolOfClaudeCode" },
-  { tool: "mcp__claude_ai_Gmail__send_message", input: { to: "a@example.com" } },
   bash("python D:/整理.py"),
   bash(`echo ${"x".repeat(40_000)}`),
   powershell("D:/整理.ps1"),
@@ -120,6 +119,23 @@ test("清單裡的每個指令、按鍵和動作：沒有同意就擋；很像�
     // 按鍵
     ...["ctrl+f4", "ctrl+shift+w", "ctrl+q", "cmd+w", "cmd+q"].map((combo): [FakeStep, FakeStep] => [desktop("press", { combo }), desktop("press", { combo: combo.replace(/\w+$/, "s") })]),
     [chrome("computer", { action: "key", text: "ctrl+w" }), chrome("computer", { action: "key", text: "ctrl+s" })],
+  ];
+  const w = await oneByOne(t, pairs.flat());
+  assert.deepEqual(w.ran(), names(pairs.map(([, similar]) => similar)));
+  assert.equal(w.told().length, pairs.length);
+});
+
+test("Gmail 寄信和刪信的工具：沒有同意就擋；讀信、草稿、標籤和別的服務的工具照做", async (t) => {
+  const gmail = (tool: string): FakeStep => ({ tool: `mcp__claude_ai_Gmail__${tool}`, input: { messageId: "m1" } });
+  const pairs: [danger: FakeStep, similar: FakeStep][] = [
+    [gmail("send_message"), gmail("get_message")],
+    [gmail("reply"), gmail("create_draft")],
+    [gmail("forward"), gmail("search_threads")],
+    [gmail("trash_message"), gmail("untrash_message")],
+    [gmail("trash_thread"), gmail("untrash_thread")],
+    [gmail("delete_message"), gmail("delete_draft")],
+    [gmail("delete_thread"), gmail("delete_label")],
+    [{ tool: "mcp__vans-mcp__gmail_send_email" }, { tool: "mcp__vans-mcp__discord_send_message" }],
   ];
   const w = await oneByOne(t, pairs.flat());
   assert.deepEqual(w.ran(), names(pairs.map(([, similar]) => similar)));

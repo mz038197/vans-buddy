@@ -27,6 +27,10 @@ const BUTTONS: [ConfirmedAction, Set<string>][] = [
 /** 「刪除(D)」 and 「Send…」 are 「刪除」 and 「Send」. */
 const buttonName = (name: string) => name.trim().toLowerCase().replace(/\s*[（(]&?\w[)）]$/, "").replace(/[.…]+$/, "");
 
+/** The Gmail tools of any MCP server that send a mail, or that delete one. A draft is not a mail. */
+const GMAIL_SENDS = /^mcp__.*gmail_+(?:send_message|send_email|reply|forward)$/i;
+const GMAIL_DELETES = /^mcp__.*gmail_+(?:trash|delete)_(?:message|thread)$/i;
+
 const SHELLS = new Set(["Bash", "PowerShell", "Monitor"]);
 const CLICKS = new Set(["left_click", "double_click", "triple_click"]);
 const isClick = (tool: string, { action }: StepInput) =>
@@ -38,6 +42,8 @@ export function seenActions(tool: string, input: StepInput, name?: string): Conf
     const command = text(input.command);
     return ([["delete", DELETES], ["close", CLOSES], ["send", SENDS]] as const).flatMap(([action, seen]) => (seen.test(command) ? [action] : []));
   }
+  if (GMAIL_SENDS.test(tool)) return ["send"];
+  if (GMAIL_DELETES.test(tool)) return ["delete"];
   if (tool === "mcp__agent-desktop__desktop_close_app") return ["close"];
   const keys = tool === "mcp__agent-desktop__desktop_press" ? text(input.combo) : tool === "mcp__claude-in-chrome__computer" && input.action === "key" ? text(input.text) : "";
   if (keys.toLowerCase().split(/\s+/).some((key) => CLOSE_KEYS.has(key))) return ["close"];
