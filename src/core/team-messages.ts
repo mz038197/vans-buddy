@@ -56,13 +56,18 @@ export class TeamMessages {
     this.check();
   }
 
+  /** The next message has a reason already, and waits only for its time. Words for the students give no reason. */
+  get waiting(): boolean {
+    return this.next(this.unsent()) !== null;
+  }
+
   close(): void {
     this.clock.clearTimeout(this.timer);
   }
 
   private check() {
     this.clock.clearTimeout(this.timer);
-    const lines = this.transcript.linesAfter(this.sentPieces, this.now() - WINDOW_MS);
+    const lines = this.unsent();
     const next = this.next(lines);
     if (!next) return;
     const wait = next.at - this.now();
@@ -72,6 +77,10 @@ export class TeamMessages {
     const delegation = this.dispatch?.id;
     this.dispatch = null;
     this.events.onMessage({ reason: next.reason, lines, ...(delegation !== undefined && { delegation }) });
+  }
+
+  private unsent(): Line[] {
+    return this.transcript.linesAfter(this.sentPieces, this.now() - WINDOW_MS);
   }
 
   /** Why and when these lines go to the 組長, or null while there is no reason. */

@@ -84,7 +84,16 @@ export const TEXT = {
   /** The last line of each message for the 組長. `words`: the teacher said something new in it. */
   messageAbout: (n: number, reason: "dispatch" | "answered" | "rest", words: boolean) =>
     `【第 ${n} 則。${{ dispatch: `派工：前台認為現在有事要做${words ? "" : "，但是老師沒有新的字"}`, answered: "沒有派工：前台回應了老師", rest: "上一句晚到的後半" }[reason]}】`,
+  /** In place of 「老師」 while a question is open: the 前台 still spoke then, so maybe the teacher did not hear all of it. */
+  teacherTooEarly: "老師（前台還在說話時）",
   saidIt: "已經交給前台念。",
+  questionAsked: "已經交給前台念。老師說話以後，你會收到新的訊息，所以這一輪先結束。",
+  questionHeld: "沒有念：老師又說了新的話，你還沒看到。這一輪先結束，新的話馬上會給你。看完再決定還要不要問。",
+  /** `about`: the number of the message that the open question belongs to. */
+  questionWaits: (question: string, about: number) =>
+    `沒有念：「${question}」還在等老師回答，一次只問一個。不要重問。老師已經回答時，先把第 ${about} 則的事說完或做下去，再問別的。`,
+  questionTimeout: (question: string, about: number) =>
+    `【夥伴通知。第 ${about} 則的問題「${question}」過了 10 分鐘，老師沒有回答，所以當作不同意。不要做那一步，也不要再問。用 say（done，about ${about}）告訴老師沒有做。】`,
   noSuchMessage: (about: number, last: number) => `沒有念：沒有第 ${about} 則，最新的是第 ${last} 則。用對的編號再說一次。`,
   startSaidBefore: "沒有念：這一則已經說過開始了。不要重說，等做完再說結果。",
   callIsOver: "沒有念：現在沒有通話。不用重說。",

@@ -1,14 +1,15 @@
 // The 夥伴核心 with a 組長 and its 組員 (ADR 0012). It stands beside CallBuddy, and no setting starts it yet.
 // VC-652 has the way of one thing: the teacher says it, the 組長 gives it to one 組員, and the teacher hears the result.
-// Questions, 「停」, 掛斷 and the other things of CallBuddy come with VC-653 to VC-657.
+// VC-653 adds the questions of the 組長. 「停」, 掛斷 and the other things of CallBuddy come with VC-654 to VC-657.
 import { reasonOf } from "./call-commands";
 import { forFront, teamFrontInstructions } from "./front";
 import { DEFAULT_LANGUAGE } from "./language";
 import type { Call, CallBuddyPorts, CallEvent } from "./ports";
 import { isTeacher, TeamMessages, type TeamMessage } from "./team-messages";
+import { TeamQuestions } from "./team-questions";
 import { TEXT } from "./text";
 import { ToolGate } from "./tool-gate";
-import { isShortAnswer, Transcript } from "./transcript";
+import { isShortAnswer, Transcript, type Line } from "./transcript";
 
 export type TeamPorts = Pick<CallBuddyPorts, "clock" | "call" | "agent" | "log">;
 export const SAY_KINDS = ["start", "question", "done", "other"] as const;
@@ -19,6 +20,9 @@ export interface LeadSays { text: string; about: number; kind: (typeof SAY_KINDS
 const LEAD_TOOLS = new Set(["Agent", "SendMessage", "TaskStop", "ToolSearch", "mcp__vans__say", "mcp__vans__register_consent"]);
 const START_MEMBER = "Agent";
 const SAY = "mcp__vans__say";
+
+/** So many times in a row, a question waits because the teacher said something new. */
+const MAX_HOLDS = 2;
 
 /** One 通話. */
 interface Talk {
@@ -35,6 +39,8 @@ interface Sent {
   readonly delegation?: string;
   /** When the teacher said its last sentence, in `talk`. */
   readonly teacherMs: number;
+  /** What the teacher asked for, as heard. "" when nobody knows. */
+  readonly words: string;
   /** The 組長 said something about it. */
   spoke: boolean;
   started: boolean;
@@ -50,10 +56,17 @@ export class TeamBuddy {
   private readonly working = new Set<string>();
   /** The 組長 starts a 組員, and nothing told of that 組員 yet. */
   private starting = false;
+  private readonly questions: TeamQuestions<Talk>;
+  private holds = 0;
+  /** The prompts that Claude Code did not end yet, oldest first. It does one at a time. `news`: with new words of the teacher. */
+  private readonly prompts = new Set<{ news: boolean }>();
   private ready: Promise<void> = Promise.resolve();
   readonly toolGate: ToolGate;
 
   constructor(private readonly ports: TeamPorts) {
+    this.questions = new TeamQuestions(ports.clock, (text) => {
+      this.prompt(text, false).catch((err) => ports.log?.(`the 組長 did not get a notice: ${reasonOf(err)}`));
+    });
     // The 組員 work on after the turn of the 組長, so the gate never hears of the end of a turn here.
     this.toolGate = new ToolGate(ports.clock, {
       working: () => true,
@@ -61,6 +74,8 @@ export class TeamBuddy {
       refuse: (tool, by) => this.refuse(tool, by),
       over: (tool, by, ok) => {
         if (tool === START_MEMBER && by === "" && !ok) this.starting = false;
+        // It gave the answer to a 組員, or it registered the 同意.
+        if ((tool === "SendMessage" || tool === "mcp__vans__register_consent") && by === "" && ok) this.questions.goesOn();
       },
     }, ports.log);
   }
@@ -95,6 +110,7 @@ export class TeamBuddy {
   say({ text, about, kind }: LeadSays): string {
     const message = this.sent[about - 1];
     if (!message) return TEXT.noSuchMessage(about, this.sent.length);
+    if (kind !== "question") this.questions.goesOn(about);
     if (kind === "start" && message.started) return TEXT.startSaidBefore;
     const { talk } = this;
     if (!talk?.connected) return TEXT.callIsOver;
@@ -104,12 +120,25 @@ export class TeamBuddy {
       message.frontAnswered = true;
       return TEXT.frontAnswered(own);
     }
+    const now = talk.connected.now();
+    if (kind === "question") {
+      const wait = this.questions.refuse(talk, about);
+      if (wait !== null) return wait;
+      const unread = talk.connected.messages.waiting || [...this.prompts].slice(1).some((prompt) => prompt.news);
+      if (unread && this.holds < MAX_HOLDS) {
+        this.holds++;
+        return TEXT.questionHeld;
+      }
+      this.holds = 0;
+      this.questions.asked(talk, about, text, now);
+    }
     message.spoke = true;
     if (kind === "start") message.started = true;
-    talk.saidAt.push(talk.connected.now());
-    const words = { start: forFront.narration, question: forFront.question, done: forFront.result, other: (other: string) => other }[kind](text);
+    talk.saidAt.push(now);
+    const ask = (question: string) => forFront.question(message.words ? TEXT.questionAbout(message.words, question) : question);
+    const words = { start: forFront.narration, question: ask, done: forFront.result, other: (other: string) => other }[kind](text);
     talk.call.say(words, talk === message.talk ? message.delegation : undefined);
-    return TEXT.saidIt;
+    return kind === "question" ? TEXT.questionAsked : TEXT.saidIt;
   }
 
   private callEvent(talk: Talk, event: CallEvent) {
@@ -141,14 +170,20 @@ export class TeamBuddy {
   private async send(talk: Talk, { reason, lines, delegation }: TeamMessage, nowMs: number) {
     const teacher = lines.filter(isTeacher).at(-1);
     // Without new words, the 派工 is about the sentence before it.
-    const teacherMs = teacher?.startMs ?? this.sent.filter((m) => m.talk === talk).at(-1)?.teacherMs ?? nowMs;
-    const message: Sent = { talk, delegation, teacherMs, spoke: false, started: false, frontAnswered: false };
+    const before = this.sent.filter((m) => m.talk === talk).at(-1);
+    const teacherMs = teacher?.startMs ?? before?.teacherMs ?? nowMs;
+    const words = `${reason === "rest" || !teacher ? (before?.words ?? "") : ""}${teacher?.text ?? ""}`;
+    // The order of the lines does not show it: a line stands where it starts.
+    const askedMs = this.questions.askedMs(talk);
+    const front = askedMs === null ? [] : talk.transcript.front(askedMs);
+    const early = (line: Line) => front.some((f) => f.startMs <= line.startMs && line.startMs < f.endMs);
+    if (teacher) this.questions.told(talk, teacher.startMs);
+    const message: Sent = { talk, delegation, teacherMs, words, spoke: false, started: false, frontAnswered: false };
     const about = TEXT.messageAbout(this.sent.push(message), reason, teacher !== undefined);
-    const text = [...lines.map((line) => `${isTeacher(line) ? "老師" : "前台"}：${line.text}`), about].join("\n");
+    const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), about].join("\n");
     let answer = "";
     try {
-      await this.ready;
-      await this.ports.agent.prompt(text, { onStep: () => {}, onNarration: () => {} }, DEFAULT_LANGUAGE);
+      await this.prompt(text, teacher !== undefined);
     } catch (err) {
       answer = forFront.failure(reasonOf(err));
     }
@@ -156,6 +191,17 @@ export class TeamBuddy {
     if (delegation === undefined || this.talk !== talk || (!answer && message.spoke)) return;
     if (answer && talk.connected) talk.saidAt.push(talk.connected.now());
     talk.call.say(answer, delegation);
+  }
+
+  private async prompt(text: string, news: boolean) {
+    const prompt = { news };
+    this.prompts.add(prompt);
+    try {
+      await this.ready;
+      await this.ports.agent.prompt(text, { onStep: () => {}, onNarration: () => {} }, DEFAULT_LANGUAGE);
+    } finally {
+      this.prompts.delete(prompt);
+    }
   }
 
   /** The rules for the steps of the 組長 and of the 組員 that the gate alone does not know. */
