@@ -226,6 +226,16 @@ test("前台的說明：自然地回應，不說還沒確定的事，以組長�
   assert.doesNotMatch(text, /先說一聲|收到了/);
 });
 
+test("前台的說明：只回應直接對它說的話；講課和學生的話不回答，也不派工", () => {
+  const text = frontInstructions("zh-TW");
+  for (const part of ["只回應直接對你說的話", "講課、問學生的問題和學生的話都不是對你說的：不回答、不附和、不提醒、不派工", "不確定是不是對你說的時，保持安靜"]) assert.ok(text.includes(part), part);
+});
+
+test("前台的說明：問題照原文念；老師回答問題時一定要派工，也不判斷老師同不同意", () => {
+  const text = frontInstructions("zh-TW");
+  for (const part of ["馬上照原文念一次", "老師回答問題時，一定要派工，只有「好」、「可以」或「不要」也要", "你不判斷老師同不同意"]) assert.ok(text.includes(part), part);
+});
+
 test("組長的說明：危險的事派工以前先問，只問一次，同意就登記，把限制告訴組員", () => {
   for (const part of [
     "付款、送出、刪除和關閉未存檔的內容，派工以前先問清楚",

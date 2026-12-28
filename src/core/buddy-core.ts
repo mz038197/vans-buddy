@@ -10,7 +10,7 @@ import type { TeacherAnswer, TeacherQuestion } from "./teacher-question";
 import { TeamBuddy } from "./team-buddy";
 import type { ToolGate } from "./tool-gate";
 
-/** The interface of a 夥伴核心. The old one (Buddy) and the 新版 (TeamBuddy) both have it, so the shell does not know which one runs. */
+/** The interface of a 夥伴核心. The old one (Buddy) and the 新版 (TeamBuddy) both have it, so the shell gives its events to both in the same way. Only what connects the 組長 needs to know which one runs. */
 export interface BuddyCore {
   start(): Promise<void>;
   /** The teacher clicked the 夥伴圖案 (or pressed the 耳機鍵 once). */

@@ -212,6 +212,8 @@ export class TeamBuddy implements BuddyCore {
   private readonly switches: PermissionSwitches = { ...DEFAULT_PERMISSION_SWITCHES };
   /** How many messages maybe had words that were not for the 夥伴. For buddy.log. */
   private extraMessages = 0;
+  /** How many messages were one sentence that the 前台 answered by itself: a chat, or a lecture that it took for one. For buddy.log. */
+  private answeredMessages = 0;
   readonly toolGate: ToolGate;
   private readonly screen: ScreenTurn;
   /** From the press of a 聽寫 until its text is pasted. */
@@ -1229,11 +1231,14 @@ export class TeamBuddy implements BuddyCore {
    * Words that are not for the 夥伴, such as a lecture, can go to the 組長 with the others (ADR 0012). The teacher wants to know how often,
    * so buddy.log gets a number and never the words. Nobody knows which words they are, so this counts each message that has
    * another sentence before the last one, or that the 組長 did nothing with. It can count too many, for example a command with a break in it.
-   * A chat that the 前台 answered needs nothing from the 組長, so one sentence of it does not count.
+   * It can also miss some: without a break of 0.7 seconds, a lecture and the command after it are one sentence.
+   * One sentence that the 前台 answered has its own number: it can be a chat, which needs nothing from the 組長, or a lecture.
    */
   private countExtra(n: number, { acted, spoke }: Sent, reason: MessageReason, sentences: number, stopped: boolean) {
     if (!sentences) return;
-    const ignored = reason !== "answered" && !stopped && !acted && !spoke;
+    const nothingDone = !stopped && !acted && !spoke;
+    if (reason === "answered" && sentences === 1 && nothingDone) this.ports.log?.(`one sentence that the 前台 answered went to the 組長: ${++this.answeredMessages} times (message ${n})`);
+    const ignored = reason !== "answered" && nothingDone;
     if (sentences < 2 && !ignored) return;
     this.ports.log?.(`maybe extra words to the 組長: ${++this.extraMessages} times (message ${n}, ${reason}, ${sentences} sentences${ignored ? ", nothing done" : ""})`);
   }

@@ -80,11 +80,24 @@ test("記次數：只有一句，而且組長做了事或說了話：不算；�
   assert.deepEqual(counts(ignores), ["maybe extra words to the 組長: 1 times (message 1, dispatch, 1 sentences, nothing done)"]);
 });
 
-test("記次數：前台自己回答的一句聊天、沒有新字的派工、沒有送出的講課：都不算", async () => {
-  const chat = await inCall([...teacherSays(500, ["你好嗎"]), ...frontSays(2500, "我很好，謝謝你。")]);
-  await chat.to(8000);
-  assert.equal(chat.agent.prompts.length, 1);
-  assert.deepEqual(counts(chat), []);
+test("記次數：前台自己回應的一句另外記，不和可能多送的次數混在一起；組長有說話就不記；沒有說話的內容", async () => {
+  const script = [...teacherSays(500, [LECTURE]), ...frontSays(2500, "八十分很棒。"), ...teacherSays(9000, ["你好嗎"]), ...frontSays(11_000, "我很好，謝謝你。")];
+  const answered = (w: { f: { logLines: string[] } }) => w.f.logLines.filter((line) => line.startsWith("one sentence that the 前台 answered"));
+  const w = await inCall(script);
+  await w.to(16_000);
+  assert.equal(w.agent.prompts.length, 2);
+  assert.deepEqual(counts(w), []);
+  assert.deepEqual(answered(w), [
+    "one sentence that the 前台 answered went to the 組長: 1 times (message 1)",
+    "one sentence that the 前台 answered went to the 組長: 2 times (message 2)",
+  ]);
+  assert.doesNotMatch(w.f.logLines.join("\n"), /小明|成績|八十分|你好|我很好/);
+  const speaks = await inCall(script, (n, buddy) => void buddy.say({ kind: "done", text: "好了。", about: n }));
+  await speaks.to(16_000);
+  assert.deepEqual(answered(speaks), []);
+});
+
+test("記次數：沒有新字的派工、沒有送出的講課：都不算", async () => {
   const empty = await inCall(delegation(1000, "a"));
   await empty.to(5000);
   assert.equal(empty.agent.prompts.length, 1);

@@ -15,7 +15,7 @@ const RULES =
 
 const VERDICTS: readonly Verdict[] = ["agree", "disagree", "unclear"];
 
-/** Reads the answer to a 確認點 of the 夥伴's own, and in the 新版 also to one of the 大腦, through the chat endpoint of vans_coding_router. */
+/** Only for the old version: reads the answer to a 確認點 of the 夥伴's own, through the chat endpoint of vans_coding_router. In the 新版 the 組長 reads all answers. */
 export class RouterAnswerJudge {
   private readonly router: RouterClient;
 
