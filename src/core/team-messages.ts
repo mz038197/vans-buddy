@@ -12,7 +12,7 @@ export interface TeamMessage {
   lines: Line[];
   /** The 派工. Only with "dispatch". */
   delegation?: string;
-  /** A 派工 without new words of the teacher, but the echo rule left a sentence out. So maybe the teacher said something. */
+  /** A 派工, but the echo rule left out a sentence that is newer than the words of the teacher. So maybe the teacher said something. */
   maybeEcho?: true;
 }
 
@@ -24,6 +24,8 @@ const SETTLE_MS = 600;
 const LIMIT_MS = 2000;
 /** The 前台 answered, and still there is no 派工. */
 const NO_DISPATCH_MS = 2500;
+/** A 派工 comes at most this long after the last word that it is for (VC-329). */
+const SOON_MS = 1400;
 
 interface WaitingDispatch { readonly id: string; readonly at: number }
 
@@ -43,17 +45,24 @@ export class TeamMessages {
   private readonly undecided = new Set<string>();
   /** The 夥伴 does these sentences itself, so they go nowhere. */
   private leftOut: TeacherSentence[] = [];
+  private echoTimer: unknown = null;
+  /** onMaybeEcho() told of each echo in the pieces until this one. */
+  private echoPieces = 0;
+  /** The time of the last 派工, when its message had no words of the teacher and no echo. They can come later. */
+  private emptyAt: number | null = null;
 
   /**
    * `now`: the time in the 通話. `saidAt`: when the 前台 got words to say, oldest first. `onMessage` gets each message at the time to send it.
    * `onReplaced`: a newer 派工 came before the message of this one, so one message is for both. Or drop() came.
+   * `onMaybeEcho`: a 派工 was maybe for a sentence that the echo rule left out, and no message tells of it.
+   * `awaitsAnswer`: can words from this time be the answer that the 組長 waits for?
    */
   constructor(
     private readonly clock: Clock,
     private readonly transcript: Transcript,
     private readonly now: () => number,
     private readonly saidAt: readonly number[],
-    private readonly events: { onMessage(message: TeamMessage): void; onReplaced(delegation: string): void },
+    private readonly events: { onMessage(message: TeamMessage): void; onReplaced(delegation: string): void; onMaybeEcho(): void; awaitsAnswer(startMs: number): boolean },
   ) {}
 
   /** New words are in the 逐字稿. */
@@ -81,7 +90,11 @@ export class TeamMessages {
     this.dispatches = this.dispatches.filter((one) => one.id !== id);
     this.wordsAt = Math.min(this.wordsAt, sentence.startMs);
     // A decided 派工 without new words was for a sentence that went out before. An undecided one can still get its words.
-    if (!this.unsent().some(isTeacher)) this.replaceAll(this.dispatches.filter((one) => !this.undecided.has(one.id)));
+    if (!this.unsent().some(isTeacher)) {
+      const gone = this.dispatches.filter((one) => !this.undecided.has(one.id));
+      this.noMessageFor(gone, sentence);
+      this.replaceAll(gone);
+    }
     this.check();
   }
 
@@ -100,8 +113,21 @@ export class TeamMessages {
   /** The teacher ended the 通話 with this sentence. Call it before close(). */
   hangUp(sentence: TeacherSentence): void {
     this.leftOut.push(sentence);
+    if (this.unsent().some(isTeacher)) return;
+    this.noMessageFor(this.dispatches, sentence);
     // It was for this sentence.
-    if (!this.unsent().some(isTeacher)) this.replaceAll(this.dispatches);
+    this.replaceAll(this.dispatches);
+  }
+
+  /** These 派工 get no message. One that came before the sentence can be for something that the echo rule left out. */
+  private noMessageFor(gone: WaitingDispatch[], { startMs }: TeacherSentence) {
+    if (gone.some(({ at }) => at < startMs && this.maybeFor(at, []))) this.tellEcho();
+  }
+
+  /** A 派工 waits for its words, and maybe the echo rule left them out. So maybe the teacher does not agree any more, and nobody knows it yet. */
+  get maybeNo(): boolean {
+    const lines = this.unsent().filter((line) => !mayBeOwn(line));
+    return this.dispatches.some(({ at }) => this.maybeFor(at, lines));
   }
 
   /** The next message has a reason already, and waits only for its time. Words for the students give no reason. */
@@ -131,18 +157,48 @@ export class TeamMessages {
 
   private check(atOnce = false) {
     this.clock.clearTimeout(this.timer);
+    this.checkLateEcho(atOnce);
     const lines = this.unsent();
     const next = this.next(lines);
     if (!next || (!atOnce && this.undecided.size && lines.some(mayBeOwn))) return;
     const wait = next.at - this.now();
     if (wait > 0 && !atOnce) return void (this.timer = this.clock.setTimeout(() => this.check(), wait));
-    const delegation = this.dispatches.pop()?.id;
+    const dispatch = this.dispatches.pop();
     this.replaceAll(this.dispatches);
-    this.send(next.reason, lines, delegation);
+    this.send(next.reason, lines, dispatch?.id, dispatch?.at);
   }
 
-  private send(reason: MessageReason, lines: Line[], delegation?: string) {
-    const maybeEcho = reason === "dispatch" && !lines.some(isTeacher) && this.transcript.hasEchoAfter(this.sentPieces, this.fromMs, this.leftOut);
+  /** The words of a 派工 can come after its message. When the echo rule leaves them out, they are no reason for another message. */
+  private checkLateEcho(atOnce: boolean) {
+    this.clock.clearTimeout(this.echoTimer);
+    if (this.emptyAt === null || this.dispatches.length || !this.maybeFor(this.emptyAt, this.unsent())) return;
+    const wait = this.wordsAt + SETTLE_MS - this.now();
+    if (wait > 0 && !atOnce) this.echoTimer = this.clock.setTimeout(() => this.checkLateEcho(false), wait);
+    else this.tellEcho();
+  }
+
+  private tellEcho() {
+    this.echoPieces = this.transcript.pieceCount;
+    this.emptyAt = null;
+    this.events.onMaybeEcho();
+  }
+
+  /** Is the 派工 of this time maybe for a sentence that the echo rule left out? */
+  private maybeFor(at: number, lines: Line[]): boolean {
+    return this.maybeAnswers(lines).some(({ startMs, endMs }) => startMs <= at && at - endMs <= SOON_MS);
+  }
+
+  /** What the echo rule left out and can be an answer. With new words of the teacher in `lines`, only an answer to a question that came after them. */
+  private maybeAnswers(lines: Line[]): Line[] {
+    const last = lines.filter(isTeacher).at(-1);
+    const echoes = this.transcript.echoesAfter(Math.max(this.sentPieces, this.echoPieces), this.fromMs, this.leftOut);
+    return last && this.events.awaitsAnswer(last.startMs) ? [] : echoes.filter(({ startMs }) => !last || this.events.awaitsAnswer(startMs));
+  }
+
+  /** `at`: the time of the 派工. */
+  private send(reason: MessageReason, lines: Line[], delegation?: string, at: number | null = null) {
+    const maybeEcho = reason === "dispatch" && this.maybeAnswers(lines).length > 0;
+    this.emptyAt = maybeEcho || lines.some(isTeacher) ? null : at;
     this.sentPieces = this.transcript.pieceCount;
     this.sentEndMs = Math.max(this.sentEndMs, ...lines.filter(isTeacher).map((line) => line.endMs));
     this.events.onMessage({ reason, lines, ...(delegation !== undefined && { delegation }), ...(maybeEcho && { maybeEcho }) });

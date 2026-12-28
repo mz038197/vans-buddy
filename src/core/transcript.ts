@@ -141,9 +141,9 @@ export class Transcript {
     return this.allAfter(piece, fromMs, own).filter(({ text }) => text);
   }
 
-  /** Did the echo rule leave out a whole sentence of the teacher in the same pieces? It can be the echo, or a quick answer with the words of the 前台. */
-  hasEchoAfter(piece: number, fromMs: number, own: readonly TeacherSentence[] = []): boolean {
-    return this.allAfter(piece, fromMs, own).some(({ text }) => !text);
+  /** The whole sentences of the teacher that the echo rule left out in the same pieces. Each can be the echo, or a quick answer with the words of the 前台. */
+  echoesAfter(piece: number, fromMs: number, own: readonly TeacherSentence[] = []): Line[] {
+    return this.allAfter(piece, fromMs, own).filter(({ text }) => !text);
   }
 
   /** The text of an echo is "". */

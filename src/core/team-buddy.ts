@@ -272,7 +272,7 @@ export class TeamBuddy implements BuddyCore {
       waits: (by) => {
         // The answer ends the batch, and then the 組員 reads the message.
         if (this.additions.get(by) && this.additions.delete(by)) return TEXT.readMessageFirst;
-        return this.held.includes(by) || (by !== "" && this.readsLastWords);
+        return this.held.includes(by) || (by !== "" && (this.readsLastWords || this.talk?.connected?.messages.maybeNo === true));
       },
       screen: this.screen,
       refuse: (tool, by, input, id) => this.refuse(tool, by, input, id),
@@ -921,7 +921,7 @@ export class TeamBuddy implements BuddyCore {
     return talk.transcript.between(Math.max(fromMs, afterMs), Infinity).some((one) => one.text !== "" && one.endMs > afterMs && !one.says(STOP));
   }
 
-  /** The words that the 夥伴 took for the echo can be 「不要」. The message to the 組長 tells it. Returns if the teacher had agreed to something. */
+  /** The words that the 夥伴 took for the echo can be 「不要」. The message to the 組長 tells it, or a notice. Returns if the teacher had agreed to something. */
   private maybeSaidNo(): boolean {
     // The 組長 does not know an older reason from this message.
     this.tellNotAgreed();
@@ -934,7 +934,7 @@ export class TeamBuddy implements BuddyCore {
     const { notAgreed } = this;
     if (!notAgreed || notAgreed.told) return;
     notAgreed.told = true;
-    void this.notify(TEXT.agreedGone(notAgreed.why)).then((read) => (notAgreed.told = read));
+    void this.notify(notAgreed.why === TEXT.maybeEcho ? TEXT.maybeEchoNotice : TEXT.agreedGone(notAgreed.why)).then((read) => (notAgreed.told = read));
   }
 
   /** The teacher answered this 組員, or the time for it is over. It goes on, before all that did not start yet. */
@@ -974,8 +974,18 @@ export class TeamBuddy implements BuddyCore {
       const connectedAt = this.ports.clock.now();
       const now = () => this.ports.clock.now() - connectedAt;
       const messages = new TeamMessages(this.ports.clock, talk.transcript, now, talk.saidAt, {
-        onMessage: (message) => void this.send(talk, message, now()),
+        onMessage: (message) => {
+          void this.send(talk, message, now());
+          // The steps that waited for it.
+          this.toolGate.check();
+        },
         onReplaced: (delegation) => talk.call.say("", delegation),
+        onMaybeEcho: () => {
+          this.maybeSaidNo();
+          this.notAgreed!.told = false;
+          this.tellNotAgreed();
+        },
+        awaitsAnswer: (startMs) => this.questions.awaitsAnswer(talk, startMs),
       });
       talk.connected = { messages, now, at: connectedAt };
       // The sound tells the teacher that the 前台 hears now.
@@ -990,6 +1000,8 @@ export class TeamBuddy implements BuddyCore {
       talk.transcript.hear(event);
       talk.connected?.messages.heard();
       talk.dispatches.update();
+      // New words can show that it was no 「不要」.
+      this.toolGate.check();
       if (event.who !== "front") return;
       talk.idle.restart();
       this.frontSpoke();
@@ -1013,6 +1025,7 @@ export class TeamBuddy implements BuddyCore {
     const messages = talk.connected?.messages;
     if (!messages) return;
     messages.take(delegation, sentence);
+    this.toolGate.check();
     try {
       if (!(await this.ports.slides.turn(to))) return messages.giveBack(delegation, sentence);
     } catch (err) {
@@ -1165,6 +1178,7 @@ export class TeamBuddy implements BuddyCore {
     for (const sentence of talk.transcript.between(-Infinity, Infinity)) if (sentence.says(HANG_UP)) talk.connected?.messages.hangUp(sentence);
     // The last words can be the answer to a question of this 通話.
     talk.connected?.messages.close();
+    this.toolGate.check();
     this.questions.disconnected();
     if (talk.connected) {
       const { at } = talk.connected;
@@ -1218,7 +1232,7 @@ export class TeamBuddy implements BuddyCore {
     const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), about].join("\n");
     if (this.ended) this.startAgain();
     if (delegation !== undefined && this.preparing && this.talk === talk) this.sayTo(talk, fixed(TEXT.stillStarting), message, "newer");
-    const lost = maybeEcho ? TEXT.maybeEchoLost : teacher && TEXT.wordsLost(lines.filter(isTeacher).map((line) => line.text).join(""));
+    const lost = ((teacher ? TEXT.wordsLost(lines.filter(isTeacher).map((line) => line.text).join("")) : "") + (maybeEcho ? TEXT.maybeEchoLost : "")) || undefined;
     try {
       // At 掛斷, also a 派工 without new words: nothing comes after it.
       const read = await this.prompt(text, "message", [], teacher || maybeEcho || this.talk !== talk ? { talk, lost, tellsGone } : undefined, message);

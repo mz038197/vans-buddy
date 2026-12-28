@@ -221,6 +221,11 @@ export class TeamQuestions<Talk> {
     if (this.open?.talk === talk && startMs >= this.canAnswerMs(this.open)) this.open.replied = true;
   }
 
+  /** Can words of the teacher from `startMs` be the first answer to the open question? */
+  awaitsAnswer(talk: Talk, startMs: number): boolean {
+    return this.open?.talk === talk && !this.open.replied && startMs >= this.canAnswerMs(this.open);
+  }
+
   /** From when on the teacher can answer it in this 通話. One from the start needs the first words of it, or after askAgain() any words of the 前台. */
   private canAnswerMs({ text, askedMs, fromStart, againMs }: OpenQuestion<Talk>): number {
     if (!fromStart) return askedMs;

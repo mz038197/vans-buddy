@@ -1451,6 +1451,84 @@ test("沒有派工的回音，或沒有回音的派工：以前的同意照樣�
   assert.equal(await sends(twice, "s2"), null);
 });
 
+test("回答被當成回音，前面還有講課的話：同意不算了，組長知道要再問，也可以再問同一題", async () => {
+  const lecture = [...teacherSays(4600, ["三角形有三個邊"]), ...frontSays(8000, "要不要寄給小明？"), ...teacherSays(9700, ["不要寄給小明"]), ...delegation(11_500, "echo")];
+  const w = await agreedMail([...lecture, ...answer(17_000, "可以寄")]);
+  await w.to(7500);
+  const ask = () => w.buddy.say({ kind: "question", text: "要不要寄給小明？", about: 1, thing: MAIL_THING, read: w.agent.prompts.length });
+  assert.ok(ask().startsWith(TEXT.questionAsked));
+  await w.to(14_000);
+  assert.equal(w.agent.prompts.length, 2);
+  assert.match(w.agent.prompts[1], /老師：三角形有三個邊\n/);
+  assert.ok(w.agent.prompts[1].endsWith(TEXT.messageAbout(2, "dispatch", true, true)));
+  // The lecture is older than the answer, so it is not the new words that the 同意 needs.
+  assert.equal(await registers(w, "r2", "send"), TEXT.cannotRegister(TEXT.maybeEcho));
+  assert.equal(ask(), TEXT.questionAsked);
+  await w.to(21_000);
+  assert.equal(await registers(w, "r3", "send"), null);
+  assert.equal(await sends(w, "s3"), null);
+});
+
+test("問題在等回答時，老師說別的指令，前台的回應又有回音：以前的同意照樣算", async () => {
+  const w = await agreedMail([...frontSays(5000, "要不要寄給小明？"), ...teacherSays(7500, ["把音量調小"]), ...frontSays(8400, "好的，我來處理。"), ...teacherSays(8700, ["好的，我來處理。"], { lateMs: 300 }), ...delegation(9000, "b")]);
+  assert.equal(w.buddy.say({ kind: "question", text: "要不要寄給小明？", about: 1, thing: "查天氣", member: "m9", read: 1 }).includes(TEXT.questionAsked), true);
+  await w.to(14_000);
+  assert.match(w.agent.prompts[1], /老師：把音量調小\n/);
+  assert.ok(!w.agent.prompts[1].includes(TEXT.maybeEcho));
+});
+
+test("回答被當成回音，馬上又說「下一頁」或「掛斷」：信不會寄出去，組長收到通知；換頁和掛斷沒有變慢", async () => {
+  for (const words of ["下一頁", "掛斷"]) {
+    const script = (echo: boolean) => [...(echo ? [...frontSays(5000, "要不要寄給小明？"), ...teacherSays(6700, ["不要寄給小明"]), ...delegation(8000, "echo")] : []), ...teacherSays(8600, [words]), ...delegation(9400, "own")];
+    /** When the 夥伴 did it. */
+    const doneAt = async (w: Words) => {
+      for (let ms = 8600; ms < 14_000; ms += 100) {
+        await w.to(ms);
+        if (words === "下一頁" ? w.f.slides.turns.length : w.calls.started[0].endCalls) return ms;
+      }
+      return Infinity;
+    };
+    const w = await agreedMail(script(true));
+    const plain = await agreedMail(script(false));
+    const at = await doneAt(w);
+    assert.ok(at < Infinity, words);
+    assert.equal(at, await doneAt(plain), words);
+    for (const one of [w, plain]) await one.to(14_000);
+    assert.equal(await sends(w, "s2"), TEXT.needsConsent(["send"]), words);
+    assert.equal(w.agent.prompts.filter((text) => text.includes(TEXT.maybeEcho)).length, 1, words);
+    // Without an echo, the same words change nothing.
+    assert.equal(await sends(plain, "s2"), null, words);
+    assert.equal(plain.agent.prompts.length, 1, words);
+  }
+});
+
+test("回答被當成回音：組長收到那一則以前，要同意的步驟先等，不會做；字比派工晚很多才到時，到了就取消並通知組長", async () => {
+  const early = await agreedMail(NO_AS_ECHO);
+  await early.to(9200);
+  const step = await wants(early, "s2", "m1", "mcp__gmail__send_message", {});
+  assert.equal(early.agent.prompts.length, 1);
+  assert.equal("answer" in step, false);
+  await early.to(11_000);
+  assert.equal(step.answer, TEXT.needsConsent(["send"]));
+
+  const late = await agreedMail([...frontSays(5000, "要不要寄給小明？"), ...teacherSays(6700, ["不要寄給小明"], { lateMs: 2500 }), ...delegation(7600, "echo")]);
+  await late.to(12_000);
+  assert.equal(late.agent.prompts[1], `前台：要不要寄給小明？\n${TEXT.messageAbout(2, "dispatch", false)}`);
+  assert.deepEqual(late.agent.prompts.slice(2), [TEXT.maybeEchoNotice]);
+  assert.equal(await sends(late, "s2"), TEXT.needsConsent(["send"]));
+});
+
+test("前台的回音以後，老師說平常的指令或「下一頁」，字比派工晚到：以前的同意照樣算", async () => {
+  for (const words of ["把音量調小", "下一頁"]) {
+    const w = await agreedMail([...frontSays(5000, "水果簡報打開了。"), ...teacherSays(5300, ["水果簡報打開了。"]), ...teacherSays(8500, [words], { lateMs: 900 }), ...delegation(9400, "b")]);
+    await w.to(9500);
+    const step = await wants(w, "s2", "m1", "mcp__gmail__send_message", {});
+    await w.to(14_000);
+    assert.equal(step.answer, null, words);
+    assert.ok(!w.agent.prompts.some((text) => text.includes(TEXT.maybeEcho)), words);
+  }
+});
+
 test("掛斷以後才要排隊的事：不說話，也不響；有空位時組長照樣知道可以派了", async () => {
   const w = await hungUp();
   startMember(w, "m2", "查天氣");
