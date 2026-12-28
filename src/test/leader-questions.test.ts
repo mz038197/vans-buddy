@@ -5,12 +5,13 @@ import assert from "node:assert/strict";
 import { TEXT } from "../core/text";
 import { LEAD_RULES, teamSession } from "../main/team-rules";
 import { delegation, frontSays, teacherSays } from "./fake-call";
-import { ask, atWork, DELETE, inCall, OPEN, permit, register, say, start } from "./fake-team";
+import { ask, atWork, DELETE, inCall, ONE_THING, OPEN, permit, register, say, start } from "./fake-team";
 
 const MAIL = [...teacherSays(500, ["把成績單寄給家長"]), ...delegation(2900, "a")];
 /** The 組長 gets it at about `startMs` + 3000. */
 const answer = (startMs: number, text: string) => [...teacherSays(startMs, [text]), ...delegation(startMs + 2000)];
-const question = (text: string, about = 1, thing = "寄成績單") => ({ kind: "question" as const, text, about, thing });
+/** `read`: the newest message that the 組長 read. */
+const question = (text: string, about = 1, read = about, thing = "寄成績單") => ({ kind: "question" as const, text, about, read, thing });
 
 // ---- only the words ----
 
@@ -20,10 +21,10 @@ test("問題先說是哪一件事，用組長給的名稱：同一則有兩件�
   assert.equal(w.agent.prompts.length, 1);
   assert.equal(w.buddy.say({ kind: "question", text: "要寄給 30 位家長嗎？", about: 1 }), TEXT.questionNeedsThing);
   assert.deepEqual(w.said().filter((s) => s.text), []);
-  assert.equal(w.buddy.say(question("要寄給 30 位家長嗎？", 1, "寄成績單")), TEXT.questionAsked);
+  assert.equal(w.buddy.say(question("要寄給 30 位家長嗎？", 1, 1, "寄成績單")), TEXT.questionAsked);
   assert.equal(w.said().at(-1)?.text, "問題：關於「寄成績單」：要寄給 30 位家長嗎？");
   await w.to(13_000);
-  w.buddy.say(question("哪裡的天氣？", 1, "查天氣"));
+  w.buddy.say(question("哪裡的天氣？", 1, 2, "查天氣"));
   assert.equal(w.said().at(-1)?.text, "問題：關於「查天氣」：哪裡的天氣？");
 });
 
@@ -44,7 +45,7 @@ test("老師回答以後，組長說了那件事，就可以問下一題；回�
   await w.to(5000);
   w.buddy.say(question("要寄給 30 位家長嗎？"));
   await w.to(10_000);
-  assert.equal(w.buddy.say(question("要寄還是不寄？")), TEXT.questionAsked);
+  assert.equal(w.buddy.say(question("要寄還是不寄？", 1, 2)), TEXT.questionAsked);
   await w.to(16_000);
   w.buddy.say({ kind: "done", text: "沒有寄出", about: 1 });
   assert.equal(w.buddy.say(question("要存成草稿嗎？", 3)), TEXT.questionAsked);
@@ -59,7 +60,7 @@ test("後半句晚到時，問題先不念，組長看完再決定；連續最�
   await w.to(6000);
   assert.equal(w.agent.prompts.length, 2);
   assert.deepEqual(w.said().filter((s) => s.text), []);
-  assert.equal(w.buddy.say(question("哪一個燈箱？")), TEXT.questionAsked);
+  assert.equal(w.buddy.say(question("哪一個燈箱？", 1, 2)), TEXT.questionAsked);
 
   const again = await inCall(LATE);
   await again.to(4800);
@@ -71,7 +72,28 @@ test("新的話已經送出、組長還在忙前一則時，問題也先不念",
   const w = await inCall([...MAIL, ...answer(6000, "不對，先不要寄")]);
   w.agent.prompt = () => new Promise(() => {});
   await w.to(10_000);
-  assert.equal(w.buddy.say(question("要寄給 30 位家長嗎？")), TEXT.questionHeld);
+  assert.equal(w.buddy.say(question("要寄給 30 位家長嗎？")), TEXT.questionUnread(2));
+});
+
+test("組員做完而開始的那一輪裡，老師又說了話：組長還沒看到那一則時，問題不念", async (t) => {
+  const w = await atWork(t, {
+    prompts: [[[start("m1", [{ tool: OPEN }])]]],
+    ends: [[[{ tool: "ToolSearch", ms: 500 }], [ask("打開講義", "哪一份講義？")]]],
+  }, [...ONE_THING, ...answer(9000, "第二份講義")]);
+  await w.until(() => w.ran().includes("ToolSearch"));
+  await w.pass(6000);
+  await w.until(() => w.told().length > 0);
+  assert.deepEqual(w.told(), [TEXT.questionUnread(2)]);
+  assert.ok(!w.said().some((s) => s.text.startsWith("問題：")));
+});
+
+test("組長填錯看過的編號，或沒有填：最多擋 2 次，之後會念", async () => {
+  for (const read of [1, 9, undefined]) {
+    const w = await inCall([...MAIL, ...answer(6000, "寄給全班")]);
+    await w.to(10_000);
+    const answers = [1, 2, 3].map(() => w.buddy.say({ ...question("要寄給 30 位家長嗎？"), read }));
+    assert.deepEqual(answers, [TEXT.questionUnread(2), TEXT.questionUnread(2), TEXT.questionAsked]);
+  }
 });
 
 test("老師回去對學生講課：那些話不會送給組長，所以問題照念", async () => {
@@ -146,7 +168,7 @@ test("權限請求送給組長；老師在問題以後沒有說話時，組長�
   assert.deepEqual(r, { result: "yes" });
   assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionGone(1));
   // The question is over too.
-  assert.equal(w.buddy.say(question("要寄嗎？", 1)), TEXT.questionAsked);
+  assert.equal(w.buddy.say(question("要寄嗎？", 1, 2)), TEXT.questionAsked);
 });
 
 test("老師回答的是請求以前的問題時，組長不能用它允許；不同意隨時都可以", async () => {
@@ -235,6 +257,8 @@ test("組長的說明：什麼不算回答，不同意或沒有回答時告訴�
     "問題念完以前說的話，和對學生說的「好」，不算回答",
     "老師不同意，或 10 分鐘沒有回答時，不登記，也不做。用 say（done）告訴老師沒有做",
     "同一個反問只問一次",
+    "read 填你看過的最新一則的編號",
+    "夥伴通知沒有編號",
     "thing 用幾個字說是哪一件事",
     "不能代替老師回答",
     "answer_permission",

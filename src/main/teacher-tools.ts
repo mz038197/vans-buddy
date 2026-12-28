@@ -81,6 +81,7 @@ export function sayTool(buddy: () => { say(words: LeadSays): string }): BuddyToo
       text: z.string().trim().min(1).describe("One short sentence, for example 「正在打開講義」"),
       about: z.number().int().describe("The number N of the message (第 N 則) in which the teacher asked for this thing"),
       thing: z.string().trim().optional().describe("Only for a question, and a question must have it: a short name for the thing that it is about, for example 「寄成績單」. The teacher hears it before the question"),
+      read: z.number().int().optional().describe("Only for a question, and a question must have it: the number N of the newest message (第 N 則) that you read. A 夥伴通知 has no number and does not count"),
       kind: z.enum(SAY_KINDS).describe("start = the work starts, question = ask the teacher, done = the work is done or cannot be done, other = anything else"),
     },
     run: (words) => buddy().say(words),

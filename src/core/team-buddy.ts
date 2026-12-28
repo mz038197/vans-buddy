@@ -17,8 +17,9 @@ export const SAY_KINDS = ["start", "question", "done", "other"] as const;
 /**
  * One sentence of the 組長 for the teacher. `about`: the number of the message in which the teacher asked for this thing.
  * `thing`: a short name for it. A question must have it, because one message can have two things.
+ * `read`: the number of the newest message that the 組長 read. For a question.
  */
-export interface LeadSays { text: string; about: number; kind: (typeof SAY_KINDS)[number]; thing?: string }
+export interface LeadSays { text: string; about: number; kind: (typeof SAY_KINDS)[number]; thing?: string; read?: number }
 
 const ANSWER_PERMISSION = "mcp__vans__answer_permission";
 /** The only tools of the 組長: it does not work on the computer itself. */
@@ -61,14 +62,12 @@ export class TeamBuddy {
   private starting = false;
   private readonly questions: TeamQuestions<Talk>;
   private holds = 0;
-  /** The prompts that Claude Code did not end yet, oldest first. It does one at a time. `news`: with new words of the teacher. */
-  private readonly prompts = new Set<{ news: boolean }>();
   private ready: Promise<void> = Promise.resolve();
   readonly toolGate: ToolGate;
 
   constructor(private readonly ports: TeamPorts) {
     this.questions = new TeamQuestions(ports.clock, (text) => {
-      this.prompt(text, false).catch((err) => ports.log?.(`the 組長 did not get a notice: ${reasonOf(err)}`));
+      this.prompt(text).catch((err) => ports.log?.(`the 組長 did not get a notice: ${reasonOf(err)}`));
     });
     // The 組員 work on after the turn of the 組長, so the gate never hears of the end of a turn here.
     this.toolGate = new ToolGate(ports.clock, {
@@ -110,7 +109,7 @@ export class TeamBuddy {
   }
 
   /** The 組長 speaks to the teacher. Only these words go to the 前台. Returns what the 組長 must know. */
-  say({ text, about, kind, thing }: LeadSays): string {
+  say({ text, about, kind, thing, read }: LeadSays): string {
     const message = this.sent[about - 1];
     if (!message) return TEXT.noSuchMessage(about, this.sent.length);
     if (kind !== "question") this.questions.goesOn(about);
@@ -128,10 +127,11 @@ export class TeamBuddy {
       if (!thing) return TEXT.questionNeedsThing;
       const wait = this.questions.refuse(talk, about);
       if (wait !== null) return wait;
-      const unread = talk.connected.messages.waiting || [...this.prompts].slice(1).some((prompt) => prompt.news);
-      if (unread && this.holds < MAX_HOLDS) {
+      const newest = this.sent.length;
+      const unread = talk.connected.messages.waiting ? TEXT.questionHeld : read !== newest ? TEXT.questionUnread(newest) : null;
+      if (unread !== null && this.holds < MAX_HOLDS) {
         this.holds++;
-        return TEXT.questionHeld;
+        return unread;
       }
       this.holds = 0;
       this.questions.asked(talk, about, text, now);
@@ -196,7 +196,7 @@ export class TeamBuddy {
     const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), about].join("\n");
     let answer = "";
     try {
-      await this.prompt(text, teacher !== undefined);
+      await this.prompt(text);
     } catch (err) {
       answer = forFront.failure(reasonOf(err));
     }
@@ -206,15 +206,9 @@ export class TeamBuddy {
     talk.call.say(answer, delegation);
   }
 
-  private async prompt(text: string, news: boolean) {
-    const prompt = { news };
-    this.prompts.add(prompt);
-    try {
-      await this.ready;
-      await this.ports.agent.prompt(text, { onStep: () => {}, onNarration: () => {} }, DEFAULT_LANGUAGE);
-    } finally {
-      this.prompts.delete(prompt);
-    }
+  private async prompt(text: string) {
+    await this.ready;
+    await this.ports.agent.prompt(text, { onStep: () => {}, onNarration: () => {} }, DEFAULT_LANGUAGE);
   }
 
   /** The rules for the steps of the 組長 and of the 組員 that the gate alone does not know. */

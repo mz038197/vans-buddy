@@ -90,6 +90,9 @@ export const TEXT = {
   questionAsked: "已經交給前台念。老師說話以後，你會收到新的訊息，所以這一輪先結束。",
   questionNeedsThing: "沒有念：問題要填 thing，用幾個字說是哪一件事，例如「寄成績單」。填好再說一次。",
   questionHeld: "沒有念：老師又說了新的話，你還沒看到。這一輪先結束，新的話馬上會給你。看完再決定還要不要問。",
+  /** `newest`: the number of the newest message. A wrong `read` gives this too, and then no new message comes. */
+  questionUnread: (newest: number) =>
+    `沒有念：最新的是第 ${newest} 則，和你填的 read 不一樣。還沒看到它時，這一輪先結束，它馬上會給你。看完再決定還要不要問。已經看過時，把 read 改成 ${newest} 再說一次。`,
   /** `about`: the number of the message that the open question belongs to. */
   questionWaits: (question: string, about: number) =>
     `沒有念：「${question}」還在等老師回答，一次只問一個。不要重問。老師已經回答時，先把第 ${about} 則的事說完或做下去，再問別的。`,

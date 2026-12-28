@@ -15,8 +15,8 @@ import { delegation, FakeCalls, teacherSays, type TimedEvent } from "./fake-call
 import { FakeAgent, FakeClock, flush } from "./fakes";
 
 export const say = (kind: string, text: string, about = 1): FakeStep => ({ tool: "mcp__vans__say", input: { kind, text, about } });
-/** A question of the 組長. `thing`: its name for what the question is about. */
-export const ask = (thing: string, text: string, about = 1): FakeStep => ({ tool: "mcp__vans__say", input: { kind: "question", text, about, thing } });
+/** A question of the 組長. `thing`: its name for what the question is about. `read`: the newest message that it read. */
+export const ask = (thing: string, text: string, about = 1, read = about): FakeStep => ({ tool: "mcp__vans__say", input: { kind: "question", text, about, thing, read } });
 export const register = (member: string, ...actions: string[]): FakeStep => ({ tool: "mcp__vans__register_consent", input: { member, actions } });
 export const permit = (request: number, agree: boolean): FakeStep => ({ tool: "mcp__vans__answer_permission", input: { request, agree } });
 export const start = (member: string, ...inside: FakeStep[][]): FakeStep => ({ tool: "Agent", member, inside });
