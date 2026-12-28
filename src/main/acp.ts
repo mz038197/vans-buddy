@@ -15,8 +15,8 @@ export type McpServer =
 /** One choice in a session/request_permission. */
 export interface PermissionOption { optionId: string; name: string; kind: PermissionOptionKind }
 export interface PermissionRequest { sessionId: string; toolCall: { toolCallId: string; title?: string; _meta?: { claudeCode?: { toolName?: string } } }; options: PermissionOption[] }
-/** The optionId to select, or null to answer "cancelled". */
-export type PermissionHandler = (req: PermissionRequest) => Promise<string | null>;
+/** The optionId to select, or null to answer "cancelled". `signal`: aborts when nobody waits for the answer any more. */
+export type PermissionHandler = (req: PermissionRequest, signal: AbortSignal) => Promise<string | null>;
 
 export interface AcpAgentOptions {
   /** The program to run, for example node (or Electron with ELECTRON_RUN_AS_NODE=1). */
@@ -36,14 +36,40 @@ export interface AcpAgentOptions {
   onPermission?: PermissionHandler;
   /** Called with the id of each new session (a new 對話): at start() and at newConversation(). */
   onSession?: (sessionId: string) => void;
-  /** Claude Code sent a tool call. `by`: the tool call of the subagent that did it. Maybe the tool never runs. */
+  /**
+   * A 組員 starts to work (`working` true), or its work is over. `member`: its agentId, which is also its `agent_id` in the hooks.
+   * `stopped`: its work is over because somebody stopped it.
+   * With this, the turn of the 組長 ends while its 組員 still work, and their steps and those of the 組長 are reported at any time (ADR 0012).
+   */
+  onMember?: (member: string, working: boolean, stopped: boolean) => void;
+  /** A 組員 takes a step. `title`: the same as in AgentProgress.onStep. Only with onMember. */
+  onMemberStep?: (member: string, title: string) => void;
+  /** Rules that go after the system prompt of Claude Code. Its subagents do not get them. */
+  instructions?: string;
+  /** Claude Code sent a tool call. `by`: the tool call of the subagent that did it, or with onMember the 組員. Maybe the tool never runs. */
   onToolCall?: (id: string, by?: string) => void;
   /** A tool call is over. `ok` false: it failed, or it did not run. */
   onToolEnd?: (id: string, ok: boolean) => void;
+  /**
+   * Claude Code ended by itself after start(), with the adapter or alone, so its session is gone. It comes before the open prompt() rejects
+   * and before a 組員 is over by that. start() starts it again. When it ended alone and nothing was open, only the next prompt() shows it.
+   */
+  onExit?: () => void;
 }
 
 /** JSON-RPC error code of ACP authRequired. */
 const AUTH_REQUIRED = -32000;
+/** JSON-RPC error code of the adapter for a session that it does not have. */
+const SESSION_NOT_FOUND = -32002;
+/** What the adapter (0.113.0) says when Claude Code ended during a prompt, and when it ended before the prompt. */
+const CLAUDE_CODE_DIED = "process exited unexpectedly";
+const SESSION_ENDED = "session has ended";
+/** An error that the adapter answered. */
+class AdapterError extends Error {
+  constructor(readonly code: number, message: string) {
+    super(message);
+  }
+}
 /** Tool calls that are not real steps of a 指令. */
 const HIDDEN_TOOLS = new Set(["ToolSearch"]);
 
@@ -62,8 +88,8 @@ export function lastLineIn(text: string, language: BuddyLanguage): string {
   return inLanguage.at(-1) ?? "";
 }
 
-/** One running prompt. `steps`: the title of each step by its toolCallId. `text`: what the model wrote since the last tool call. `language`: the 夥伴語言 of the 指令. */
-interface Turn { text: string; progress: AgentProgress; language: BuddyLanguage; steps: Map<string, string> }
+/** One running prompt. `text`: what the model wrote since the last tool call. `language`: the 夥伴語言 of the 指令. */
+interface Turn { text: string; progress: AgentProgress; language: BuddyLanguage }
 
 export class AcpAgent implements AgentPort {
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -71,22 +97,24 @@ export class AcpAgent implements AgentPort {
   private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
   private turn: Turn | null = null;
   private exitError: Error | null = null;
-  /** session/request_permission ids that wait for an answer. */
-  private readonly openPermissions = new Set<number>();
+  /** The 組員 of this session. Only with onMember. */
+  private readonly members = new Set<string>();
+  /** session/request_permission ids that wait for an answer, with the session that asked. An abort tells the handler that nobody waits any more. */
+  private readonly openPermissions = new Map<number, { sessionId: string; abort: AbortController }>();
   /** The id of the current 對話 (ACP session), or null before start(). */
   sessionId: string | null = null;
 
   constructor(private readonly opts: AcpAgentOptions) {}
 
-  /** Start the adapter and open a new session. Each start of the 夥伴 is a new 對話. */
+  /** Start the adapter, when it does not run, and open a new session. Each start of the 夥伴 is a new 對話. */
   async start(): Promise<void> {
     if (!this.child) this.spawnAdapter();
     await this.request("initialize", {
       protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, ...(this.opts.onMember && { subagents: {} }) },
       clientInfo: { name: "vans-buddy", version: "0.1.0" },
     });
-    await this.newSession();
+    await this.newConversation();
   }
 
   /** 開新對話: open a new session, then close the old one so its query ends. */
@@ -101,9 +129,10 @@ export class AcpAgent implements AgentPort {
     const result = await this.request("session/new", {
       cwd: this.opts.cwd,
       mcpServers: this.opts.mcpServers?.() ?? [],
-      _meta: { claudeCode: { options: { settingSources: ["project", "local"], ...this.opts.claudeOptions?.() } } },
+      _meta: { ...(this.opts.instructions && { systemPrompt: { append: this.opts.instructions } }), claudeCode: { options: { settingSources: ["project", "local"], ...this.opts.claudeOptions?.() } } },
     });
     this.sessionId = result.sessionId as string;
+    this.members.clear();
     this.opts.onSession?.(this.sessionId);
     await this.request("session/set_mode", { sessionId: this.sessionId, modeId: "bypassPermissions" });
   }
@@ -114,17 +143,38 @@ export class AcpAgent implements AgentPort {
    * Resolves with the result: the last line in that language after the last tool call, or "" when there is none.
    */
   async prompt(text: string, progress: AgentProgress, language: BuddyLanguage = DEFAULT_LANGUAGE): Promise<string> {
-    if (!this.sessionId) throw new Error(TEXT.claudeCodeNotReady);
-    const turn: Turn = { text: "", progress, language, steps: new Map() };
+    const { sessionId } = this;
+    if (!sessionId) throw new Error(TEXT.claudeCodeNotReady);
+    const turn: Turn = { text: "", progress, language };
     this.turn = turn;
     try {
       const note = this.opts.promptContext?.(text, language);
       const prompt = [{ type: "text", text }, ...(note ? [{ type: "text", text: note }] : [])];
-      await this.request("session/prompt", { sessionId: this.sessionId, prompt });
+      await this.request("session/prompt", { sessionId, prompt }).catch((err) => this.promptFailed(sessionId, err, progress));
       return lastLineIn(turn.text, language);
     } finally {
       if (this.turn === turn) this.turn = null;
     }
+  }
+
+  /** Maybe Claude Code is gone and the adapter, another process, works on. Without onExit (the old version), it is an error as any other. */
+  private promptFailed(sessionId: string, err: Error, progress: AgentProgress): never {
+    if (!this.opts.onExit || !(err instanceof AdapterError)) throw err;
+    const notSent = err.code === SESSION_NOT_FOUND || err.message.includes(SESSION_ENDED);
+    if (notSent) progress.onNotSent?.();
+    if (notSent || err.message.includes(CLAUDE_CODE_DIED)) this.sessionLost(sessionId);
+    throw notSent ? new Error(TEXT.claudeCodeNotRunning) : err;
+  }
+
+  /** The adapter still runs, but Claude Code of this session is gone. */
+  private sessionLost(sessionId: string) {
+    if (this.sessionId !== sessionId) return;
+    this.sessionId = null;
+    this.members.clear();
+    this.opts.onExit?.();
+    for (const id of [...this.openPermissions.keys()]) this.answerPermission(id, null);
+    // In case that something of it is still there.
+    void this.request("session/close", { sessionId }).catch(() => {});
   }
 
   /**
@@ -133,7 +183,13 @@ export class AcpAgent implements AgentPort {
    */
   cancel(): void {
     if (this.sessionId) this.notify("session/cancel", { sessionId: this.sessionId });
-    for (const id of this.openPermissions) this.answerPermission(id, null);
+    for (const id of this.openPermissions.keys()) this.withdrawPermission(id);
+  }
+
+  /** Stop the work of one 組員. The 組長 and the others go on. Only with onMember, which then tells the end of the work. */
+  stopMember(member: string): void {
+    this.notify("session/cancel", { sessionId: member });
+    for (const [id, { sessionId }] of this.openPermissions) if (sessionId === member) this.withdrawPermission(id);
   }
 
   /** End the adapter. Closing stdin makes it exit. */
@@ -151,13 +207,19 @@ export class AcpAgent implements AgentPort {
     const child = spawn(this.opts.command, this.opts.args, { env, stdio: "pipe", windowsHide: true });
     this.child = child;
     this.exitError = null;
-    createInterface({ input: child.stdout }).on("line", (line) => this.onLine(line));
+    let over = false;
+    // Its last lines can come after its exit, and then they belong to no session.
+    createInterface({ input: child.stdout }).on("line", (line) => over || this.onLine(line));
     child.stdin.on("error", () => {}); // A write after exit: the exit handler reports it.
     child.stderr.resume(); // Logs only. Do not show them: they can hold account details.
     const fail = (err: Error) => {
+      over = true;
+      const lost = this.child === child && this.sessionId !== null;
       if (this.child === child) this.child = null;
       this.sessionId = null;
       this.exitError = err;
+      this.openPermissions.clear(); // Nobody reads the answers, and the next process has its own ids.
+      if (lost) this.opts.onExit?.();
       for (const p of this.pending.values()) p.reject(err);
       this.pending.clear();
     };
@@ -174,6 +236,7 @@ export class AcpAgent implements AgentPort {
     }
     if (msg.method === undefined) return this.onResponse(msg);
     if (msg.method === "session/update") return this.onUpdate(msg.params);
+    if (msg.method === "$/cancel_request") return this.withdrawPermission(msg.params?.requestId);
     if (msg.method === "session/request_permission" && msg.id !== undefined) return void this.onPermission(msg.id, msg.params);
     if (msg.id !== undefined) this.write({ id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } });
   }
@@ -184,47 +247,67 @@ export class AcpAgent implements AgentPort {
     this.pending.delete(msg.id);
     if (!msg.error) return p.resolve(msg.result);
     if (msg.error.code === AUTH_REQUIRED) p.reject(new Error(TEXT.notLoggedIn));
-    else p.reject(new Error(msg.error.message));
+    else p.reject(new AdapterError(msg.error.code, msg.error.message));
   }
 
   private onUpdate(params: { sessionId: string; update: any }) {
-    const turn = this.turn;
-    if (!turn || params.sessionId !== this.sessionId) return;
+    const { turn } = this;
     const u = params.update;
+    const own = params.sessionId === this.sessionId;
+    if (own && this.opts.onMember && u.sessionUpdate === "subagent_update" && u.state) {
+      // The adapter gives no reason only when Claude Code is gone: its work is not done, so do not report it as over.
+      if (this.opts.onExit && u.state.state === "idle" && u.state.stopReason === undefined) return this.sessionLost(params.sessionId);
+      this.members.add(u.sessionId);
+      // "unknown": nobody can see it any more. "requires_action" is still at work.
+      this.opts.onMember(u.sessionId, u.state.state !== "idle" && u.state.state !== "unknown", u.state.stopReason === "cancelled");
+    }
+    if (this.members.has(params.sessionId)) {
+      const toolName: string = u._meta?.claudeCode?.toolName ?? u.title ?? "";
+      if (u.sessionUpdate === "tool_call" && u.status === "pending" && !HIDDEN_TOOLS.has(toolName)) this.opts.onMemberStep?.(params.sessionId, String(u.title ?? toolName));
+      return this.reportTool(u, params.sessionId);
+    }
+    if (!own) return;
+    if (turn || this.opts.onMember) this.reportTool(u, u._meta?.claudeCode?.parentToolUseId);
+    if (!turn) return;
     if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") turn.text += u.content.text;
-    // The adapter also makes tool calls of its own, for example for a compaction. Those never are "pending".
-    if (u.sessionUpdate === "tool_call" && u.status === "pending") this.opts.onToolCall?.(u.toolCallId, u._meta?.claudeCode?.parentToolUseId);
-    if (u.sessionUpdate === "tool_call_update" && (u.status === "completed" || u.status === "failed")) this.opts.onToolEnd?.(u.toolCallId, u.status === "completed");
     if (u.sessionUpdate === "tool_call") {
       const narration = lastLineIn(turn.text, turn.language);
       turn.text = "";
       if (narration) turn.progress.onNarration(narration);
       const toolName: string = u._meta?.claudeCode?.toolName ?? u.title ?? "";
       if (!HIDDEN_TOOLS.has(toolName)) {
-        const title = String(u.title ?? toolName);
-        turn.steps.set(u.toolCallId, title);
-        turn.progress.onStep({ title });
+        turn.progress.onStep({ title: String(u.title ?? toolName) });
       }
-    }
-    if (u.sessionUpdate === "tool_call_update" && u.status === "failed") {
-      const title = turn.steps.get(u.toolCallId);
-      if (title !== undefined) turn.progress.onStepFailed?.({ title });
     }
   }
 
+  private reportTool(u: any, by?: string) {
+    // The adapter also makes tool calls of its own, for example for a compaction. Those never are "pending".
+    if (u.sessionUpdate === "tool_call" && u.status === "pending") this.opts.onToolCall?.(u.toolCallId, by);
+    if (u.sessionUpdate === "tool_call_update" && (u.status === "completed" || u.status === "failed")) this.opts.onToolEnd?.(u.toolCallId, u.status === "completed");
+  }
+
   private async onPermission(id: number, req: PermissionRequest) {
-    this.openPermissions.add(id);
+    const abort = new AbortController();
+    this.openPermissions.set(id, { sessionId: req.sessionId, abort });
     const handler = this.opts.onPermission ?? allowOnce;
     let optionId: string | null;
     try {
-      optionId = await handler(req);
+      optionId = await handler(req, abort.signal);
     } catch {
       optionId = null;
     }
     this.answerPermission(id, optionId);
   }
 
-  /** Answer one permission request once. A request that cancel() already answered gets nothing more. */
+  /** Claude Code does not wait for this answer any more. */
+  private withdrawPermission(id: number) {
+    const open = this.openPermissions.get(id);
+    this.answerPermission(id, null);
+    open?.abort.abort();
+  }
+
+  /** Answer one permission request once. A request that withdrawPermission() already answered gets nothing more. */
   private answerPermission(id: number, optionId: string | null) {
     if (!this.openPermissions.delete(id)) return;
     this.write({ id, result: { outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" } } });

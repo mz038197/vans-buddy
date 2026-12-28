@@ -1,7 +1,7 @@
 // The 假通話: a test writes events with times, and the fake clock sends them.
 // The shapes and the times come from the real 通話 of VC-329 (its comment 「給正式版用的經驗」). The sentences are made up.
 // A clean 假通話 hid two bugs there, so start from MESSY or from the builders below, not from one tidy event.
-import type { Call, CallBuddyPorts, CallEvent, CallPort, CallSetup, Clock, Dispatch, DispatchReader, DispatchWords, PageTurn, Slides, Speaker } from "../core/ports";
+import type { Call, CallBuddyPorts, CallEvent, CallPort, CallSetup, Clock, PageTurn, Slides, Speaker } from "../core/ports";
 import { makeFakes } from "./fakes";
 
 /** How the next 通話 goes. */
@@ -18,10 +18,10 @@ export interface TimedEvent { at: number; event: CallEvent }
 export function makeCallFakes({ call = {}, ...opts }: Parameters<typeof makeFakes>[0] & { call?: CallPlan } = {}) {
   const f = makeFakes(opts);
   const calls = new FakeCalls(f.clock, call);
-  const reader = new FakeDispatchReader();
   const slides = new FakeSlides();
-  const ports: CallBuddyPorts = { ...f.ports, call: calls, dispatchReader: reader, slides };
-  return { ...f, ports, calls, reader, slides };
+  const agent = Object.assign(f.agent, { stopMember: () => {} });
+  const ports: CallBuddyPorts = { ...f.ports, agent, call: calls, slides };
+  return { ...f, ports, calls, slides };
 }
 
 /** A slide show runs and each step works, unless the test gives another answer. */
@@ -32,17 +32,6 @@ export class FakeSlides implements Slides {
   turn(to: PageTurn): Promise<boolean> {
     this.turns.push(to);
     return this.answer();
-  }
-}
-
-/** The small model of the router. It makes a new 指令 of the words as they are, unless the test gives another answer. */
-export class FakeDispatchReader implements DispatchReader {
-  /** What the 夥伴 gave it, oldest first. */
-  readonly got: DispatchWords[] = [];
-  answer: (said: DispatchWords) => Promise<Dispatch> = async ({ words }) => ({ kind: "command", text: words });
-  read(said: DispatchWords): Promise<Dispatch> {
-    this.got.push(said);
-    return this.answer(said);
   }
 }
 

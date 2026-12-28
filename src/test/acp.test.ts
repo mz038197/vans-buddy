@@ -6,19 +6,21 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { AcpAgent, lastLineIn, type AcpAgentOptions } from "../main/acp";
 import type { AgentProgress } from "../core/ports";
+import type { FakeStep, LeadScript } from "./fake-acp-agent";
 
 /** Progress that a test does not look at. */
 const ignore: AgentProgress = { onStep: () => {}, onNarration: () => {} };
 
 const FAKE = path.join(__dirname, "fake-acp-agent.js");
 
-function makeAgent(mode = "ok", extra: Partial<AcpAgentOptions> = {}) {
+/** `lead`: the fake agent is a 組長 that does this. */
+function makeAgent(mode = "ok", extra: Partial<AcpAgentOptions> = {}, lead?: LeadScript) {
   const dir = mkdtempSync(path.join(tmpdir(), "acp-test-"));
   const log = path.join(dir, "sent.jsonl");
   const agent = new AcpAgent({
     command: process.execPath,
     args: [FAKE],
-    env: { ...process.env, FAKE_ACP_MODE: mode, FAKE_ACP_LOG: log, VCR_API_KEY: "must-not-leak" },
+    env: { ...process.env, FAKE_ACP_MODE: mode, FAKE_ACP_LOG: log, VCR_API_KEY: "must-not-leak", ...(lead && { FAKE_ACP_LEAD: JSON.stringify(lead) }) },
     cwd: dir,
     ...extra,
   });
@@ -237,4 +239,112 @@ test("English 的指令進行中 adapter 結束時，錯誤仍是繁體中文", 
   t.after(() => agent.close());
   await agent.start();
   await assert.rejects(agent.prompt("exit now (結束程序)", ignore, "en"), /Claude Code 已結束（代碼 4）/);
+});
+
+/** The 組長 starts a background 組員, which does `inside`. */
+const oneMember = (inside: FakeStep[][]): LeadScript => ({ prompts: [[[{ tool: "Agent", member: "m1", inside }]]] });
+/** Real time, for the process of the fake agent. */
+const until = async (done: () => boolean) => {
+  for (let i = 0; !done(); i++) {
+    assert.ok(i < 500, "it took too long");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+};
+
+test("onMember：組長那一輪先結束，組員之後做的步驟照樣回報，並說是哪個組員；組員開始和做完都通知", async (t) => {
+  const seen: string[] = [];
+  const { agent, sent } = makeAgent("ok", {
+    onMember: (id, working) => seen.push(`${id} ${working ? "開始" : "做完"}`),
+    onToolCall: (_id, by) => seen.push(`步驟 ${by}`),
+    onToolEnd: (_id, ok) => seen.push(`步驟結束 ${ok}`),
+  }, oneMember([[{ tool: "Read", ms: 100 }], [{ tool: "Bash" }]]));
+  t.after(() => agent.close());
+  await agent.start();
+  await agent.prompt("打開講義", ignore);
+  assert.ok(!seen.includes("m1 做完"), "組長那一輪結束時，組員還在做");
+  await until(() => seen.includes("m1 做完"));
+  assert.deepEqual(seen.filter((s) => s !== "步驟結束 true"), ["m1 開始", "步驟 m1", "步驟 m1", "m1 做完"]);
+  assert.equal(seen.filter((s) => s === "步驟結束 true").length, 2);
+  assert.deepEqual(sent().find((m) => m.method === "initialize")?.params.clientCapabilities.subagents, {});
+});
+
+test("onMember：組長在沒有 prompt 時做的步驟也回報；組長寫的文字不變成旁白", async (t) => {
+  const calls: (string | undefined)[] = [];
+  const narrations: string[] = [];
+  const script: LeadScript = { ...oneMember([[{ tool: "Read" }]]), ends: [[[{ tool: "TaskStop", writes: "做完了，我想一下。" }]]] };
+  const { agent } = makeAgent("ok", {
+    onMember: () => {},
+    onToolCall: (_id, by) => calls.push(by),
+  }, script);
+  t.after(() => agent.close());
+  await agent.start();
+  await agent.prompt("打開講義", { ...ignore, onNarration: (text) => narrations.push(text) });
+  await until(() => calls.length === 2);
+  assert.deepEqual(calls, ["m1", undefined]);
+  assert.deepEqual(narrations, []);
+});
+
+test("沒有 onMember 時（現在的新版和舊版），不宣告 subagents，prompt 等組員做完才結束", async (t) => {
+  const ended: boolean[] = [];
+  const { agent, sent } = makeAgent("ok", { onToolEnd: (_id, ok) => ended.push(ok) }, oneMember([[{ tool: "Read", ms: 50 }]]));
+  t.after(() => agent.close());
+  await agent.start();
+  await agent.prompt("打開講義", ignore);
+  assert.equal("subagents" in sent().find((m) => m.method === "initialize").params.clientCapabilities, false);
+  assert.deepEqual(ended, [true, true]);
+});
+
+test("instructions 接在 Claude Code 原來的 system prompt 後面", async (t) => {
+  const { agent, sent } = makeAgent("ok", { instructions: "你是組長。" });
+  t.after(() => agent.close());
+  await agent.start();
+  assert.deepEqual(sent().find((m) => m.method === "session/new").params._meta.systemPrompt, { append: "你是組長。" });
+});
+
+test("只有 Claude Code 不見了、連線程式還在：組員變成 idle 以前通知一次；再 start() 有新的 session，用同一個連線程式", async (t) => {
+  const seen: string[] = [];
+  const { agent, sent } = makeAgent("ok", { onExit: () => void seen.push("不見了"), onMember: (id, working) => void seen.push(`${id} ${working}`) }, oneMember([[{ tool: "Bash", ms: 100 }], [{ tool: "Bash", how: "gone" }]]));
+  t.after(() => agent.close());
+  await agent.start();
+  const first = agent.sessionId;
+  await agent.prompt("你好", ignore);
+  await until(() => seen.includes("不見了"));
+  await agent.start();
+  assert.notEqual(agent.sessionId, first);
+  await agent.prompt("你好", ignore);
+  assert.deepEqual(seen, ["m1 true", "不見了"]);
+  assert.equal(sent().filter((m) => m.fakeAgentStarted).length, 1);
+});
+
+test("只有 Claude Code 不見了：開著的話失敗；之後的話說沒有送到。兩種都先通知", async (t) => {
+  for (const [ms, notSent] of [[0, false], [50, true]] as const) {
+    const seen: string[] = [];
+    const { agent } = makeAgent("ok", { onExit: () => void seen.push("不見了") }, { prompts: [[[{ tool: "ToolSearch", how: "gone", ms }, ...(ms ? [] : [{ tool: "ToolSearch", ms: 5000 }])]]] });
+    t.after(() => agent.close());
+    await agent.start();
+    const prompt = () => agent.prompt("你好", { ...ignore, onNotSent: () => void seen.push("沒有送到") });
+    if (notSent) {
+      await prompt();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.deepEqual(seen, []);
+    }
+    await assert.rejects(prompt(), notSent ? /Claude Code 沒有在執行/ : /exited unexpectedly/);
+    assert.deepEqual(seen, notSent ? ["沒有送到", "不見了"] : ["不見了"]);
+  }
+});
+
+test("Claude Code 自己結束時通知一次，再 start() 就有新的 session；夥伴自己關掉時不通知", async (t) => {
+  let exits = 0;
+  const { agent } = makeAgent("ok", { onExit: () => void exits++ });
+  t.after(() => agent.close());
+  await agent.start();
+  const first = agent.sessionId;
+  await assert.rejects(agent.prompt("結束程序", ignore), /Claude Code 已結束（代碼 4）/);
+  assert.equal(exits, 1);
+  await agent.start();
+  assert.notEqual(agent.sessionId, first);
+  assert.match(await agent.prompt("你好", ignore), /你說「你好」/);
+  agent.close();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(exits, 1);
 });

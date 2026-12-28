@@ -135,3 +135,16 @@ test("顯示夥伴分頁：找不到分頁時，回傳簡短原因，不把 Chro
   await assert.rejects(showBuddyTab(d.command)("法國鬥牛犬"), { message: REASON.noBuddyTab("法國鬥牛犬") });
   assert.equal(d.focused(), null);
 });
+
+test("顯示夥伴分頁：找到分頁以後組員被停掉時，不切換分頁，也不把 Chrome 拉到前面", async () => {
+  const d = fakeChrome([{ id: "w-1", tabs: ["Gmail", inGroup("法國鬥牛犬", LIVE)] }]);
+  const stop = new AbortController();
+  const command: DesktopCommand = async (args) => {
+    const result = await d.command(args);
+    if (args[0] === "find") stop.abort();
+    return result;
+  };
+  const tool = buddyTabTools(command, new FakeClock(), () => SESSION).find((t) => t.name === "show_buddy_tab")!;
+  await assert.rejects(async () => tool.run({ title: "法國鬥牛犬" }, { signal: new AbortController().signal, stopped: stop.signal }));
+  assert.ok(!d.log.some((c) => c.includes("click") || c.includes("focus-window")), JSON.stringify(d.log));
+});

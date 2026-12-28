@@ -36,8 +36,8 @@ export interface AgentStep { title: string }
 export interface AgentProgress {
   onStep(step: AgentStep): void;
   onNarration(text: string): void;
-  /** A step that onStep reported did not work. Only the 新版 listens to it. */
-  onStepFailed?(step: AgentStep): void;
+  /** Claude Code did not get the text, because it had ended before. It comes before the prompt() rejects. Only in the 新版. */
+  onNotSent?(): void;
 }
 /** The connection to Claude Code (the agent connection). One 對話 lives inside it. */
 export interface AgentPort {
@@ -87,8 +87,8 @@ export interface BuddyPorts {
    */
   translator: { translate(text: string, language: BuddyLanguage): Promise<string> };
   /**
-   * Reads the teacher's answer to a 確認點 of the 夥伴's own (a permission request, 換指令), where no Claude Code reads it.
-   * Resolves with 同意, 不同意 or unclear. Rejects when it fails or takes too long: the 夥伴 then uses its word list.
+   * Only the 舊版 uses it: it reads the teacher's answer to a 確認點 of the 夥伴's own (a permission request, 換指令).
+   * Resolves with 同意, 不同意 or unclear. Rejects when it fails or takes too long: the 夥伴核心 then uses its word list.
    */
   answerJudge: { judge(question: string, answer: string): Promise<Verdict> };
   windows: { list(): Promise<OpenWindow[]> };
@@ -176,41 +176,6 @@ export interface CallSetup {
 /** One thing that the teacher or the 前台 said. */
 export interface DialogueLine { who: Speaker; text: string }
 
-/** What the teacher said for one 派工. */
-export interface DispatchWords {
-  /** The sentence of the 派工, as heard. */
-  words: string;
-  /** The sentences just before it, oldest first. They can be its start, or a lecture. */
-  before: string[];
-  /** The 指令 that a 補充 can belong to, oldest first: those that just ended, the running one and the waiting ones. Missing when there are none. */
-  commands?: KnownCommand[];
-  /** The question that waited for the teacher at the 派工. Missing when there was none. */
-  question?: string;
-}
-/** A 指令 that the small model can find for a 補充. */
-export interface KnownCommand {
-  id: number;
-  state: "working" | "waiting" | "done" | "failed" | "stopped";
-  text: string;
-  /** The result, or the reason that it failed. */
-  result?: string;
-}
-/** What the small model makes of one 派工. */
-export type Dispatch =
-  /** A new 指令. `text`: what the teacher wants, in clear words. */
-  | { kind: "command"; text: string }
-  /** A 補充 to the 指令 with the id `to` in DispatchWords.commands. `text`: what changes, in clear words. */
-  | { kind: "addition"; to: number; text: string }
-  /** An answer to DispatchWords.question. It has no text: whoever asked gets the words as heard. */
-  | { kind: "answer" };
-/** The small text model of the router. It reads the words of a 派工. */
-export interface DispatchReader {
-  /**
-   * Rejects when it fails. The 夥伴核心 has its own time limit.
-   * `dialogue`: the last things that the teacher and the 前台 said before `said`, oldest first, also in earlier 通話.
-   */
-  read(said: DispatchWords, dialogue?: DialogueLine[]): Promise<Dispatch>;
-}
 export type PageTurn = "next" | "previous";
 /** The slide show of PowerPoint. It gets its own commands, so a step never takes the 畫面. */
 export interface Slides {
@@ -222,4 +187,9 @@ export interface Slides {
   turn(to: PageTurn): Promise<boolean>;
 }
 /** The ports of the 新版: the 通話 on top of the ports that both cores use. */
-export interface CallBuddyPorts extends BuddyPorts { call: CallPort; dispatchReader: DispatchReader; slides: Slides }
+export interface CallBuddyPorts extends BuddyPorts {
+  call: CallPort;
+  slides: Slides;
+  /** stopMember(): stop the work of one 組員, by its agentId. It does nothing when that one does not work. */
+  agent: AgentPort & { stopMember(member: string): void };
+}

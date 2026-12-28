@@ -28,7 +28,7 @@ export interface TeacherSentence {
 }
 
 /** A longer break between two pieces starts a new sentence. Punctuation does not count: it can be missing. */
-const NEW_SENTENCE_MS = 700;
+export const NEW_SENTENCE_MS = 700;
 /** A sentence is complete when no more words of it arrive for this time. */
 const SETTLE_MS = 700;
 /** Until this long after the 前台 spoke, the same words are its echo. */
@@ -39,6 +39,11 @@ const ECHO_DELAY_MS = 500;
 const ECHO_WORDS = 3;
 /** The short answers of the 前台. A 指令 without one of them is still the full 指令. */
 const SHORT_ANSWER = /^(好的?|收到|沒問題|嗯|ok|okay|sure)+$/;
+
+/** Is this only a short answer, such as 「好。」? */
+export const isShortAnswer = (text: string) => SHORT_ANSWER.test(plain(text));
+/** A sentence, or a part of one, with its times. */
+export interface Line extends DialogueLine { startMs: number; endMs: number }
 
 /** `order`: 1 for the first piece that arrived, 2 for the next one. */
 interface Piece { text: string; startMs: number; endMs: number; order: number; settled?: true }
@@ -120,6 +125,43 @@ export class Transcript {
     }
     const teacher = this.between(-Infinity, toMs, limit).filter((s) => s.text && !s.unclear).map(({ text, startMs }) => ({ who: "teacher" as const, text, startMs }));
     return [...teacher, ...front].sort((a, b) => a.startMs - b.startMs).slice(-limit);
+  }
+
+  /** How many pieces arrived until now. */
+  get pieceCount(): number {
+    return this.arrived;
+  }
+
+  /**
+   * What both sides said, only from the pieces that arrived after piece number `piece` and started at `fromMs` or later,
+   * oldest first. The echo is not in it. `own`: sentences that the 夥伴 does itself. Late words can join one of them at its start,
+   * and then only the late words are in it.
+   */
+  linesAfter(piece: number, fromMs: number, own: readonly TeacherSentence[] = []): Line[] {
+    return this.allAfter(piece, fromMs, own).filter(({ text }) => text);
+  }
+
+  /** The whole sentences of the teacher that the echo rule left out in the same pieces. Each can be the echo, or a quick answer with the words of the 前台. */
+  echoesAfter(piece: number, fromMs: number, own: readonly TeacherSentence[] = []): Line[] {
+    return this.allAfter(piece, fromMs, own).filter(({ text }) => !text);
+  }
+
+  /** The text of an echo is "". */
+  private allAfter(piece: number, fromMs: number, own: readonly TeacherSentence[]): Line[] {
+    const out: Line[] = [];
+    for (const who of ["teacher", "front"] as const) {
+      const list = this.pieces[who].filter((p) => p.order > piece && p.startMs >= fromMs);
+      for (let i = 0; i < list.length; ) {
+        const all = sentenceAround(list, list[i]);
+        i += all.length;
+        // With words after it, it is another sentence.
+        const done = who === "teacher" && own.find((one) => all[0].startMs < one.startMs && endOf(all) <= one.endMs);
+        const words = done ? all.filter((p) => p.startMs < done.startMs) : all;
+        const text = who === "teacher" ? this.sentence(words).text : textOf(words);
+        out.push({ who, text, startMs: words[0].startMs, endMs: endOf(words) });
+      }
+    }
+    return out.sort((a, b) => a.startMs - b.startMs);
   }
 
   /** No sentence comes after this. */
@@ -208,7 +250,7 @@ function withoutEcho(words: Piece[], front: FrontSentence[]): { text: string; re
   let long = false;
   let cuts = 0;
   const cut = (start: number, end: number) => {
-    if (!isShortAnswer(units.slice(start, end))) {
+    if (!isShortUnits(units.slice(start, end))) {
       cuts++;
       long ||= end - start >= ECHO_WORDS;
     } else if (start === keepFrom) keepFrom = end;
@@ -217,7 +259,7 @@ function withoutEcho(words: Piece[], front: FrontSentence[]): { text: string; re
   for (let left = -1; left !== to - from; ) {
     left = to - from;
     const now = units.slice(from, to);
-    if (isAllEcho(now, front)) return { text: "", rest: "", unclear: cuts > 0 || !isShortAnswer(now) };
+    if (isAllEcho(now, front)) return { text: "", rest: "", unclear: cuts > 0 || !isShortUnits(now) };
     for (let n = left - 1; n > 0; n--) {
       if (saidTogether(now.slice(0, n), front)) {
         cut(from, from + n);
@@ -236,7 +278,7 @@ function withoutEcho(words: Piece[], front: FrontSentence[]): { text: string; re
 }
 
 const joined = (units: Unit[]) => `|${units.map((u) => u.key).join("|")}|`;
-const isShortAnswer = (units: Unit[]) => SHORT_ANSWER.test(units.map((u) => u.key).join(""));
+const isShortUnits = (units: Unit[]) => SHORT_ANSWER.test(units.map((u) => u.key).join(""));
 
 /** Did the 前台 say all of this? Then the time of each word does not matter. */
 const isAllEcho = (units: Unit[], front: FrontSentence[]) =>

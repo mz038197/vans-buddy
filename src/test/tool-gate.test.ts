@@ -1,73 +1,18 @@
 // 新版（通話）: the 工具關卡 (VC-349). The fake ACP agent asks over the real HTTP hooks, as Claude Code did in VC-337.
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { createBuddy } from "../core/buddy-core";
-import { AcpAgent } from "../main/acp";
 import { ToolGateHook } from "../main/tool-gate-hook";
-import { delegation, makeCallFakes, teacherSays } from "./fake-call";
+import { makeCallFakes } from "./fake-call";
 import type { FakeStep } from "./fake-acp-agent";
-import { audio, flush } from "./fakes";
+import { aMoment, atWork, plainGate } from "./fake-gate";
+import { TEXT } from "../core/text";
+import { audio } from "./fakes";
 
 const FILL = "mcp__claude-in-chrome__form_input";
 const SUBMIT = "mcp__claude-in-chrome__computer";
 const CLICK = "mcp__agent-desktop__desktop_click";
 const FIND = "mcp__vans__find_files";
-const ASK = "mcp__vans__ask_teacher";
-
-/** The 新版 in a 通話. The teacher gives one 指令, and the fake Claude Code does `batches` for it. */
-async function atWork(t: TestContext, batches: FakeStep[][], { answerLimitS = 600, gateGone = false, saysStop = false } = {}) {
-  const dir = mkdtempSync(path.join(tmpdir(), "tool-gate-"));
-  const log = path.join(dir, "sent.jsonl");
-  const gate = new ToolGateHook(() => buddy.toolGate!);
-  await gate.start();
-  const agent = new AcpAgent({
-    command: process.execPath,
-    args: [path.join(__dirname, "fake-acp-agent.js")],
-    env: { ...process.env, FAKE_ACP_LOG: log },
-    cwd: dir,
-    ...gate.agentOptions,
-    claudeOptions: () => {
-      const options = gate.agentOptions.claudeOptions();
-      for (const [{ hooks }] of Object.values(options.settings.hooks)) for (const hook of hooks) hook.timeout = answerLimitS;
-      return options;
-    },
-  });
-  t.after(() => {
-    agent.close();
-    gate.close();
-    // The fake agent needs a moment to leave the folder.
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
-  });
-  const script = [...teacherSays(500, ["幫我報名"]), ...delegation(1500, "a"), ...(saysStop ? teacherSays(4000, ["停"]) : [])];
-  const f = makeCallFakes({ transcript: "今天教三角形。", call: { connectMs: 1700, script } });
-  f.reader.answer = async () => ({ kind: "command", text: JSON.stringify(batches) });
-  const buddy = createBuddy(true, { ...f.ports, agent });
-  await buddy.start();
-  if (gateGone) gate.close();
-  const lines = () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-  const ran = (): string[] => lines().flatMap((line) => line.ran ?? []);
-  const pass = async (ms: number) => {
-    for (let left = ms; left > 0; left -= 100) {
-      f.clock.advance(Math.min(left, 100));
-      await flush();
-    }
-  };
-  /** Real time, for the process of the fake Claude Code. */
-  const until = async (done: () => boolean) => {
-    for (let i = 0; !done(); i++) {
-      assert.ok(i < 500, "it took too long");
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  };
-  const over = () => until(() => buddy.history()[0]?.finishedAt !== undefined);
-  buddy.click();
-  return { ...f, buddy, gate, lines, ran, pass, until, over, /** The 指令 starts. */ go: () => pass(5200) };
-}
-/** Long enough for a step that nothing holds back. */
-const aMoment = () => new Promise((resolve) => setTimeout(resolve, 150));
 
 test("同一批的前一步失敗：後面的步驟都不做，下一批照做", async (t) => {
   const w = await atWork(t, [[{ tool: FILL, how: "fails" }, { tool: SUBMIT }, { tool: FIND }], [{ tool: FIND }]]);
@@ -109,34 +54,13 @@ test("前一步不見了，沒有人問它也沒有結果：5 秒後擋住後一
   assert.deepEqual(w.ran(), [FIND]);
 });
 
+// A 組員 cannot use Agent. A skill can also run in a subagent (context: fork).
 test("subagent 的步驟不等叫它的那一步；它裡面失敗的步驟，不擋外面的步驟", async (t) => {
   const inside: FakeStep[][] = [[{ tool: FILL, how: "fails" }, { tool: SUBMIT }], [{ tool: FIND }]];
-  const w = await atWork(t, [[{ tool: "Agent", inside }, { tool: "Read" }]]);
+  const w = await atWork(t, [[{ tool: "Skill", inside }, { tool: "Read" }]]);
   await w.go();
   await w.over();
-  assert.deepEqual(w.ran(), ["Agent", FILL, FIND, "Read"]);
-});
-
-test("同一批問老師以後的步驟都不做，大腦先讀老師的回答；前面的步驟和下一批照做", async (t) => {
-  const w = await atWork(t, [[{ tool: FIND }, { tool: ASK }, { tool: SUBMIT }, { tool: FIND }], [{ tool: SUBMIT }]]);
-  await w.go();
-  await w.over();
-  assert.deepEqual(w.ran(), [FIND, ASK, SUBMIT]);
-});
-
-test("老師還沒回答時，同時送出的後一步也不做", async (t) => {
-  const w = await atWork(t, [[{ tool: ASK, ms: 300 }, { tool: SUBMIT, together: true }]]);
-  await w.go();
-  await w.over();
-  assert.deepEqual(w.ran(), [ASK]);
-});
-
-test("subagent 問老師：擋它自己後面的步驟，不擋外面的步驟", async (t) => {
-  const inside: FakeStep[][] = [[{ tool: ASK }, { tool: SUBMIT }], [{ tool: FIND }]];
-  const w = await atWork(t, [[{ tool: "Agent", inside }, { tool: "Read" }]]);
-  await w.go();
-  await w.over();
-  assert.deepEqual(w.ran(), ["Agent", ASK, FIND, "Read"]);
+  assert.deepEqual(w.ran(), ["Skill", FILL, FIND, "Read"]);
 });
 
 test("聽寫時：不用畫面的步驟照做，用畫面的步驟等；貼上以後才繼續", async (t) => {
@@ -174,7 +98,7 @@ test("「停」和選單的「全部停止」以後，等待中的和後面的�
     w.buddy.wakeKeyDown();
     await w.pass(1700);
     await aMoment();
-    if (stop === "menu") w.buddy.stopAll!();
+    if (stop === "menu") w.buddy.stopAll();
     else await w.pass(3000);
     await w.over();
     w.buddy.wakeKeyUp();
@@ -188,8 +112,9 @@ test("「停」和選單的「全部停止」以後，等待中的和後面的�
 test("關卡連不上：步驟不做", async (t) => {
   const w = await atWork(t, [[{ tool: FIND }]], { gateGone: true });
   await w.go();
-  await w.over();
-  assert.deepEqual(w.ran(), []);
+  await w.until(() => w.lines().some((line) => line.promptOver));
+  // The 組長 could not even start the 組員.
+  assert.ok(!w.lines().some((line) => line.ran));
 });
 
 test("關卡太久沒有回答：步驟不做，後面的也不做，聽寫結束也一樣", async (t) => {
@@ -218,14 +143,53 @@ test("關卡看不懂或不認識來的人：回應錯誤，Claude Code 就擋�
   assert.equal(await post("not JSON"), 500);
 });
 
-test("新版停用 browser_batch，每一個 hook 失敗時都要擋", async (t) => {
+test("新版停用 browser_batch 和 desktop_batch，每一個 hook 失敗時都要擋", async (t) => {
   const w = await atWork(t, []);
   const { options } = w.lines().find((line) => line.method === "session/new").params._meta.claudeCode;
-  assert.deepEqual(options.disallowedTools, ["mcp__claude-in-chrome__browser_batch"]);
+  assert.deepEqual(options.disallowedTools, ["mcp__claude-in-chrome__browser_batch", "mcp__agent-desktop__desktop_batch"]);
   assert.deepEqual(Object.keys(options.settings.hooks), ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PostToolBatch"]);
   for (const [{ hooks }] of Object.values(options.settings.hooks) as { hooks: { onFailure: string }[] }[][]) assert.deepEqual(hooks.map((h) => h.onFailure), ["block"]);
 });
 
 test("舊版沒有工具關卡", () => {
   assert.equal(createBuddy(false, makeCallFakes().ports).toolGate, undefined);
+});
+
+test("夥伴核心可以再擋一種步驟：說出原因，只擋那一個", async () => {
+  const gate = plainGate({ refuse: (tool, by) => (tool === "Bash" && by === "" ? "組長不做" : null) });
+  assert.equal(await gate.mayRun("1", "Bash"), "組長不做");
+  assert.equal(await gate.mayRun("2", "Bash", "m1"), null);
+});
+
+test("放行過的步驟做完或失敗時，告訴夥伴核心一次；被擋的不說", async () => {
+  const over: string[] = [];
+  const gate = plainGate({ refuse: (tool) => (tool === "Bash" ? "不行" : null), over: (tool, by, ok) => over.push(`${tool} ${by} ${ok}`) });
+  await gate.mayRun("1", "Agent");
+  gate.ended("1", false);
+  gate.ended("1", false);
+  await gate.mayRun("2", "Read", "m1");
+  gate.ended("2", true);
+  await gate.mayRun("3", "Bash", "m2");
+  gate.ended("3", false);
+  assert.deepEqual(over, ["Agent  false", "Read m1 true"]);
+});
+
+test("登記只給那個組員、那一類；dropConsent 以後就擋", async () => {
+  const gate = plainGate();
+  const remove = (id: string, by: string) => gate.mayRun(id, "Bash", by, { command: "rm 舊名單.txt" });
+  assert.equal(await remove("1", "m1"), TEXT.needsConsent(["delete"]));
+  gate.batchOver(["1"], "m1");
+  gate.registerConsent("m1", ["delete"]);
+  assert.equal(await remove("2", "m1"), null);
+  assert.equal(await remove("3", "m2"), TEXT.needsConsent(["delete"]));
+  gate.ended("2", true);
+  gate.dropConsent("m1");
+  assert.equal(await remove("4", "m1"), TEXT.needsConsent(["delete"]));
+});
+
+test("說話沒有做成時，同一批後面才第一次來問的 SendMessage 還是擋住", async () => {
+  const gate = plainGate();
+  gate.seen("say");
+  gate.ended("say", false);
+  assert.equal(await gate.mayRun("tell", "SendMessage", "", { to: "m1" }), TEXT.earlierStepFailed);
 });

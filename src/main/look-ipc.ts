@@ -6,6 +6,7 @@ import type { BuddyCore } from "../core/buddy-core";
 import { loadLook } from "./look";
 import { TEXT } from "../core/text";
 import { buddyMenu, type MenuActions } from "./menu";
+import type { PictureClick } from "./picture-click";
 import { PICTURE_STATES, type PictureState, type Settings, type SettingsStore } from "./settings";
 
 /** "main" is the main picture; the other names are the states. */
@@ -18,6 +19,8 @@ export interface LookWiring {
   settings: SettingsStore;
   buddyWindow: BrowserWindow;
   tray: Tray;
+  /** Gets to know when the menu of the right click opens and closes. */
+  picture: PictureClick;
   actions: Omit<MenuActions, "setPrivacyMode">;
 }
 
@@ -29,7 +32,7 @@ const lookSettings = (s: Settings) => ({
   voiceReplies: s.voiceReplies,
 });
 
-export function wireLook({ root, buddy, settings, buddyWindow, tray, actions }: LookWiring): void {
+export function wireLook({ root, buddy, settings, buddyWindow, tray, picture, actions }: LookWiring): void {
   const defaults = {
     picture: path.join(root, "assets", "fadou-superhero.png"),
     blink: path.join(root, "assets", "fadou-superhero-blink.png"),
@@ -51,7 +54,10 @@ export function wireLook({ root, buddy, settings, buddyWindow, tray, actions }: 
 
   changed(settings.load());
   buddyWindow.webContents.on("did-finish-load", sendLook);
-  ipcMain.on("buddy:menu", () => menu().popup({ window: buddyWindow }));
+  ipcMain.on("buddy:menu", () => {
+    picture.menuOpened();
+    menu().popup({ window: buddyWindow, callback: () => picture.menuClosed() });
+  });
 
   ipcMain.handle("settings:look", () => lookSettings(settings.load()));
   ipcMain.handle("settings:set-output", (_e, patch: { privacyMode?: unknown; voiceReplies?: unknown }) => {

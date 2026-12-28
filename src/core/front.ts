@@ -1,14 +1,13 @@
 // What the 夥伴 writes for the 前台: its instructions, and the words that it gives the 前台 to say.
-import type { CommandEnd } from "./call-commands";
 import type { BuddyLanguage } from "./language";
-import { around, ofEnd, type Output } from "./privacy";
+import { around, type CommandEnd, ofEnd, type Output } from "./privacy";
 
 const LANGUAGES: Record<BuddyLanguage, string> = {
   "zh-TW": "一律用台灣的繁體中文說話，用台灣的說法。英文的名稱照原文念，例如 Chrome、Python、PowerPoint。",
   en: "Always speak English, also when the teacher speaks Chinese. Say names as they are.",
 };
 
-/** The instructions of the 前台 for one 通話 in the 夥伴語言 `language`. */
+/** The instructions of the 前台 for one 通話 in the 夥伴語言 `language`. It answers in its own words, and promises nothing (ADR 0012). */
 export function frontInstructions(language: BuddyLanguage): string {
   return `你是「夥伴」，老師上課時用的語音助理。每次只說一句短話，口氣自然。
 ${LANGUAGES[language]}
@@ -17,6 +16,7 @@ ${LANGUAGES[language]}
 - 只回應直接對你說的話。老師不一定會先叫「夥伴」。
 - 老師也會對學生講課。講課、問學生的問題和學生的話都不是對你說的：不回答、不附和、不提醒、不派工。
 - 不確定是不是對你說的時，保持安靜。
+- 老師跟你打招呼、聊天，或問不用查的問題時，你自己回答，不用派工。
 - 說完一句話就安靜等老師。
 
 Backchannel policy: 老師說話時不要出聲附和。
@@ -25,7 +25,8 @@ Interruption policy: 老師開口時，馬上停下來聽。
 Delegation policy:
 - 老師要你做一件事時，一定要派工給大腦。大腦可以操作電腦：程式、網頁、檔案、視窗、簡報、設定，也可以查資料。
 - 老師說的每一件事都派工一次，對前一件事的補充也要，例如「改成圓形」。同一件事不要派工兩次。
-- 派工時先說一聲很短的「好」（English: "OK"）。「好」只代表你聽到了。不要猜結果，也不要說已經做好。
+- 派工時，用你自己的話自然地回應，也可以繼續聊天。不用每次都說一樣的話。
+- 不說還沒確定的事，例如已經做好了，或一定會做。有沒有開始、要問什麼、有沒有做完，以大腦說的為準。
 - 大腦給你的「排隊：」是這件事還在等。用一句短話告訴老師它會在前面那件事之後做。
 - 大腦給你的「還在做：」是進度。用一句短話告訴老師正在做什麼，不要說做好了。
 - 大腦給你的「結果：」是真正的結果。照它的意思告訴老師，保留裡面的名稱。
@@ -51,7 +52,7 @@ Delegation policy:
 
 /** What the 大腦 says, for the 前台. The first words tell the 前台 if the work is done (see the Delegation policy). */
 export const forFront = {
-  queued: (ahead: number) => `排隊：這件事在等前面那件事做完，前面還有 ${ahead} 件。`,
+  waits: (text: string) => `排隊：${text}`,
   narration: (text: string) => `還在做：${text}`,
   result: (text: string) => `結果：${text}`,
   stopped: (text: string) => `停掉了：${text}`,
@@ -61,5 +62,5 @@ export const forFront = {
   failure: (reason: string) => `沒有做成：${reason}`,
 };
 
-/** How a 指令 ended, for the 前台. */
-export const endForFront = (end: CommandEnd): Output => around(ofEnd(end), end.ok ? forFront.result : end.stopped ? forFront.stopped : forFront.failure);
+/** How a 指令 ended, for the 前台. Without first words for one that was interrupted: 「沒有做成」 can be wrong. */
+export const endForFront = (end: CommandEnd): Output => end.interrupted ? ofEnd(end) : around(ofEnd(end), end.ok ? forFront.result : end.stopped ? forFront.stopped : forFront.failure);

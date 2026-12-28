@@ -1,12 +1,13 @@
 // Electron shell: wires the 夥伴核心 (src/core) to the real windows, tray, microphone and router.
-// No behaviour lives here. Behaviour belongs in src/core/buddy.ts, and for the 新版 in src/core/call-buddy.ts.
+// No behaviour lives here. Behaviour belongs in src/core/buddy.ts, and for the 新版 in src/core/team-buddy.ts.
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, powerMonitor, safeStorage, screen, Tray } from "electron";
 import { homedir } from "node:os";
 import path from "node:path";
 import { createBuddy } from "../core/buddy-core";
+import { TeamBuddy } from "../core/team-buddy";
 import { TEXT } from "../core/text";
 import type { CallBuddyPorts, Clock, MicrophoneEvents } from "../core/ports";
-import { AcpAgent, type McpServer, type PermissionHandler } from "./acp";
+import { AcpAgent, type AcpAgentOptions, type McpServer } from "./acp";
 import { loggedAgent } from "./logged-agent";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
@@ -23,21 +24,22 @@ import { wireHeardWords } from "./heard-words-ipc";
 import { wireLanguage } from "./language-ipc";
 import { CHROME_OPTIONS, permissionAsk } from "./permission-settings";
 import { ApiKeyStore, SettingsStore } from "./settings";
-import { askTeacherTool, TEACHER_WAIT_ENV } from "./teacher-tools";
+import { askTeacherTool, teamTools } from "./teacher-tools";
+import { teamAgentOptions } from "./team-session";
 import { loggedTranscriber, RouterTranscriber } from "./transcriber";
 import { RouterTranslator } from "./translator";
 import { RouterAnswerJudge } from "./answer-judge";
-import { RouterDispatchReader } from "./dispatch-reader";
 import { ToolGateHook } from "./tool-gate-hook";
 import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog } from "./log";
 import { PageVoice } from "./page-voice";
+import { PictureClick } from "./picture-click";
 import { launchHelper } from "./helper-process";
 import { PowerPointSlides } from "./slides";
 import { clipboardPaste } from "./paste";
 import { listOpenWindows } from "./windows";
 import { buddyFolderPaths, ensureBuddyFolder } from "./buddy-folder";
-import { CALL_RULES, ensureWorkspace } from "./workspace";
+import { ensureWorkspace, TEAM_WORKSPACE_RULES } from "./workspace";
 
 const ROOT = path.join(__dirname, "..", "..");
 const ICON = path.join(ROOT, "assets", "fadou-superhero.png");
@@ -66,12 +68,13 @@ function start() {
   try {
     copyError = ensureBuddyFolder(folder, oldUserData);
     newVersion = new SettingsStore(folder.root).load().newVersion; // ensureBuddyFolder can bring the old settings.json
-    if (newVersion) ensureWorkspace(folder.workspace, CALL_RULES);
+    if (newVersion) ensureWorkspace(folder.workspace, TEAM_WORKSPACE_RULES);
   } catch (err) {
     dialog.showErrorBox(TEXT.startFailed, TEXT.cannotCreateFolder(folder.root, (err as Error).message));
     app.quit();
     return;
   }
+  const log = fileLog(folder.root);
   const settings = new SettingsStore(folder.root);
   const apiKeys = new ApiKeyStore(folder.root, safeStorage);
 
@@ -85,34 +88,37 @@ function start() {
     clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
   };
   const desktop = wireAgentDesktop(settings, folder.agentDesktop);
+  /** Only for the 新版. */
+  const team = (): TeamBuddy => {
+    if (buddy instanceof TeamBuddy) return buddy;
+    throw new Error("the old core has no 組長");
+  };
   // The 夥伴 MCP runs in this process. Claude Code gets it at every session/new.
   let vans: McpServer | null = null;
-  // ask_teacher (#7) reaches the 夥伴核心. Claude Code calls it only after buddy.start(), so `buddy` exists then.
+  // ask_teacher (#7), or in the 新版 the tools of the 組長, reach the 夥伴核心. Claude Code calls them only after buddy.start(), so `buddy` exists then.
   // The 夥伴分頁 tools, show_buddy_tab (VC-13) and adopt_tab (VC-14), run fixed agent-desktop steps through the
   // agent-desktop command port. adopt_tab takes its time limit from the clock. Each 對話 gets its own 夥伴 tab group
   // name, 「夥伴 時:分」 from the time its ACP session started (ADR-0004).
   let groupName = buddyGroupName(clock.now());
   const tabTools = buddyTabTools(desktop.command, clock, () => groupName);
   // The AI 窗 tool, go_to_ai_window (VC-55), moves the real cursor to an AI 窗 in Orca through the same command port.
-  const mcpReady = wireBuddyMcp(settings, [askTeacherTool({ askTeacher: (q) => buddy.askTeacher(q) }, newVersion), ...tabTools, ...aiWindowTools(desktop.command)])
+  const teacherTools = newVersion ? teamTools(team) : [askTeacherTool({ askTeacher: (q) => buddy.askTeacher!(q) })];
+  const mcpReady = wireBuddyMcp(settings, [...teacherTools, ...tabTools, ...aiWindowTools(desktop.command)], newVersion ? (call) => team().toolGate.stopSignal(call) : undefined)
     .then((mcp) => void (vans = mcp.entry()))
     .catch((err) => console.error("夥伴 MCP did not start:", err));
-  const toolGate = newVersion ? new ToolGateHook(() => buddy.toolGate!) : null;
+  const toolGate = newVersion ? new ToolGateHook(() => team().toolGate) : null;
   const gateReady = toolGate?.start().catch((err) => console.error("工具關卡 did not start:", err));
   app.on("will-quit", () => toolGate?.close());
   // agent-desktop (#5) and the 夥伴 MCP (#6) both reach every ACP session.
-  // 權限開關 (#9): a permission request becomes a 確認點 in the 夥伴核心.
+  // 權限開關 (#9): a permission request becomes a 確認點 in the 夥伴核心. In the 新版 the 組長 asks the teacher.
   const agent = createAgent(
     folder.workspace,
     settings,
     () => [...desktop.mcpServers(), ...(vans ? [vans] : [])],
-    (req) => buddy.permissionRequest(permissionAsk(req)),
     () => void (groupName = buddyGroupName(clock.now())),
-    newVersion ? TEACHER_WAIT_ENV : {},
-    toolGate?.agentOptions,
+    toolGate ? teamAgentOptions(team, toolGate.agentOptions, log) : { onPermission: (req) => buddy.permissionRequest(permissionAsk(req), "") },
   );
   app.on("will-quit", () => agent.close());
-  const log = fileLog(folder.root);
   log("夥伴 started");
   if (copyError) log(`old settings.json not copied: ${copyError.message}`);
   const transcriber = new RouterTranscriber({ apiKey: () => apiKeys.get() });
@@ -148,7 +154,6 @@ function start() {
       playCue: (cue) => send("buddy:cue", cue),
     },
     call: wireCalls({ apiKey: () => apiKeys.get(), clock, log, voice: settings.callVoice }),
-    dispatchReader: new RouterDispatchReader({ apiKey: () => apiKeys.get() }),
     slides,
   };
   const buddy = createBuddy(newVersion, ports);
@@ -162,7 +167,9 @@ function start() {
   // Start Claude Code when the page can show the 準備中 state.
   buddyWindow.webContents.once("did-finish-load", () => void Promise.all([mcpReady, gateReady]).then(() => buddy.start()));
 
-  ipcMain.on("buddy:click", () => buddy.click());
+  const picture = new PictureClick(clock, () => buddy.click("picture"), log);
+  ipcMain.on("buddy:drag-start", () => picture.pressed());
+  ipcMain.on("buddy:click", () => picture.clicked());
   ipcMain.on("buddy:speech-ended", () => buddy.speechEnded());
   ipcMain.on("buddy:mic-ready", () => {
     log("microphone ready");
@@ -212,6 +219,7 @@ function start() {
     settings,
     buddyWindow,
     tray,
+    picture,
     actions: {
       ...(buddy.stopAll && { stopAll: () => buddy.stopAll?.() }),
       openSettings,
@@ -227,26 +235,23 @@ function createAgent(
   workDir: string,
   settings: SettingsStore,
   mcpServers: () => McpServer[],
-  onPermission: PermissionHandler,
   onSession: () => void,
-  env: Record<string, string>,
-  gate?: ToolGateHook["agentOptions"],
+  /** What is different between the two cores. */
+  core: Partial<AcpAgentOptions>,
 ): AcpAgent {
   const adapterDir = path.dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json"));
   return new AcpAgent({
+    ...core,
     command: process.execPath,
     args: [path.join(adapterDir, "dist", "index.js")],
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", ...env },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
     cwd: workDir,
     mcpServers,
     // CHROME_OPTIONS turns on Claude in Chrome (the 瀏覽器 switch).
     claudeOptions: () => {
-      const { disallowedTools = [], ...gated } = gate?.claudeOptions() ?? {};
-      return { disallowedTools: [...DESKTOP_DISALLOWED_TOOLS, ...disallowedTools], ...CHROME_OPTIONS, ...gated };
+      const { disallowedTools = [], ...more } = core.claudeOptions?.() ?? {};
+      return { disallowedTools: [...DESKTOP_DISALLOWED_TOOLS, ...(disallowedTools as string[])], ...CHROME_OPTIONS, ...more };
     },
-    onToolCall: gate?.onToolCall,
-    onToolEnd: gate?.onToolEnd,
-    onPermission,
     onSession,
     promptContext: commandContext(settings),
   });

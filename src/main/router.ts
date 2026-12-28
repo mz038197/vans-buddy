@@ -1,4 +1,4 @@
-// The shared request code for vans_coding_router. The 轉錄器 (transcriber.ts), the 聽寫 translation (translator.ts)
+// The shared request code for vans_coding_router. The 轉錄器 (transcriber.ts), the 聽寫 translation (translator.ts),
 // and the answer judge (answer-judge.ts) use it.
 import { TEXT } from "../core/text";
 

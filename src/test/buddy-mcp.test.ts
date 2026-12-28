@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { startBuddyMcp, type BuddyMcp } from "../main/buddy-mcp";
+import { defineTool, startBuddyMcp, type BuddyMcp } from "../main/buddy-mcp";
 import { deskTools, type DeskActions } from "../main/desk-tools";
 import type { Shortcut } from "../main/settings";
 
@@ -119,4 +119,20 @@ test("session/new 的夥伴 MCP 項目：http、名稱 vans、帶 token", async 
     headers: [{ name: "Authorization", value: `Bearer ${mcp.token}` }],
   });
   assert.match(mcp.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+});
+
+test("組員停掉的訊號會到它的工具；還沒開始的工具不做；別的呼叫不受影響", async (t) => {
+  const stops = { a: new AbortController(), b: new AbortController() };
+  const seen: (boolean | undefined)[] = [];
+  const tool = defineTool({ name: "work", description: "Fake work", run: (_args, { stopped }) => (seen.push(stopped?.aborted), "ok") });
+  const mcp = await startBuddyMcp([tool], (id) => stops[id as "a" | "b"]?.signal);
+  t.after(() => mcp.close());
+  const client = await connect(mcp);
+  t.after(() => client.close());
+  const call = (id: string) => client.callTool({ name: "work", arguments: {}, _meta: { "claudecode/toolUseId": id } });
+  stops.a.abort();
+  assert.equal((await call("a")).isError, true);
+  await call("b");
+  await call("unknown");
+  assert.deepEqual(seen, [false, undefined]);
 });
