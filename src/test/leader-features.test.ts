@@ -635,7 +635,7 @@ test("指令紀錄：停掉的是「已取消」；開新對話以後舊的還�
   w.buddy.memberChanged("m2", false);
   w.buddy.stopMember("m1");
   w.buddy.memberStep("m1", "晚到");
-  assert.deepEqual(history(w).map(({ end }) => end), [TEXT.cancelled, null]);
+  assert.deepEqual(history(w).map(({ end }) => end), [TEXT.cancelled, "完成了。"]);
   await w.buddy.newConversation();
   w.buddy.memberStep("m2", "晚到");
   await w.callAgain([...teacherSays(500, ["做新的事"]), ...delegation(2000, "b")]);
@@ -645,9 +645,128 @@ test("指令紀錄：停掉的是「已取消」；開新對話以後舊的還�
   w.buddy.memberStep("n1", "新的步驟");
   assert.deepEqual(history(w), [
     { text: "幫我打開講義", steps: [], end: TEXT.cancelled, over: true },
-    { text: "幫我打開講義", steps: [], end: TEXT.cancelled, over: true },
+    { text: "幫我打開講義", steps: [], end: "完成了。", over: true },
     { text: "做新的事", steps: ["新的步驟"], end: null, over: false },
   ]);
+});
+
+/** 組員 m1 of message 1 did its work, and the 組長 said nothing about it yet. */
+async function silent(script: TimedEvent[] = ONE_THING) {
+  const w = await inCall(script);
+  await w.to(4000);
+  startMember(w, "m1", "移動滑鼠");
+  w.buddy.memberChanged("m1", false);
+  return w;
+}
+const ends = (w: Words) => history(w).map(({ end }) => end);
+
+test("指令紀錄：組員做完而組長沒說話，也算完成，老師聽不到也看不到；晚一點說的結果和失敗照樣記進去", async () => {
+  const w = await silent();
+  assert.deepEqual(history(w), [{ text: "幫我打開講義", steps: [], end: "完成了。", over: true }]);
+  assert.deepEqual([texts(w), w.f.view.bubble], [[], "通話中 0:04"]);
+  done(w, "移好了。", "m1");
+  assert.deepEqual(ends(w), ["移好了。"]);
+  for (const member of ["m1", undefined]) {
+    const failed = await silent();
+    failed.buddy.click();
+    failed.buddy.say({ kind: "done", text: "找不到講義", about: 1, member, failed: true });
+    assert.deepEqual(failed.buddy.history().map(({ result, error }) => [result, error]), [[undefined, "找不到講義"]]);
+  }
+});
+
+test("指令紀錄：一句話兩件事，一個沒寫是誰的結果只記一件，另一件也算完成；組長先說結果時留著那個結果", async () => {
+  const w = await inCall(ONE_THING);
+  await w.to(4000);
+  startMember(w, "m1", "打開講義");
+  startMember(w, "m2", "查天氣");
+  w.buddy.memberChanged("m1", false);
+  w.buddy.memberChanged("m2", false);
+  done(w, "都做好了。");
+  assert.deepEqual(ends(w), ["都做好了。", "完成了。"]);
+  done(w, "天氣晴。");
+  assert.deepEqual(ends(w), ["都做好了。", "天氣晴。"]);
+  startMember(w, "m3", "印考卷");
+  done(w, "印好了。", "m3");
+  w.buddy.memberChanged("m3", false);
+  assert.equal(ends(w)[2], "印好了。");
+});
+
+test("指令紀錄：組員停下來問老師時還沒完，問題比結束早或晚都一樣；叫回來做完才算完成", async () => {
+  for (const asksFirst of [false, true]) {
+    const w = await inCall([...ONE_THING, ...frontSays(5000, ASKED), ...saysLater(12_000, "可以", "b")]);
+    await w.to(4000);
+    startMember(w, "m1", "寄成績單");
+    const question = () => w.buddy.say({ kind: "question", text: "要寄給 30 位家長嗎？", about: 1, read: 1, thing: "寄成績單", member: "m1" });
+    if (asksFirst) question();
+    w.buddy.memberChanged("m1", false);
+    if (!asksFirst) question();
+    assert.deepEqual(history(w)[0], { text: "幫我打開講義", steps: [], end: null, over: false });
+    await w.to(16_000);
+    assert.equal(history(w)[0].over, false);
+    await tells(w, "m1", "s1");
+    w.buddy.memberChanged("m1", true);
+    assert.equal(history(w)[0].over, false);
+    w.buddy.memberChanged("m1", false);
+    assert.deepEqual(ends(w), ["完成了。"]);
+  }
+});
+
+test("指令紀錄：問老師時組員還在做：拿到回答才停下來是做完；還沒回答時收到別的話，或又問了一次，都還沒完", async () => {
+  for (const [answered, asksAgain, end] of [[true, false, "完成了。"], [false, false, null], [true, true, null]] as const) {
+    const w = await inCall([...ONE_THING, ...frontSays(5000, ASKED), ...saysLater(12_000, "可以", "b")]);
+    await w.to(4000);
+    startMember(w, "m1", "寄成績單");
+    const question = (read: number) => w.buddy.say({ kind: "question", text: "要寄給 30 位家長嗎？", about: 1, read, thing: "寄成績單", member: "m1" });
+    question(1);
+    await w.to(answered ? 16_000 : 9000);
+    await tells(w, "m1", "s1");
+    if (asksAgain) assert.equal(question(2), TEXT.questionAsked);
+    w.buddy.memberChanged("m1", false);
+    assert.deepEqual(ends(w), [end]);
+  }
+});
+
+test("指令紀錄：組長說了結果才問老師下一步，那個結果還在", async () => {
+  const w = await silent();
+  done(w, "找到名單了。", "m1");
+  w.buddy.say({ kind: "question", text: "要寄出嗎？", about: 1, read: 1, thing: "名單", member: "m1" });
+  assert.deepEqual(ends(w), ["找到名單了。"]);
+});
+
+test("指令紀錄：同意了權限但那一步要再做一次時，組員停下來還沒完", async () => {
+  const w = await inCall([...ONE_THING, ...frontSays(5000, "問題：關於「寄成績單」：可以操作視窗嗎？"), ...saysLater(12_000, "可以", "b")]);
+  await w.to(4000);
+  startMember(w, "m1", "寄成績單");
+  const options = [{ optionId: "yes", name: "Yes", kind: "allow_once" as const }, { optionId: "no", name: "No", kind: "reject_once" as const }];
+  const answer = w.buddy.permissionRequest({ tool: "mcp__agent-desktop__desktop_click", title: "click", options } as Parameters<typeof w.buddy.permissionRequest>[0], "m1");
+  w.buddy.say({ kind: "question", text: "可以操作視窗嗎？", about: 1, read: 1, thing: "寄成績單", member: "m1" });
+  await w.to(16_000);
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionLater("m1"));
+  assert.equal(await answer, "no");
+  w.buddy.memberChanged("m1", false);
+  assert.equal(history(w)[0].over, false);
+  await tells(w, "m1", "s1");
+  w.buddy.memberChanged("m1", true);
+  w.buddy.memberChanged("m1", false);
+  assert.deepEqual(ends(w), ["完成了。"]);
+});
+
+test("指令紀錄：補充叫回做完的組員時又是還沒完；停掉的還是「已取消」，問老師時停掉也是；掛斷後做完也算完成", async () => {
+  const w = await silent([...ONE_THING, ...saysLater(6000, "再往右一點", "b")]);
+  w.agent.hold();
+  await w.to(9000);
+  await tells(w, "m1", "s1");
+  w.buddy.memberChanged("m1", true);
+  assert.deepEqual(history(w), [{ text: "幫我打開講義", steps: [], additions: ["再往右一點"], end: null, over: false }]);
+  w.buddy.click();
+  w.buddy.memberChanged("m1", false);
+  assert.deepEqual(ends(w), ["完成了。"]);
+  const stopped = await silent();
+  stopped.buddy.say({ kind: "question", text: "移到哪裡？", about: 1, read: 1, thing: "移動滑鼠", member: "m1" });
+  startMember(stopped, "m2", "查天氣");
+  stopped.buddy.stopAll();
+  stopped.buddy.memberChanged("m2", false, true);
+  assert.deepEqual(ends(stopped), [TEXT.cancelled, TEXT.cancelled]);
 });
 
 test("指令紀錄：沒有派組員就有結果，或 Claude Code 出錯，也有一筆；聊天、換頁和聽寫沒有；排隊的事記得是哪一句", async () => {

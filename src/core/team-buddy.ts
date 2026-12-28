@@ -98,6 +98,8 @@ interface Member {
   since: number;
   /** The 組長 asked the teacher for it, and it did not work since then. So at rest, its work is not done. */
   asks?: boolean;
+  /** The 組長 gave it a message after that question, while it still worked. So its next end is the end of its work. */
+  answered?: boolean;
   readonly record: CommandRecord;
 }
 /**
@@ -180,6 +182,8 @@ export class TeamBuddy {
   private readonly waitingThings = new Map<string, Sent | undefined>();
   /** The 指令紀錄: one record for each 組員, and one for each result without a 組員. It stays after 開新對話. */
   private readonly records = new CommandHistory();
+  /** The work for these is over, and the 組長 told no result yet. The 夥伴 closed them itself, and nobody hears of it. */
+  private readonly untold = new WeakSet<CommandRecord>();
   /** The 組長 did not finish these messages. It reads the first one now. */
   private reading: Sent[] = [];
   /** The 組長 said that it starts something from this message. It is over at the end of the next message. */
@@ -284,6 +288,8 @@ export class TeamBuddy {
         if (by === "" && ok && (tool === CALL_MEMBER || tool === REGISTER_CONSENT)) {
           const to = tool === CALL_MEMBER ? input.to : input.member;
           this.questions.goesOn({ member: to === undefined ? undefined : String(to) });
+          const told = tool === CALL_MEMBER ? this.members.get(String(to)) : undefined;
+          if (told && !this.questions.isOpenFor(String(to))) told.answered = true;
         }
       },
     }, ports.log);
@@ -349,7 +355,13 @@ export class TeamBuddy {
         this.screen.release(id, true);
         this.tellStopped("other", this.block([id, known]));
       }
-      if (known?.state === "works") known.state = "rests";
+      if (known?.state === "works") {
+        known.state = "rests";
+        if (known.record.finishedAt === undefined && (!known.asks || known.answered)) {
+          this.endRecord(known.record, { ok: true, text: TEXT.emptyResult });
+          this.untold.add(known.record);
+        }
+      }
       // When it goes on, it starts with the message.
       this.additions.delete(id);
       this.toolGate.dropConsent(id);
@@ -363,7 +375,7 @@ export class TeamBuddy {
       const starting = known ? undefined : this.starting.shift();
       const record = known?.record ?? starting?.record ?? this.beginRecord(this.nowFor(""), "");
       // It goes on.
-      if (known) for (const field of ["finishedAt", "result", "error"] as const) delete record[field];
+      if (known) this.reopenRecord(record);
       const member: Member = { state: "works", thing: (known ?? starting)?.thing ?? "", steps: known?.steps ?? 0, since: known?.since ?? this.ports.clock.now(), record };
       this.members.set(id, member);
       // The message of the 組長 came after its end, so nobody made a place for it.
@@ -395,10 +407,15 @@ export class TeamBuddy {
     return record;
   }
 
+  /** Its work is not over. */
+  private reopenRecord(record: CommandRecord) {
+    this.untold.delete(record);
+    for (const field of ["finishedAt", "result", "error"] as const) delete record[field];
+  }
+
   private endRecord(record: CommandRecord, end: CommandEnd) {
+    this.reopenRecord(record);
     record.finishedAt = this.ports.clock.now();
-    delete record.result;
-    delete record.error;
     if (end.ok) record.result = end.text;
     else record.error = end.stopped ? TEXT.cancelled : end.text;
   }
@@ -420,7 +437,7 @@ export class TeamBuddy {
       }
       return record;
     }
-    const rests = [...this.members.values()].find(({ state, record }) => state === "rests" && record.finishedAt === undefined && message.records.includes(record));
+    const rests = [...this.members.values()].find(({ state, record }) => state === "rests" && (record.finishedAt === undefined || this.untold.has(record)) && message.records.includes(record));
     return rests?.record ?? this.beginRecord(message, "");
   }
 
@@ -660,7 +677,11 @@ export class TeamBuddy {
     if (!thing) return TEXT.questionNeedsThing;
     // Also when the question must wait: its work is not done.
     const asker = this.members.get(member ?? "");
-    if (asker) asker.asks = true;
+    if (asker) {
+      this.waitsForTeacher(asker);
+      // It stopped its work to ask.
+      if (this.untold.has(asker.record)) this.reopenRecord(asker.record);
+    }
     const wait = this.asksWhich ? null : this.questions.refuse(about, member);
     if (wait !== null) return wait;
     const talk = this.talk?.connected ? this.talk : null;
@@ -815,8 +836,13 @@ export class TeamBuddy {
     if (!this.readsLastWords && !this.held.includes(id) && (!usesScreen(tool) || (!needsRead(tool) && !this.dictation && this.screen.takeFree(id)))) return false;
     this.grants.set(id, { tool, ends: null });
     const member = this.members.get(id);
-    if (member) member.asks = true;
+    if (member) this.waitsForTeacher(member);
     return true;
+  }
+
+  private waitsForTeacher(member: Member) {
+    member.asks = true;
+    member.answered = false;
   }
 
   private asksNoMore(question: { member?: string } | null | undefined) {
