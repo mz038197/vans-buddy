@@ -221,6 +221,33 @@ test("對學生講課：什麼都不送。之後有派工時，只送最近 2 �
   ]);
 });
 
+test("對學生講課時，前台念組長的話：講課的話不送；老師再跟前台說話、前台自己回應時才送", async () => {
+  const w = await inCall([
+    ...ONE_THING,
+    ...teacherSays(4000, ["同學們翻到第三頁"]), ...frontSays(6500, "正在打開講義。"),
+    ...teacherSays(9000, ["小明你來念第一題"]), ...frontSays(12_500, "講義打開了。"), ...frontSays(14_500, "可以看了喔。"),
+    ...teacherSays(20_000, ["夥伴你好"]), ...frontSays(22_000, "老師好。"),
+  ]);
+  await w.to(5000);
+  w.buddy.say({ kind: "start", text: "正在打開講義", about: 1 });
+  await w.to(12_000);
+  w.buddy.say({ kind: "done", text: "講義打開了", about: 1 });
+  await w.to(21_900);
+  assert.equal(w.agent.prompts.length, 1);
+  await w.to(26_000);
+  assert.equal(w.agent.prompts.length, 2);
+  assert.match(w.agent.prompts[1], /老師：夥伴你好\n前台：老師好。\n【第 2 則。沒有派工/);
+});
+
+test("Claude Code 失敗時，前台念出原因也不算回應：講課的話不送", async () => {
+  const w = await inCall([...ONE_THING, ...teacherSays(4000, ["同學們翻到第三頁"]), ...frontSays(6500, "大腦沒有回應。")], () => {
+    throw new Error("壞了");
+  });
+  await w.to(12_000);
+  assert.match(w.said()[0].text, /壞了/);
+  assert.equal(w.agent.prompts.length, 1);
+});
+
 test("講課一直沒有停頓：也只送最近 2 分鐘的字", async () => {
   const words = Array.from({ length: 200 }, (_, i) => `字${i}，`);
   const w = await inCall([...teacherSays(500, words, { blanks: false }), ...delegation(140_000)]);

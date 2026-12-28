@@ -26,7 +26,7 @@ interface Talk {
   readonly transcript: Transcript;
   /** null: not connected yet. */
   connected: { messages: TeamMessages; now(): number } | null;
-  /** When the 組長 said something in it. */
+  /** When the 前台 got words to say: from the 組長, or why Claude Code failed. */
   readonly saidAt: number[];
 }
 /** A message that the 組長 got. */
@@ -116,7 +116,7 @@ export class TeamBuddy {
     if (event.type === "connected") {
       const connectedAt = this.ports.clock.now();
       const now = () => this.ports.clock.now() - connectedAt;
-      const messages = new TeamMessages(this.ports.clock, talk.transcript, now, {
+      const messages = new TeamMessages(this.ports.clock, talk.transcript, now, talk.saidAt, {
         onMessage: (message) => void this.send(talk, message, now()),
         onReplaced: (delegation) => talk.call.say("", delegation),
       });
@@ -153,7 +153,9 @@ export class TeamBuddy {
       answer = forFront.failure(reasonOf(err));
     }
     // The 前台 must not wait for words about a 派工 that has nothing to do.
-    if (delegation !== undefined && this.talk === talk && (answer || !message.spoke)) talk.call.say(answer, delegation);
+    if (delegation === undefined || this.talk !== talk || (!answer && message.spoke)) return;
+    if (answer && talk.connected) talk.saidAt.push(talk.connected.now());
+    talk.call.say(answer, delegation);
   }
 
   /** The rules for the steps of the 組長 and of the 組員 that the gate alone does not know. */

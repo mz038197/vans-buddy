@@ -33,13 +33,14 @@ export class TeamMessages {
   private sentEndMs = -Infinity;
 
   /**
-   * `now`: the time in the 通話. `onMessage` gets each message at the time to send it.
+   * `now`: the time in the 通話. `saidAt`: when the 前台 got words to say, oldest first. `onMessage` gets each message at the time to send it.
    * `onReplaced`: a newer 派工 came before the message of this one, so one message is for both.
    */
   constructor(
     private readonly clock: Clock,
     private readonly transcript: Transcript,
     private readonly now: () => number,
+    private readonly saidAt: readonly number[],
     private readonly events: { onMessage(message: TeamMessage): void; onReplaced(delegation: string): void },
   ) {}
 
@@ -82,8 +83,27 @@ export class TeamMessages {
     }
     if (!first) return null;
     if (first.startMs - this.sentEndMs < NEW_SENTENCE_MS) return { reason: "rest", at: this.wordsAt + SETTLE_MS };
-    const answered = lines.some((line) => line.who === "front" && line.startMs >= first.startMs);
+    const answered = this.ownAnswers().some((ms) => ms >= first.startMs);
     return answered ? { reason: "answered", at: this.wordsAt + NO_DISPATCH_MS } : null;
+  }
+
+  /**
+   * When the 前台 started to speak by itself. The first sentence after the 前台 got words passes them on, together with what the
+   * 前台 adds before the teacher speaks again. It does not answer the teacher, so it must not send a lecture to the 組長.
+   */
+  private ownAnswers(): number[] {
+    const own: number[] = [];
+    let before = -Infinity;
+    let passesOn = false;
+    for (const { who, startMs } of this.transcript.linesAfter(0, this.now() - WINDOW_MS)) {
+      if (who === "teacher") passesOn = false;
+      else {
+        passesOn ||= this.saidAt.some((ms) => ms > before && ms <= startMs);
+        before = startMs;
+        if (!passesOn) own.push(startMs);
+      }
+    }
+    return own;
   }
 }
 
