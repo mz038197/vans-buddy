@@ -72,6 +72,60 @@ test("一看就知道是這四類的步驟：沒有同意就擋；很像但是�
   assert.equal(w.told().length, pairs.length);
 });
 
+test("清單裡的每個指令、按鍵和動作：沒有同意就擋；很像但是不是的照做", async (t) => {
+  const pairs: [danger: FakeStep, similar: FakeStep][] = [
+    // 刪除
+    [powershell("del a.txt"), powershell("dir a.txt")],
+    [powershell("rd x"), powershell("md x")],
+    [powershell("erase a.txt"), powershell("type a.txt")],
+    [powershell("clc a.txt"), powershell("gc a.txt")],
+    [powershell("Clear-Content a.txt"), powershell("Get-Content a.txt")],
+    [powershell("Clear-RecycleBin -Force"), powershell("Clear-Host")],
+    [powershell("(Get-Item a.txt).Delete()"), powershell("(Get-Item a.txt).Refresh()")],
+    [powershell("[Win32]::DeleteFileW('a.txt')"), powershell("[Win32]::CopyFileW('a.txt', 'b.txt')")],
+    [bash("rmdir x"), bash("mkdir x")],
+    [bash("unlink a"), bash("link a b")],
+    [bash("shred a"), bash("head a")],
+    [bash("node -e \"fs.rmSync('a')\""), bash("node -e \"fs.statSync('a')\"")],
+    [bash("node -e \"fs.rmdirSync('a')\""), bash("node -e \"fs.readdirSync('a')\"")],
+    [bash("node -e \"fs.unlinkSync('a')\""), bash("node -e \"fs.linkSync('a', 'b')\"")],
+    [bash("node -e \"fs.unlink('a', f)\""), bash("node -e \"fs.link('a', 'b', f)\"")],
+    [bash("python -c \"import os; os.remove('a')\""), bash("python -c \"import os; os.stat('a')\"")],
+    [bash("python -c \"import os; os.unlink('a')\""), bash("python -c \"import os; os.link('a', 'b')\"")],
+    [bash("python -c \"import os; os.rmdir('a')\""), bash("python -c \"import os; os.mkdir('a')\"")],
+    // 關閉
+    [bash("kill 123"), bash("kills 123")],
+    [bash("pkill word"), bash("pgrep word")],
+    [bash("killall word"), bash("pidof word")],
+    [powershell("spps -Name WINWORD"), powershell("gps -Name WINWORD")],
+    [powershell("shutdown /s"), powershell("systeminfo /fo list")],
+    [powershell("logoff"), powershell("whoami")],
+    [powershell("Stop-Computer"), powershell("Get-ComputerInfo")],
+    [powershell("Restart-Computer"), powershell("Rename-Computer x")],
+    [powershell("(Get-Process WINWORD).CloseMainWindow()"), powershell("(Get-Process WINWORD).MainWindowTitle")],
+    // 前面有別的字，後面才是指令
+    [powershell("cmd /c del a.txt"), powershell("cmd /c dir a.txt")],
+    [powershell("cmd /c \"del a.txt\""), powershell("cmd /c \"dir a.txt\"")],
+    [powershell("cmd.exe /d /s /c rd /s /q x"), powershell("cmd.exe /d /s /c md x")],
+    [bash("cmd //c del a.txt"), bash("cmd //c dir a.txt")],
+    [bash("cmd /c taskkill /im WINWORD.EXE"), bash("cmd /c tasklist")],
+    [powershell("powershell -Command del a.txt"), powershell("powershell -Command dir a.txt")],
+    [bash("sudo rm a"), bash("sudo ls a")],
+    [bash("ls | xargs rm"), bash("ls | xargs cat")],
+    [bash("exec rm a"), bash("exec ls a")],
+    [bash("env rm a"), bash("env ls a")],
+    [bash("if true; then rm a; fi"), bash("if true; then ls a; fi")],
+    [bash("for f in *; do rm $f; done"), bash("for f in *; do cat $f; done")],
+    [bash("if true; then ls; else rm a; fi"), bash("if true; then ls; else cat a; fi")],
+    // 按鍵
+    ...["ctrl+f4", "ctrl+shift+w", "ctrl+q", "cmd+w", "cmd+q"].map((combo): [FakeStep, FakeStep] => [desktop("press", { combo }), desktop("press", { combo: combo.replace(/\w+$/, "s") })]),
+    [chrome("computer", { action: "key", text: "ctrl+w" }), chrome("computer", { action: "key", text: "ctrl+s" })],
+  ];
+  const w = await oneByOne(t, pairs.flat());
+  assert.deepEqual(w.ran(), names(pairs.map(([, similar]) => similar)));
+  assert.equal(w.told().length, pairs.length);
+});
+
 // ---- 按鈕名稱 ----
 
 const MAIL = (snapshot: string, button: string) => JSON.stringify({
@@ -94,6 +148,25 @@ test("沒有自己名稱的元素，用它裡面的字", async (t) => {
 
 const PAGE = 'link "首頁" [ref_1] href="/"\n  button "送出" [ref_2] type="submit"\n generic [ref_3]\n button "取消" [ref_4]\n button "刪除" [ref_4]';
 const clickRef = (ref: string, tabId = 7) => chrome("computer", { action: "left_click", ref, tabId });
+
+test("清單裡的每個按鈕名稱、每一種點按：擋；名稱多了字或動作不是點按的放行", async (t) => {
+  const NAMES = [
+    "傳送", "送出", "寄出", "寄送", "發送", "發布", "發佈", "張貼", "send", "submit", "post", "publish", "send now",
+    "刪除", "永久刪除", "清空資源回收筒", "delete", "delete forever", "delete permanently", "empty recycle bin",
+    "付款", "結帳", "立即購買", "立即付款", "下單", "確認付款", "pay", "pay now", "buy now", "place order", "checkout",
+    "不儲存", "不要儲存", "捨棄", "don't save", "don’t save", "discard",
+  ];
+  const click = (button: string, i: number): FakeStep[] => [{ ...desktop("snapshot"), response: MAIL(`s${i}`, button) }, desktop("click", { ref_id: `@s${i}:e5` })];
+  assert.deepEqual(clicks(await oneByOne(t, NAMES.flatMap(click))), [0, NAMES.length]);
+  assert.deepEqual(clicks(await oneByOne(t, NAMES.map((name) => `${name} 說明`).flatMap(click))), [NAMES.length, 0]);
+
+  const snapshot = { ...desktop("snapshot"), response: MAIL("s1", "傳送") };
+  const byDesktop = ["double_click", "triple_click", "hover"].map((tool) => desktop(tool, { ref_id: "@s1:e5" }));
+  assert.deepEqual((await oneByOne(t, [snapshot, ...byDesktop])).ran(), names([snapshot, byDesktop[2]!]));
+  const read = { ...chrome("read_page"), response: PAGE };
+  const byChrome = ["double_click", "triple_click", "hover"].map((action) => chrome("computer", { action, ref: "ref_2" }));
+  assert.deepEqual(clicks(await oneByOne(t, [read, ...byChrome])), [1, 2]);
+});
 
 test("網頁的按鈕：從 read_page 和 find 查名稱；同一個編號有兩個名稱、別的分頁，或換過網頁以後，都算看不出來", async (t) => {
   const read = { ...chrome("read_page"), response: PAGE };

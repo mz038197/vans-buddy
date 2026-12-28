@@ -6,7 +6,7 @@ export type StepInput = Record<string, unknown>;
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
 /** Where a command starts: at the start of a line, after a separator, or after a word that runs the next one. A path can come before the name. */
-const START = String.raw`(?:^|[;&|({\n\x60]|\b(?:sudo|xargs|exec|env|then|do|else|\/c)\s|\s-c(?:ommand)?\s)\s*["'&]?\s*["']?(?:[^\s"';&|]*[\\/])?`;
+const START = String.raw`(?:^|[;&|({\n\x60]|\b(?:sudo|xargs|exec|env|then|do|else)\s|\bcmd(?:\.exe)?(?:\s+\/\S+)*?\s+\/{1,2}c\s|\s-c(?:ommand)?\s)\s*["'&]?\s*["']?(?:[^\s"';&|]*[\\/])?`;
 const END = String.raw`(?=\.exe|\s|["';&|)]|$)`;
 const DELETES = new RegExp(
   `${START}(?:rm|rmdir|rd|del|erase|ri|unlink|shred|clc)${END}|` +
