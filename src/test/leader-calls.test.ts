@@ -147,3 +147,162 @@ test("掛斷以前交代的事，在新的通話做完：前台收到結果，�
   w.buddy.say({ kind: "done", text: "今天晴天", about: 2 });
   assert.deepEqual(next.said.filter((s) => s.text), [{ text: "結果：講義打開了。" }, { text: "結果：今天晴天", delegation: "b" }]);
 });
+
+// ---- 問題 ----
+
+const ASKED = "關於「寄成績單」：要寄給 30 位家長嗎？";
+const question = (w: Words, { text = "要寄給 30 位家長嗎？", thing = "寄成績單", about = 1, read = 1, member = "m1" } = {}) =>
+  w.buddy.say({ kind: "question", text, thing, about, read, member });
+/** The 組長 gets it at about `startMs` + 3000. */
+const answer = (startMs: number, text: string) => [...teacherSays(startMs, [text]), ...delegation(startMs + 2000, `answer-${startMs}`)];
+const questionsIn = ({ said }: FakeCall) => said.map((s) => s.text).filter((text) => text.startsWith("問題："));
+const MINUTES_10 = 10 * 60_000;
+
+test("掛斷以後的問題：響問題的提示音，顯示文字，不說話；一次還是只問一個", async () => {
+  const w = await hungUp();
+  assert.equal(question(w), TEXT.questionKept);
+  assert.deepEqual(w.cues, ["question"]);
+  assert.equal(w.bubble(), ASKED);
+  assert.deepEqual(w.said().filter((s) => s.text), []);
+  assert.equal(question(w, { text: "哪裡的天氣？", thing: "查天氣", member: "m2" }), TEXT.questionWaits("要寄給 30 位家長嗎？", 1));
+  assert.deepEqual(w.cues, ["question"]);
+});
+
+test("下次通話先念問題，再念結果；老師的回答送給組長，組長接著做以後問題就結束", async () => {
+  const w = await hungUp();
+  done(w, "今天晴天。", "m2");
+  question(w);
+  const WEATHER = "關於「幫我打開講義」：今天晴天。";
+  assert.equal(w.bubble(), `${ASKED}｜${TEXT.moreReports(1)}`);
+  // The question is from 500 to 4100, and the result from 5000 to 8300.
+  const next = await w.callAgain([...frontSays(500, ASKED), ...frontSays(5000, WEATHER), ...answer(10_000, "可以寄")]);
+  assert.equal(waitingOf(next), `1. 問題：${ASKED}\n2. 結果：${WEATHER}`);
+  await w.pass(14_000);
+  assert.deepEqual(questionsIn(next), []);
+  assert.ok(w.agent.prompts[1].includes("\n老師：可以寄\n"), w.agent.prompts[1]);
+  void w.buddy.toolGate.mayRun("tell", "SendMessage", "", { to: "m1" });
+  w.buddy.toolGate.ended("tell", true);
+  w.buddy.click();
+  assert.equal(w.bubble(), null);
+  assert.deepEqual(w.cues, ["result", "question"]);
+  await w.pass(MINUTES_10);
+  assert.equal(w.agent.prompts.length, 2);
+});
+
+test("掛斷時還開著的問題在下次通話照樣有效，10 分鐘照算；沒有回答時，組長收到「當作不同意」", async () => {
+  const w = await hungUp();
+  await w.pass(1000);
+  question(w);
+  await w.pass(5 * 60_000);
+  const next = await w.callAgain(frontSays(500, ASKED));
+  await w.pass(5000);
+  // Another question does not take its place.
+  assert.equal(question(w, { text: "哪裡的天氣？", thing: "查天氣", member: "m2" }), TEXT.questionWaits("要寄給 30 位家長嗎？", 1));
+  await w.pass(5 * 60_000 - 7000);
+  assert.equal(w.agent.prompts.length, 1);
+  await w.pass(1000);
+  assert.deepEqual(w.agent.prompts.slice(1), [TEXT.questionTimeout("要寄給 30 位家長嗎？", 1)]);
+  assert.equal(question(w, { text: "哪裡的天氣？", thing: "查天氣", member: "m2" }), TEXT.questionAsked);
+  assert.equal(questionsIn(next).length, 1);
+});
+
+test("10 分鐘到了，沒有通話：文字收起來，組長說沒有做時響結果的提示音", async () => {
+  const w = await hungUp();
+  question(w);
+  await w.pass(MINUTES_10 + 100);
+  assert.equal(w.bubble(), null);
+  done(w, "成績單沒有寄出。");
+  assert.deepEqual(w.cues, ["question", "result"]);
+});
+
+test("通話中的問題，還沒有念完就掛斷：響問題的提示音；念過的不響，但是都留到下次先念", async () => {
+  // Read from 6000 to 9500.
+  for (const [hangUpMs, rings] of [[5500, true], [7000, true], [11_000, false]] as const) {
+    const w = await inCall([...ONE_THING, ...frontSays(6000, ASKED)]);
+    await w.to(5000);
+    question(w);
+    done(w, "今天晴天。", "m2");
+    await w.to(hangUpMs);
+    w.buddy.click();
+    assert.deepEqual(w.cues, [rings ? "question" : "result"], String(hangUpMs));
+    assert.ok(w.bubble()!.startsWith(ASKED));
+    assert.ok(waitingOf(await w.callAgain()).startsWith(`1. 問題：${ASKED}\n2. 結果：`));
+  }
+});
+
+test("前台接通以後沒有念問題：夥伴請它念一次，念過才輪到結果；有念或老師已經回答時，夥伴不重念", async () => {
+  const w = await hungUp();
+  question(w);
+  done(w, "今天晴天。", "m2");
+  const silent = await w.callAgain(frontSays(8000, ASKED));
+  await w.pass(7000);
+  assert.deepEqual(silent.said, [{ text: `問題：${ASKED}` }]);
+  await w.pass(9000);
+  assert.deepEqual(silent.said.slice(1), [{ text: "結果：關於「幫我打開講義」：今天晴天。" }]);
+  w.buddy.click();
+  for (const script of [frontSays(500, ASKED), answer(200, "可以寄")]) {
+    const next = await w.callAgain(script);
+    await w.pass(12_000);
+    assert.deepEqual(questionsIn(next), []);
+    w.buddy.click();
+  }
+});
+
+test("正在接通時來的問題：不響，接通以後請前台念，老師可以回答", async () => {
+  const w = await hungUp();
+  w.calls.plan = { script: answer(6000, "可以寄") };
+  w.buddy.click();
+  question(w);
+  await w.pass(1700);
+  assert.deepEqual(w.calls.started[1].said, [{ text: `問題：${ASKED}` }]);
+  assert.deepEqual(w.cues, []);
+  await w.pass(10_000);
+  assert.equal(question(w, { text: "要寄還是不寄？", read: 2 }), TEXT.questionAsked);
+});
+
+test("掛斷以後說「全部停止」：問題和文字都沒有了，也不再響", async () => {
+  const w = await hungUp();
+  question(w);
+  w.buddy.stopAll();
+  assert.equal(w.bubble(), null);
+  assert.deepEqual(w.cues, ["question"]);
+  assert.equal(waitingOf(await w.callAgain()), "");
+});
+
+// ---- 沒有同意就不做 ----
+
+const DELETE_IT = ["Bash", "m1", { command: "rm 舊名單.txt" }] as const;
+
+test("掛斷後的確認點：沒有回答以前那一步不會做；下次通話同意、組長登記以後才做得到", async () => {
+  const w = await hungUp();
+  question(w, { text: "要刪除舊名單嗎？", thing: "刪除舊名單" });
+  assert.equal(await w.buddy.toolGate.mayRun("d1", ...DELETE_IT), TEXT.needsConsent(["delete"]));
+  w.buddy.toolGate.batchOver(["d1"], "m1");
+  await w.callAgain(answer(5000, "好，刪掉"));
+  assert.equal(await w.buddy.toolGate.mayRun("d2", ...DELETE_IT), TEXT.needsConsent(["delete"]));
+  w.buddy.toolGate.batchOver(["d2"], "m1");
+  await w.pass(9000);
+  w.buddy.toolGate.registerConsent("m1", ["delete"]);
+  // The 同意 stays over a 掛斷.
+  w.buddy.click();
+  assert.equal(await w.buddy.toolGate.mayRun("d3", ...DELETE_IT), null);
+});
+
+test("掛斷後的權限請求：響一聲，組員在原地等；下次通話回答以後才允許", async () => {
+  const w = await hungUp();
+  const r: { result?: string | null } = {};
+  const options = [{ optionId: "no", kind: "reject_once" as const }, { optionId: "yes", kind: "allow_once" as const }];
+  void w.buddy.permissionRequest({ tool: "Bash", title: "date", options }, "m1").then((result) => (r.result = result));
+  await w.pass(100);
+  assert.match(w.agent.prompts[1], /權限請求 1/);
+  assert.equal(question(w, { text: "要允許它查日期嗎？", thing: "查日期" }), TEXT.questionKept);
+  assert.deepEqual(w.cues, ["question"]);
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionNotAsked);
+  await w.callAgain([...frontSays(300, "關於「查日期」：要允許它查日期嗎？"), ...answer(5000, "可以")]);
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionNotAsked);
+  await w.pass(9000);
+  assert.deepEqual(r, {});
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionAnswered(true));
+  await w.pass();
+  assert.deepEqual(r, { result: "yes" });
+});

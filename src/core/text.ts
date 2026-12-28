@@ -119,6 +119,8 @@ export const TEXT = {
   teacherTooEarly: "老師（前台還在說話時）",
   saidIt: "已經交給前台念。",
   questionAsked: "已經交給前台念。老師說話以後，你會收到新的訊息，所以這一輪先結束。",
+  /** The answer to a question without a 通話. */
+  questionKept: "現在沒有通話，所以還沒有念。夥伴會告訴老師有問題，下次通話開始時先念。10 分鐘照算。老師回答以後，你會收到新的訊息，所以這一輪先結束。",
   questionNeedsThing: "沒有念：問題要填 thing，用幾個字說是哪一件事，例如「寄成績單」。填好再說一次。",
   questionHeld: "沒有念：老師又說了新的話，你還沒看到。這一輪先結束，新的話馬上會給你。看完再決定還要不要問。",
   /** `newest`: the number of the newest message. A wrong `read` gives this too, and then no new message comes. */

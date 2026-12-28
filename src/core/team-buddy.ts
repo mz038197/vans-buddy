@@ -139,21 +139,27 @@ export class TeamBuddy {
   private dictation = false;
 
   constructor(private readonly ports: TeamPorts) {
-    this.questions = new TeamQuestions(ports.clock, (text, noAnswer) => {
-      this.asksNoMore(noAnswer);
-      void this.notify(text);
+    this.questions = new TeamQuestions(ports.clock, {
+      tell: (text, noAnswer) => {
+        this.asksNoMore(noAnswer);
+        void this.notify(text);
+      },
+      onAsk: (named) => {
+        if (this.talk) this.sayTo(this.talk, forFront.question(named));
+      },
+      onChange: () => this.look.render(),
     });
     this.reports = new WaitingReports<Sent>(ports.clock, {
       onSay: (message, text) => {
         if (this.talk) this.sayTo(this.talk, text.full, message);
       },
       onRead: () => {},
-      mustWait: () => false,
+      mustWait: () => this.questions.unread,
       privacyMode: () => false,
     });
     this.look = new TeamLook(ports.view, {
       inCall: () => this.talk !== null,
-      question: () => null,
+      question: () => this.questions.waiting,
       results: () => ({ count: this.reports.count, newest: this.reports.newest?.full ?? null }),
     });
     this.screen = new ScreenTurn(ports.clock, () => this.toolGate.check());
@@ -189,7 +195,7 @@ export class TeamBuddy {
   click(): void {
     if (this.talk) return this.endCall();
     // The 前台 reads the 待回報 first.
-    const opening = this.reports.opening(null);
+    const opening = this.reports.opening(this.questions.opening());
     const call = this.ports.call.start((event) => {
       if (this.talk === talk) this.callEvent(talk, event);
     }, { instructions: teamFrontInstructions(DEFAULT_LANGUAGE), ...(opening !== undefined && { opening }) });
@@ -270,6 +276,7 @@ export class TeamBuddy {
     }
     if (kind === "start" && message.started) return TEXT.startSaidBefore;
     if (kind === "done") return this.tellResult(message, thing || this.members.get(member ?? "")?.thing || message.words, { ok: true, text });
+    if (kind === "question") return this.ask(message, { text, about, thing, read, member }) + gone;
     const { talk } = this;
     if (!talk?.connected) return TEXT.callIsOver;
     const own = kind === "other" && talk === message.talk && !message.frontAnswered ? answerOfFront(message) : "";
@@ -278,33 +285,36 @@ export class TeamBuddy {
       message.frontAnswered = true;
       return TEXT.frontAnswered(own);
     }
-    const now = talk.connected.now();
-    let putOff: { text: string; about: number } | null = null;
-    if (kind === "question") {
-      if (!thing) return TEXT.questionNeedsThing;
-      // Also when the question must wait: its work is not done.
-      const asker = this.members.get(member ?? "");
-      if (asker) asker.asks = true;
-      const wait = this.asksWhich ? null : this.questions.refuse(talk, about, member);
-      if (wait !== null) return wait + gone;
-      const newest = this.sent.length;
-      const unread = talk.connected.messages.waiting ? TEXT.questionHeld : read !== newest ? TEXT.questionUnread(newest) : null;
-      const holds = this.holds.get(message.matter) ?? 0;
-      if (unread !== null && holds < MAX_HOLDS) {
-        this.holds.set(message.matter, holds + 1);
-        return unread + gone;
-      }
-      this.holds.clear();
-      this.asksWhich = false;
-      putOff = this.questions.asked(talk, about, text, now, member);
-    }
     message.spoke = true;
     if (kind === "start") message.started = true;
-    const ask = (question: string) => forFront.question(thing ? TEXT.questionAbout(thing, question) : question);
-    const words = { start: forFront.narration, question: ask, other: (other: string) => other }[kind](text);
-    this.sayTo(talk, words, message);
-    if (kind !== "question") return TEXT.saidIt;
-    return TEXT.questionAsked + gone + (putOff ? TEXT.questionPutOff(putOff.text, putOff.about) : "");
+    this.sayTo(talk, kind === "start" ? forFront.narration(text) : text, message);
+    return TEXT.saidIt;
+  }
+
+  /** The 組長 asks the teacher. Without a connected 通話, the question waits for the next one. Returns what the 組長 must know. */
+  private ask(message: Sent, { text, about, thing, read, member }: Omit<LeadSays, "kind">): string {
+    if (!thing) return TEXT.questionNeedsThing;
+    // Also when the question must wait: its work is not done.
+    const asker = this.members.get(member ?? "");
+    if (asker) asker.asks = true;
+    const wait = this.asksWhich ? null : this.questions.refuse(about, member);
+    if (wait !== null) return wait;
+    const talk = this.talk?.connected ? this.talk : null;
+    const newest = this.sent.length;
+    const unread = talk?.connected?.messages.waiting ? TEXT.questionHeld : read !== newest ? TEXT.questionUnread(newest) : null;
+    const holds = this.holds.get(message.matter) ?? 0;
+    if (unread !== null && holds < MAX_HOLDS) {
+      this.holds.set(message.matter, holds + 1);
+      return unread;
+    }
+    this.holds.clear();
+    this.asksWhich = false;
+    message.spoke = true;
+    const named = TEXT.questionAbout(thing, text);
+    const putOff = this.questions.asked(talk?.connected ? { talk, askedMs: talk.connected.now() } : null, { about, text, named, member });
+    if (talk) this.sayTo(talk, forFront.question(named), message);
+    else this.look.ring("question");
+    return (talk ? TEXT.questionAsked : TEXT.questionKept) + (putOff ? TEXT.questionPutOff(putOff.text, putOff.about) : "");
   }
 
   /** A thing is over. The teacher hears it now or in the next 通話. `name`: the thing. Returns what the 組長 must know. */
@@ -397,7 +407,9 @@ export class TeamBuddy {
       });
       talk.connected = { messages, now };
       this.look.silence();
-      this.reports.connected({ transcript: talk.transcript, now, frontSpeaks: () => talk.frontSpeaks });
+      const connected = { transcript: talk.transcript, now, frontSpeaks: () => talk.frontSpeaks };
+      this.questions.connected(talk, connected);
+      this.reports.connected(connected);
     } else if (event.type === "words") {
       if (!event.text.trim()) return;
       talk.transcript.hear(event);
@@ -414,6 +426,7 @@ export class TeamBuddy {
   /** The 前台 said something, or its voice stopped. */
   private frontSpoke() {
     this.reports.frontSpoke();
+    this.questions.frontSpoke();
   }
 
   /** 「停」 and 「全部停」 come without a 派工. The same sentence can come again with more words: never do it twice. */
@@ -530,12 +543,14 @@ export class TeamBuddy {
     const last = talk.transcript.between(0, Infinity).at(-1);
     if (last && !last.complete) this.stopWhenSaid(talk, last);
     this.reports.disconnected();
+    const waits = this.questions.unheard ? "question" : this.reports.count ? "result" : undefined;
+    this.questions.disconnected();
     this.talk = null;
     talk.connected?.messages.close();
     talk.transcript.close();
     void talk.call.end();
     // What the teacher did not hear to its end waits now. Without a connected 通話, its sound came already.
-    this.look.ring(talk.connected && this.reports.count ? "result" : undefined);
+    this.look.ring(talk.connected ? waits : undefined);
     this.look.render();
   }
 
