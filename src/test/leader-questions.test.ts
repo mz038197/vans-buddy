@@ -3,8 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TEXT } from "../core/text";
+import { LEAD_RULES, teamSession } from "../main/team-rules";
 import { delegation, frontSays, teacherSays } from "./fake-call";
-import { atWork, DELETE, inCall, OPEN, register, say, start } from "./fake-team";
+import { atWork, DELETE, inCall, OPEN, permit, register, say, start } from "./fake-team";
 
 const MAIL = [...teacherSays(500, ["把成績單寄給家長"]), ...delegation(2900, "a")];
 /** The 組長 gets it at about `startMs` + 3000. */
@@ -116,6 +117,65 @@ test("問題還沒念完時說的話，組長看得出來；念完以後說的�
   assert.ok(w.agent.prompts[2].startsWith("老師：可以寄\n"), w.agent.prompts[2]);
 });
 
+// ---- a 權限開關 is off ----
+
+const BASH = { tool: "Bash", title: "date", options: [{ optionId: "no", kind: "reject_once" as const }, { optionId: "yes", kind: "allow_once" as const }] };
+/** `result`: undefined while the 組員 still waits. */
+const request = (w: Awaited<ReturnType<typeof inCall>>, signal?: AbortSignal) => {
+  const r: { result?: string | null } = {};
+  void w.buddy.permissionRequest({ ...BASH, signal }, "m1").then((result) => (r.result = result));
+  return r;
+};
+
+test("權限請求送給組長；老師在問題以後沒有說話時，組長不能允許；老師回答以後才可以，而且只有一次", async () => {
+  const w = await inCall([...MAIL, ...answer(9000, "可以")]);
+  await w.to(5000);
+  const r = request(w);
+  await w.to(5100);
+  assert.match(w.agent.prompts[1], /權限請求 1：組員 m1 .*date.*「執行指令」被關掉了/);
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionNotAsked);
+  w.buddy.say(question("要允許它查日期嗎？"));
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionNotAsked);
+  await w.to(8000);
+  assert.deepEqual(r, {});
+  await w.to(13_000);
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionAnswered(true));
+  await w.to(13_100);
+  assert.deepEqual(r, { result: "yes" });
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionGone(1));
+  // The question is over too.
+  assert.equal(w.buddy.say(question("要寄嗎？", 1)), TEXT.questionAsked);
+});
+
+test("老師回答的是請求以前的問題時，組長不能用它允許；不同意隨時都可以", async () => {
+  const w = await inCall([...MAIL, ...answer(9000, "可以")]);
+  await w.to(5000);
+  w.buddy.say(question("要寄嗎？"));
+  const r = request(w);
+  await w.to(13_000);
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionNotAsked);
+  assert.equal(w.buddy.answerPermission(1, false), TEXT.permissionAnswered(false));
+  await w.to(13_100);
+  assert.deepEqual(r, { result: "no" });
+});
+
+test("權限請求：問了以後 10 分鐘沒有回答就不允許；掛斷以後沒有人能問時也一樣", async () => {
+  const w = await inCall(MAIL);
+  await w.to(5000);
+  const r = request(w);
+  await w.to(60_000);
+  w.buddy.say(question("要允許它查日期嗎？"));
+  await w.to(59_900 + MINUTES_10);
+  assert.deepEqual(r, {});
+  await w.to(60_100 + MINUTES_10);
+  assert.deepEqual(r, { result: "no" });
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionGone(1));
+  w.buddy.click();
+  const later = request(w);
+  await w.to(60_200 + 2 * MINUTES_10);
+  assert.deepEqual(later, { result: "no" });
+});
+
 // ---- with a fake Claude Code ----
 
 const CLEAN = [...teacherSays(500, ["把舊名單刪掉"]), ...delegation(2600, "a")];
@@ -147,4 +207,34 @@ test("組員做到一半的反問：組長把回答傳給同一個組員以後�
   await w.until(() => w.said().some((s) => s.text.endsWith("哪一份講義？")));
   await w.pass(6000);
   await w.until(() => w.said().some((s) => s.text.endsWith("哪裡的天氣？")));
+});
+
+test("權限開關關掉：老師同意後，組員那一步才做；組員自己不能允許", async (t) => {
+  const w = await atWork(t, {
+    prompts: [[[start("m1", [permit(1, true)], [{ tool: "Bash", permission: true }])]], [[permit(1, true)], [say("question", "要允許它執行指令嗎？")]], [[permit(1, true)]]],
+  }, [...teacherSays(500, ["查今天的日期"]), ...delegation(2600, "a"), ...answer(9000, "可以")]);
+  await w.until(() => w.said().some((s) => s.text.endsWith("要允許它執行指令嗎？")));
+  assert.deepEqual(w.told().filter((text) => text !== TEXT.questionAsked), [TEXT.memberCannotPermit, TEXT.permissionNotAsked]);
+  assert.ok(!w.ran().includes("Bash"));
+  await w.pass(6000);
+  await w.until(() => w.ran().includes("Bash"));
+});
+
+test("Claude Code 收回權限請求以後，組長的回答沒有作用", async (t) => {
+  const w = await atWork(t, { prompts: [[[start("m1", [{ tool: "Bash", permission: 50 }])]]], ends: [[[permit(1, false)]]] });
+  await w.until(() => w.told().includes(TEXT.permissionGone(1)));
+  assert.ok(!w.ran().includes("Bash"));
+});
+
+// ---- the instructions ----
+
+test("組長的說明：什麼不算回答，不同意或沒有回答時告訴老師沒有做，不能代替老師回答", () => {
+  for (const part of [
+    "問題念完以前說的話，和對學生說的「好」，不算回答",
+    "老師不同意，或 10 分鐘沒有回答時，不登記，也不做。用 say（done）告訴老師沒有做",
+    "同一個反問只問一次",
+    "不能代替老師回答",
+    "answer_permission",
+  ]) assert.ok(LEAD_RULES.includes(part), part);
+  assert.ok(teamSession().claudeOptions.agents.member.disallowedTools.includes("mcp__vans__answer_permission"));
 });

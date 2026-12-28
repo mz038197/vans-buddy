@@ -15,8 +15,8 @@ export type McpServer =
 /** One choice in a session/request_permission. */
 export interface PermissionOption { optionId: string; name: string; kind: PermissionOptionKind }
 export interface PermissionRequest { sessionId: string; toolCall: { toolCallId: string; title?: string; _meta?: { claudeCode?: { toolName?: string } } }; options: PermissionOption[] }
-/** The optionId to select, or null to answer "cancelled". */
-export type PermissionHandler = (req: PermissionRequest) => Promise<string | null>;
+/** The optionId to select, or null to answer "cancelled". `signal`: aborts when nobody waits for the answer any more. */
+export type PermissionHandler = (req: PermissionRequest, signal: AbortSignal) => Promise<string | null>;
 
 export interface AcpAgentOptions {
   /** The program to run, for example node (or Electron with ELECTRON_RUN_AS_NODE=1). */
@@ -80,8 +80,8 @@ export class AcpAgent implements AgentPort {
   private exitError: Error | null = null;
   /** The 組員 of this session. Only with onMember. */
   private readonly members = new Set<string>();
-  /** session/request_permission ids that wait for an answer. */
-  private readonly openPermissions = new Set<number>();
+  /** session/request_permission ids that wait for an answer. An abort tells the handler that nobody waits any more. */
+  private readonly openPermissions = new Map<number, AbortController>();
   /** The id of the current 對話 (ACP session), or null before start(). */
   sessionId: string | null = null;
 
@@ -143,7 +143,7 @@ export class AcpAgent implements AgentPort {
    */
   cancel(): void {
     if (this.sessionId) this.notify("session/cancel", { sessionId: this.sessionId });
-    for (const id of this.openPermissions) this.answerPermission(id, null);
+    for (const id of this.openPermissions.keys()) this.withdrawPermission(id);
   }
 
   /** End the adapter. Closing stdin makes it exit. */
@@ -184,6 +184,7 @@ export class AcpAgent implements AgentPort {
     }
     if (msg.method === undefined) return this.onResponse(msg);
     if (msg.method === "session/update") return this.onUpdate(msg.params);
+    if (msg.method === "$/cancel_request") return this.withdrawPermission(msg.params?.requestId);
     if (msg.method === "session/request_permission" && msg.id !== undefined) return void this.onPermission(msg.id, msg.params);
     if (msg.id !== undefined) this.write({ id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } });
   }
@@ -235,18 +236,26 @@ export class AcpAgent implements AgentPort {
   }
 
   private async onPermission(id: number, req: PermissionRequest) {
-    this.openPermissions.add(id);
+    const abort = new AbortController();
+    this.openPermissions.set(id, abort);
     const handler = this.opts.onPermission ?? allowOnce;
     let optionId: string | null;
     try {
-      optionId = await handler(req);
+      optionId = await handler(req, abort.signal);
     } catch {
       optionId = null;
     }
     this.answerPermission(id, optionId);
   }
 
-  /** Answer one permission request once. A request that cancel() already answered gets nothing more. */
+  /** Claude Code does not wait for this answer any more. */
+  private withdrawPermission(id: number) {
+    const abort = this.openPermissions.get(id);
+    this.answerPermission(id, null);
+    abort?.abort();
+  }
+
+  /** Answer one permission request once. A request that withdrawPermission() already answered gets nothing more. */
   private answerPermission(id: number, optionId: string | null) {
     if (!this.openPermissions.delete(id)) return;
     this.write({ id, result: { outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" } } });

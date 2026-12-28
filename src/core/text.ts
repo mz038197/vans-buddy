@@ -93,7 +93,13 @@ export const TEXT = {
   questionWaits: (question: string, about: number) =>
     `沒有念：「${question}」還在等老師回答，一次只問一個。不要重問。老師已經回答時，先把第 ${about} 則的事說完或做下去，再問別的。`,
   questionTimeout: (question: string, about: number) =>
-    `【夥伴通知。第 ${about} 則的問題「${question}」過了 10 分鐘，老師沒有回答，所以當作不同意。不要做那一步，也不要再問。用 say（done，about ${about}）告訴老師沒有做。】`,
+    `【夥伴通知。第 ${about} 則的問題「${question}」過了 10 分鐘，老師沒有回答，所以當作不同意。不要做那一步，也不要再問。用 say（done，about ${about}）告訴老師沒有做。老師其實回答過時，不用理這則。】`,
+  /** `question`: from permissionQuestion(). `step`: what the 組員 wants to do. */
+  permissionNeeded: (request: number, member: string, step: string, question: string) =>
+    `【夥伴通知。權限請求 ${request}：組員 ${member} 停在這一步等老師：${step}。${question}先用 say（question）問老師，說出這一步要做什麼。讀了老師的回答，再用 answer_permission（request ${request}）回答。】`,
+  permissionNotAsked: "沒有允許：你還沒有問老師，或老師在問題以後還沒有說話。先用 say（question）問，等老師回答。不能代替老師回答。",
+  permissionGone: (request: number) => `沒有權限請求 ${request}：已經回答過、等太久，或組員不需要了。`,
+  permissionAnswered: (agree: boolean) => (agree ? "已經允許這一次，組員會接著做。" : "已經告訴組員不能做這一步。"),
   noSuchMessage: (about: number, last: number) => `沒有念：沒有第 ${about} 則，最新的是第 ${last} 則。用對的編號再說一次。`,
   startSaidBefore: "沒有念：這一則已經說過開始了。不要重說，等做完再說結果。",
   callIsOver: "沒有念：現在沒有通話。不用重說。",
@@ -101,6 +107,7 @@ export const TEXT = {
   onlyMembersWork: "夥伴擋住這一步：組長不自己做事。用 Agent 派一個組員去做。",
   oneMemberOnly: "夥伴擋住這一步：還有組員在做事，一次只做一件。這件事先排隊，等那個組員做完再派。",
   memberCannotSpeak: "夥伴擋住這一步：組員不能對老師說話。做完或要問老師時，停下來告訴組長。",
+  memberCannotPermit: "夥伴擋住這一步：組員不能回答權限請求。等組長問老師。",
   questionNotAsked: "沒有問老師：確認點要填 action。填好再問一次。不是付款、送出、刪除或關閉時，用 kind: \"ask_back\" 問。",
   stepTooLate: "夥伴擋住這一步：它等太久，或這一批已經結束。",
   /** A 補充 in the same session. Other 指令 can be between it and its own 指令, so it names that one. */

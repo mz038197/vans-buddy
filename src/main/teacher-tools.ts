@@ -86,6 +86,21 @@ export function sayTool(buddy: () => { say(words: LeadSays): string }): BuddyToo
   });
 }
 
+/** For the 組長 only: its answer to a permission request of a 組員, after it asked the teacher (ADR 0012). `buddy`: the 夥伴核心, a TeamBuddy. */
+export function answerPermissionTool(buddy: () => { answerPermission(request: number, agree: boolean): string }): BuddyTool {
+  return defineTool({
+    name: "answer_permission",
+    description:
+      "Only for the 組長: answer a permission request (權限請求 N) of a 組員. First ask the teacher with say (kind=question) and read the answer. " +
+      "agree=true only when that answer clearly agrees. It allows this one step.",
+    inputSchema: {
+      request: z.number().int().describe("The number N of the 權限請求"),
+      agree: z.boolean().describe("true = the teacher agreed, false = the teacher did not agree"),
+    },
+    run: ({ request, agree }) => buddy().answerPermission(request, agree),
+  });
+}
+
 /** `newVersion`: with a 工具關卡, and the teacher has CALL_ANSWER_LIMIT_MS in place of 60 seconds. */
 export function askTeacherTool(teacher: TeacherAsker, newVersion = false): BuddyTool {
   if (newVersion) return askTeacherInCall(teacher);

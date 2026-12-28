@@ -4,6 +4,7 @@
 import { reasonOf } from "./call-commands";
 import { forFront, teamFrontInstructions } from "./front";
 import { DEFAULT_LANGUAGE } from "./language";
+import type { PermissionAsk } from "./permissions";
 import type { Call, CallBuddyPorts, CallEvent } from "./ports";
 import { isTeacher, TeamMessages, type TeamMessage } from "./team-messages";
 import { TeamQuestions } from "./team-questions";
@@ -16,8 +17,9 @@ export const SAY_KINDS = ["start", "question", "done", "other"] as const;
 /** One sentence of the 組長 for the teacher. `about`: the number of the message in which the teacher asked for this thing. */
 export interface LeadSays { text: string; about: number; kind: (typeof SAY_KINDS)[number] }
 
+const ANSWER_PERMISSION = "mcp__vans__answer_permission";
 /** The only tools of the 組長: it does not work on the computer itself. */
-const LEAD_TOOLS = new Set(["Agent", "SendMessage", "TaskStop", "ToolSearch", "mcp__vans__say", "mcp__vans__register_consent"]);
+const LEAD_TOOLS = new Set(["Agent", "SendMessage", "TaskStop", "ToolSearch", "mcp__vans__say", "mcp__vans__register_consent", ANSWER_PERMISSION]);
 const START_MEMBER = "Agent";
 const SAY = "mcp__vans__say";
 
@@ -141,6 +143,16 @@ export class TeamBuddy {
     return kind === "question" ? TEXT.questionAsked : TEXT.saidIt;
   }
 
+  /** A 權限開關 is off, and a 組員 needs it. The 組長 asks the teacher. `member`: its agentId. Resolves with the optionId of the answer. */
+  permissionRequest(ask: PermissionAsk, member: string): Promise<string | null> {
+    return this.questions.permission(ask, member);
+  }
+
+  /** The 組長 read the answer of the teacher to permission request number `request`. Returns what the 組長 must know. */
+  answerPermission(request: number, agree: boolean): string {
+    return this.questions.answerPermission(request, agree);
+  }
+
   private callEvent(talk: Talk, event: CallEvent) {
     if (event.type === "connected") {
       const connectedAt = this.ports.clock.now();
@@ -206,7 +218,7 @@ export class TeamBuddy {
 
   /** The rules for the steps of the 組長 and of the 組員 that the gate alone does not know. */
   private refuse(tool: string, by: string): string | null {
-    if (by !== "") return tool === SAY ? TEXT.memberCannotSpeak : null;
+    if (by !== "") return tool === SAY ? TEXT.memberCannotSpeak : tool === ANSWER_PERMISSION ? TEXT.memberCannotPermit : null;
     if (!LEAD_TOOLS.has(tool)) return TEXT.onlyMembersWork;
     if (tool !== START_MEMBER) return null;
     if (this.starting || this.working.size) return TEXT.oneMemberOnly;

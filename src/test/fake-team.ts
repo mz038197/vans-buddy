@@ -7,7 +7,8 @@ import path from "node:path";
 import { TeamBuddy } from "../core/team-buddy";
 import { AcpAgent } from "../main/acp";
 import { startBuddyMcp } from "../main/buddy-mcp";
-import { registerConsentTool, sayTool } from "../main/teacher-tools";
+import { permissionAsk } from "../main/permission-settings";
+import { answerPermissionTool, registerConsentTool, sayTool } from "../main/teacher-tools";
 import { ToolGateHook } from "../main/tool-gate-hook";
 import type { FakeStep, LeadScript } from "./fake-acp-agent";
 import { delegation, FakeCalls, teacherSays, type TimedEvent } from "./fake-call";
@@ -15,6 +16,7 @@ import { FakeAgent, FakeClock, flush } from "./fakes";
 
 export const say = (kind: string, text: string, about = 1): FakeStep => ({ tool: "mcp__vans__say", input: { kind, text, about } });
 export const register = (member: string, ...actions: string[]): FakeStep => ({ tool: "mcp__vans__register_consent", input: { member, actions } });
+export const permit = (request: number, agree: boolean): FakeStep => ({ tool: "mcp__vans__answer_permission", input: { request, agree } });
 export const start = (member: string, ...inside: FakeStep[][]): FakeStep => ({ tool: "Agent", member, inside });
 export const OPEN = "mcp__vans__open_file";
 export const DELETE: FakeStep = { tool: "Bash", input: { command: "rm 舊名單.txt" } };
@@ -28,7 +30,7 @@ export async function atWork(t: TestContext, lead: LeadScript, script: TimedEven
   const calls = new FakeCalls(clock, { script });
   const gate = new ToolGateHook(() => buddy.toolGate);
   await gate.start();
-  const mcp = await startBuddyMcp([sayTool(() => buddy), registerConsentTool(() => buddy.toolGate)]);
+  const mcp = await startBuddyMcp([sayTool(() => buddy), registerConsentTool(() => buddy.toolGate), answerPermissionTool(() => buddy)]);
   const agent = new AcpAgent({
     command: process.execPath,
     args: [path.join(__dirname, "fake-acp-agent.js")],
@@ -36,6 +38,7 @@ export async function atWork(t: TestContext, lead: LeadScript, script: TimedEven
     cwd: dir,
     mcpServers: () => [mcp.entry()],
     ...gate.agentOptions,
+    onPermission: (req, signal) => buddy.permissionRequest({ ...permissionAsk(req), signal }, req.sessionId),
     onMember: (member, working) => buddy.memberChanged(member, working),
   });
   t.after(() => {
