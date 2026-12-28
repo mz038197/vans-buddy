@@ -6,7 +6,8 @@ import { frontInstructions } from "../core/front";
 import { TEXT } from "../core/text";
 import { LEAD_RULES, MEMBER_RULES, teamSession } from "../main/team-rules";
 import { delegation, frontSays, frontSaysWithEcho, teacherSays } from "./fake-call";
-import { atWork, DELETE, inCall, ONE_THING, OPEN, register, say, start, staysOn } from "./fake-team";
+import type { FakeStep } from "./fake-acp-agent";
+import { atWork, DELETE, inCall, ONE_THING, OPEN, register, say, start, staysOn, tell } from "./fake-team";
 
 // ---- with a fake Claude Code ----
 
@@ -76,6 +77,21 @@ test("組長不能操作電腦；組員不能說話，也不能登記同意", as
   assert.deepEqual(w.told(), [TEXT.onlyMembersWork, TEXT.onlyMembersWork, TEXT.memberCannotSpeak, TEXT.onlyLeaderRegisters]);
   assert.deepEqual(w.ran(), ["Agent", "Read"]);
   assert.deepEqual(w.said().filter((s) => s.text), []);
+});
+
+// VC-660: ACP shows say, but not the call that starts a 組員 or gives it a message. So the gate hears of that call only when it asks.
+test("同一批先送話給組員或派組員、再說話，或反過來：兩步都照順序做，不會互等", async (t) => {
+  const SAY = "mcp__vans__say";
+  const calls: [string, FakeStep][] = [["SendMessage", tell("m1", [{ tool: "Read" }])], ["Agent", start("m2", [{ tool: "Read" }])]];
+  for (const [tool, call] of calls)
+    for (const callFirst of [true, false]) {
+      const words = say("other", "名單先不刪");
+      const w = await atWork(t, { prompts: [[[start("m1", [{ tool: OPEN }])], callFirst ? [call, words] : [words, call]]] });
+      await w.until(() => w.order().includes("over"));
+      const lead = w.order().filter((ran) => ran === tool || ran === SAY).slice(tool === "Agent" ? 1 : 0);
+      assert.deepEqual(lead, callFirst ? [tool, SAY] : [SAY, tool]);
+      assert.deepEqual(w.told(), [TEXT.saidIt]);
+    }
 });
 
 // ---- only the words ----

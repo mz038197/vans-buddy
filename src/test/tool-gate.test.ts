@@ -185,3 +185,10 @@ test("登記只給那個組員、那一類；dropConsent 以後就擋", async ()
   gate.dropConsent("m1");
   assert.equal(await remove("4", "m1"), TEXT.needsConsent(["delete"]));
 });
+
+test("說話沒有做成時，同一批後面才第一次來問的 SendMessage 還是擋住", async () => {
+  const gate = plainGate();
+  gate.seen("say");
+  gate.ended("say", false);
+  assert.equal(await gate.mayRun("tell", "SendMessage", "", { to: "m1" }), TEXT.earlierStepFailed);
+});

@@ -66,6 +66,8 @@ const FRONT_TOOLS = new Set([
 export const usesScreen = (tool: string) => switchForTool(tool) === "desktop" || FRONT_TOOLS.has(tool);
 /** Only the 組長 reads the answer of the teacher, so no subagent can register a 同意. */
 const REGISTER_CONSENT = "mcp__vans__register_consent";
+/** ACP does not show these calls in time, or not at all (claude-agent-acp 0.113.0). So the gate can hear of one for the first time when it asks. */
+const HIDDEN_TOOLS = new Set(["Agent", "SendMessage"]);
 
 export class ToolGate {
   /** null: its batch is over, so a late event of it must not go into the next batch. */
@@ -89,7 +91,7 @@ export class ToolGate {
   /** May this step run? Answers with null for yes, or with the reason for Claude Code. The answer can take as long as a 聽寫 or an earlier step. */
   mayRun(id: string, tool: string, by = "", input: StepInput = {}): Promise<string | null> {
     return new Promise((answer) => {
-      const step = this.note(id, by);
+      const step = this.note(id, by, HIDDEN_TOOLS.has(tool));
       if (step?.state !== "open") return answer(TEXT.stepTooLate);
       step.asked = { tool, by, input, answer };
       step.asked.limit = this.clock.setTimeout(() => {
@@ -238,14 +240,16 @@ export class ToolGate {
     asked?.answer(blocked);
   }
 
-  private note(id: string, by: string): Step | null {
+  /** `hidden`: a new step of this kind goes before those that did not ask yet. Claude Code asks in the order of the batch, so they come after it (VC-660). */
+  private note(id: string, by: string, hidden = false): Step | null {
     const known = this.steps.get(id);
     if (known) this.lanes.set(by, known.lane);
     if (known !== undefined) return known;
     const lane = this.lanes.get(by) ?? [];
     this.lanes.set(by, lane);
     const step: Step = { id, lane, state: "open", known: false, tool: null, runs: null, permitted: false, stop: new AbortController(), asked: null };
-    lane.push(step);
+    const next = hidden ? lane.findIndex((s) => s.state === "open" && !s.known) : -1;
+    lane.splice(next < 0 ? lane.length : next, 0, step);
     this.steps.set(id, step);
     return step;
   }
