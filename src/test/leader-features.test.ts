@@ -1,7 +1,7 @@
-// The things that the 通話 of CallBuddy can do, on the core with a 組長 and its 組員 (VC-657): 隱私模式, English, 換投影片, 聽寫, 指令紀錄 and the end of a 通話.
+// The things around the work of the 組長 and its 組員 in a 通話 (VC-657): 隱私模式, English, 換投影片, 聽寫, 指令紀錄 and the end of a 通話.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { teamFrontInstructions } from "../core/front";
+import { frontInstructions } from "../core/front";
 import { TEXT } from "../core/text";
 import { LEAD_RULES } from "../main/team-rules";
 import { delegation, frontSays, teacherSays, type TimedEvent } from "./fake-call";
@@ -378,7 +378,7 @@ test("English：前台、組長的話、問題和結果都是英文，待回報�
   w.buddy.click();
   w.buddy.languageChanged("en");
   const call = await w.callAgain(ONE_THING);
-  assert.equal(call.setup.instructions, teamFrontInstructions("en"));
+  assert.equal(call.setup.instructions, frontInstructions("en"));
   await w.pass(4000);
   assert.deepEqual(w.agent.promptLanguages, ["en"]);
   w.buddy.say({ kind: "start", text: "Opening the notes", about: 1 });
@@ -407,7 +407,7 @@ test("通話中改夥伴語言：這次通話照原來的，下一次通話才�
   assert.deepEqual(w.agent.promptLanguages, ["zh-TW", "zh-TW", "zh-TW"]);
   w.buddy.click();
   const next = await w.callAgain(ONE_THING);
-  assert.equal(next.setup.instructions, teamFrontInstructions("en"));
+  assert.equal(next.setup.instructions, frontInstructions("en"));
   await w.pass(4000);
   assert.equal(w.agent.promptLanguages.at(-1), "en");
 });

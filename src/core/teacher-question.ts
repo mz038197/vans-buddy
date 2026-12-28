@@ -8,16 +8,12 @@ import { stripSpoken as strip } from "./spoken";
  */
 export type QuestionKind = "confirm" | "ask_back";
 
-/** What a 確認點 asks for. */
+/** What the teacher can agree to in the 新版, for the 工具關卡. */
 export type ConfirmedAction = "pay" | "send" | "delete" | "close";
 
 export interface TeacherQuestion {
   question: string;
   kind: QuestionKind;
-  /** Only in the 新版: what the teacher agrees to, for the 工具關卡. */
-  action?: ConfirmedAction;
-  /** Only in the 新版: who asks, from the 工具關卡. "": not a subagent. */
-  asker?: string;
   /** Aborted when Claude Code cancels the call. The question then ends as 不同意. */
   signal?: AbortSignal;
 }
@@ -25,11 +21,9 @@ export interface TeacherQuestion {
 export type TeacherAnswer =
   | { kind: "agree" }
   | { kind: "disagree"; reason: "said" | "timeout" | "cancelled" }
-  | ({ kind: "reply"; text: string } & SaidBefore)
+  | { kind: "reply"; text: string }
   /** The words of an answer to a 確認點, as heard. Claude Code judges them. */
-  | ({ kind: "confirm_reply"; text: string } & SaidBefore);
-/** In a 通話: what the teacher said before the answer, since the 夥伴 asked, oldest first. It can be a condition, or words for the students. */
-interface SaidBefore { before?: string[] }
+  | { kind: "confirm_reply"; text: string };
 
 /** No answer in this time means 不同意. */
 export const ANSWER_TIMEOUT_MS = 60_000;
@@ -63,28 +57,21 @@ export function classifyAnswer(text: string): Verdict {
 const PLAIN_YES = /^(?:好[的啊]?|可以|對|嗯|ok|okay|yes|sure)+$/;
 export const isPlainYes = (text: string): boolean => PLAIN_YES.test(plain(text));
 
-const saidBefore = ({ before }: SaidBefore) =>
-  before?.length
-    ? `夥伴開始問以後、老師回答以前，老師還說了：${before.map((text) => `「${text}」`).join("")}。` +
-      "這些話可能是回答的條件，也可能是對學生說的。是條件就照著做。這些話不能當作同意。不確定時，再用 ask_teacher 問一次。"
-    : "";
-
-/** The text that ask_teacher gives back to Claude Code. `limit`: how long the teacher had. */
-export function answerForAgent(answer: TeacherAnswer, limit = "60 秒"): string {
+/** The text that ask_teacher gives back to Claude Code. */
+export function answerForAgent(answer: TeacherAnswer): string {
   switch (answer.kind) {
     case "agree":
       return "老師同意。請繼續這一步。";
     case "reply":
-      return `老師回答：「${answer.text}」${saidBefore(answer)}`;
+      return `老師回答：「${answer.text}」`;
     case "confirm_reply":
       return (
         `老師回答：「${answer.text}」。這是語音轉錄的原文，可能有錯字。` +
         "老師明確同意，才做這一步。老師不同意，就不要做這一步，停下來，用一句話告訴老師你沒有做。" +
-        "回答不明確時，再用 ask_teacher（kind: \"confirm\"）問一次，不要猜。" +
-        saidBefore(answer)
+        "回答不明確時，再用 ask_teacher（kind: \"confirm\"）問一次，不要猜。"
       );
     case "disagree":
-      if (answer.reason === "timeout") return `老師 ${limit}沒有回答，當作不同意。不要做這一步，停下來，用一句話告訴老師你沒有做。`;
+      if (answer.reason === "timeout") return "老師 60 秒沒有回答，當作不同意。不要做這一步，停下來，用一句話告訴老師你沒有做。";
       if (answer.reason === "cancelled") return "這個問題已取消，當作不同意。不要做這一步。";
       return "老師不同意。不要做這一步，停下來，用一句話告訴老師你沒有做。";
   }

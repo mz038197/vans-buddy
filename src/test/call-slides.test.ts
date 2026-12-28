@@ -7,15 +7,17 @@ import { createBuddy } from "../core/buddy-core";
 import type { HelperProcess } from "../main/helper-process";
 import { PowerPointSlides } from "../main/slides";
 import { delegation, frontSays, frontSaysWithEcho, inAnyOrder, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
-import { FakeAgent, FakeClock, flush } from "./fakes";
+import { FakeLead } from "./fake-lead";
+import { FakeClock, flush } from "./fakes";
 
 const said = (startMs: number, ...pieces: string[]) => teacherSays(startMs, pieces);
 
 /** The 新版 in a 通話 that is connected now, and that gets the events of `script`. The test plays the 大腦 with `agent`. */
 async function inCall(script: TimedEvent[]) {
-  const agent = new FakeAgent();
+  const agent = new FakeLead();
   const f = makeCallFakes({ agent, call: { connectMs: 1700, script } });
   const buddy = createBuddy(true, f.ports);
+  agent.leads(buddy);
   void buddy.start();
   await flush();
   await agent.ready();
@@ -35,11 +37,11 @@ test("大腦在做指令時，「下一頁」馬上換頁：不排隊，不記�
   await t.pass(7500);
   assert.deepEqual(t.slides.turns, ["next"]);
   assert.deepEqual(t.agent.prompts, ["打開小畫家"]);
-  assert.deepEqual(t.buddy.history().map((r) => r.text), ["打開小畫家"]);
   assert.deepEqual(t.call.said, [{ text: "", delegation: "work-5500" }]);
   await t.agent.reply("打開了。");
   await t.pass(2000);
   assert.deepEqual(t.agent.prompts, ["打開小畫家"]);
+  assert.deepEqual(t.buddy.history().map((r) => r.text), ["打開小畫家"]);
 });
 
 test("每一種說法都換頁，也可以有「夥伴」「請」「吧」和簡體字", async () => {
@@ -74,7 +76,8 @@ test("同一句話重複派工時，只換一頁；老師再說一次就再換�
     const t = await inCall(seed ? inAnyOrder(twice, seed, 200) : twice);
     await t.pass(7000);
     assert.deepEqual(t.slides.turns, ["next"], `seed ${seed}`);
-    assert.deepEqual(t.call.said, [{ text: "", delegation: "work-1800" }, { text: "", delegation: "work-2400" }], `seed ${seed}`);
+    // The 組長 can hear of the second 派工, but not of the words, so it does not turn the page again.
+    assert.ok(t.agent.prompts.length <= 1 && t.agent.prompts.every((words) => words === ""), `seed ${seed}: ${t.agent.prompts}`);
   }
   const again = await inCall([...said(500, "下一頁"), ...delegation(1300), ...said(3000, "下一頁"), ...delegation(3800)]);
   await again.pass(7000);
@@ -149,12 +152,6 @@ test("老師用「下一頁」打斷前台說的「上一頁」：照樣換到�
   await t.pass(6000);
   assert.deepEqual(t.slides.turns, ["next"]);
   assert.deepEqual(t.call.said, [{ text: "", delegation: "work-2200" }]);
-
-  // Without a slide show, the 大腦 gets the command and not only the part that the echo rule left.
-  const noShow = await inCall([...frontSays(1000, "回到上一頁了。"), ...said(1300, "下一頁"), ...delegation(2200)]);
-  noShow.slides.answer = async () => false;
-  await noShow.pass(6000);
-  assert.deepEqual(noShow.agent.prompts, ["下一頁"]);
 });
 
 test("老師說完「下一頁」馬上接著講課時，派工是「下一頁」的：換頁，講課不交給大腦", async () => {
@@ -167,7 +164,7 @@ test("老師說完「下一頁」馬上接著講課時，派工是「下一頁�
   const work = await inCall([...said(500, "下一頁"), ...teacherSays(1700, ["放大"], soon), ...delegation(2200)]);
   await work.pass(9000);
   assert.deepEqual(work.slides.turns, []);
-  assert.deepEqual(work.reader.got, [{ words: "放大", before: ["下一頁"] }]);
+  assert.deepEqual(work.agent.prompts, ["下一頁｜放大"]);
 });
 
 // ---- the helper that gives PowerPoint the commands ----

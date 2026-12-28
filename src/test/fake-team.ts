@@ -9,8 +9,8 @@ import { TeamBuddy } from "../core/team-buddy";
 import { AcpAgent } from "../main/acp";
 import { z } from "zod";
 import { defineTool, startBuddyMcp } from "../main/buddy-mcp";
-import { permissionAsk } from "../main/permission-settings";
-import { answerPermissionTool, registerConsentTool, sayTool, stopMemberTool } from "../main/teacher-tools";
+import { teamAgentOptions } from "../main/team-session";
+import { teamTools } from "../main/teacher-tools";
 import { ToolGateHook } from "../main/tool-gate-hook";
 import type { FakeStep, LeadScript } from "./fake-acp-agent";
 import { delegation, type FakeCalls, makeCallFakes, sound, teacherSays, type TimedEvent } from "./fake-call";
@@ -84,17 +84,14 @@ export async function atWork(t: TestContext, lead: LeadScript, script: TimedEven
       return "ok";
     },
   });
-  const mcp = await startBuddyMcp([sayTool(() => buddy), registerConsentTool(() => buddy.toolGate), answerPermissionTool(() => buddy), stopMemberTool(() => buddy), longTool], (call) => buddy.toolGate.stopSignal(call));
+  const mcp = await startBuddyMcp([...teamTools(() => buddy), longTool], (call) => buddy.toolGate.stopSignal(call));
   const agent = new AcpAgent({
     command: process.execPath,
     args: [path.join(__dirname, "fake-acp-agent.js")],
     env: { ...process.env, FAKE_ACP_LOG: log, FAKE_ACP_LEAD: JSON.stringify(lead) },
     cwd: dir,
     mcpServers: () => [mcp.entry()],
-    ...gate.agentOptions,
-    onPermission: (req, signal) => buddy.permissionRequest({ ...permissionAsk(req), signal }, req.sessionId),
-    onMember: (member, working, stopped) => buddy.memberChanged(member, working, stopped),
-    onMemberStep: (member, title) => buddy.memberStep(member, title),
+    ...teamAgentOptions(() => buddy, gate.agentOptions),
   });
   t.after(() => {
     agent.close();

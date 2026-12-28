@@ -1,15 +1,21 @@
 // 待回報 of the 新版 (ADR 0008): the results that the teacher did not hear yet. The next 通話 starts with them.
-// The questions that wait are in call-questions.ts. They always go first.
-import type { CommandEnd } from "./call-commands";
-import type { QuestionCall } from "./call-questions";
+// The questions that wait are in team-questions.ts. They always go first.
 import { plain } from "./fixed-phrases";
 import { endForFront, forFront } from "./front";
 import type { BuddyLanguage } from "./language";
 import type { Clock } from "./ports";
-import { ofEnd, type Output, shown } from "./privacy";
+import { type CommandEnd, ofEnd, type Output, shown } from "./privacy";
 import { hasWordsOf, readingEnd } from "./read-aloud";
 import { isPlainYes } from "./teacher-question";
 import { TEXT } from "./text";
+import type { Transcript } from "./transcript";
+
+/** The connected 通話, for the questions and the 待回報. All its times count from its start, as in the events. */
+export interface ConnectedCall {
+  readonly transcript: Transcript;
+  now(): number;
+  frontSpeaks(): boolean;
+}
 
 /** The 前台 said nothing for this time, so it does not read the 待回報 by itself. Then the 夥伴 gives it the next one. */
 export const FIRST_WORDS_MS = 3000;
@@ -29,8 +35,6 @@ const ENDED_MS = 700;
 export interface ReportEvents<Source> {
   /** Let the 前台 read it aloud. `source`: the 派工 of its 指令, in an earlier 通話. */
   onSay(source: Source, text: Output): void;
-  /** The 前台 read one to its end. */
-  onRead(): void;
   /** Something goes first now, for example a question that the 前台 did not read yet. */
   mustWait(): boolean;
   /** 隱私模式 is on now. */
@@ -74,7 +78,7 @@ const ONLY_HIDDEN = new RegExp(`^(?:${[...DONE, ...FAILED].map((w) => w.text).jo
 export class WaitingReports<Source> {
   /** Oldest first. During a 通話, also the results that the 前台 got but did not say yet. */
   private waiting: Report<Source>[] = [];
-  private call: QuestionCall | null = null;
+  private call: ConnectedCall | null = null;
   /** The results that the next 通話 starts with. */
   private opened: { report: Report<Source>; reading: Reading }[] = [];
   /** Until where the words of the 前台 belong to a result that is read. */
@@ -119,7 +123,7 @@ export class WaitingReports<Source> {
     return all.length ? forFront.waiting(all) : undefined;
   }
 
-  connected(call: QuestionCall): void {
+  connected(call: ConnectedCall): void {
     this.call = call;
     this.readMs = -Infinity;
     for (const { report, reading } of this.opened) report.given = { fromMs: 0, ...reading };
@@ -184,12 +188,11 @@ export class WaitingReports<Source> {
     for (const report of [...this.waiting]) {
       if (!report.given || !this.isRead(report.given, call, toMs)) continue;
       this.waiting = this.waiting.filter((r) => r !== report);
-      this.events.onRead();
     }
   }
 
   /** The 前台 read the text itself to its end, in one telling. */
-  private isRead({ fromMs, texts, alone }: Given, { transcript }: QuestionCall, toMs: number): boolean {
+  private isRead({ fromMs, texts, alone }: Given, { transcript }: ConnectedCall, toMs: number): boolean {
     const heard = transcript.frontWords(fromMs, toMs).filter((w) => w.at > this.readMs);
     for (const { startMs, endMs } of this.tellings(fromMs)) {
       const told = heard.filter((w) => w.at >= startMs && w.at <= endMs);

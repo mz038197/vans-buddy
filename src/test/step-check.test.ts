@@ -209,6 +209,6 @@ test("每個 subagent 只查自己讀到的名稱；別人又讀了同一個分�
 
 test("紀錄只有工具名稱和判斷的結果，沒有工具的內容", async (t) => {
   const w = await oneByOne(t, [desktop("type", { ref_id: "@s1:e1", text: "小明的成績" }), bash('rm "D:/小明的成績.xlsx"')]);
-  assert.deepEqual(w.logLines.filter((line) => line.startsWith("gate ")), ["gate mcp__agent-desktop__desktop_type: runs", "gate Bash: no consent"]);
+  assert.deepEqual(w.logLines.filter((line) => line.startsWith("gate ")), ["gate Agent: runs", "gate mcp__agent-desktop__desktop_type: runs", "gate Bash: no consent"]);
   assert.doesNotMatch(w.logLines.join("\n"), /小明/);
 });

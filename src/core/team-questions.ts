@@ -1,6 +1,5 @@
 // The question of the 組長 that waits for the teacher (ADR 0012). The 組長 reads the answer itself: nothing here judges words.
-import type { QuestionCall } from "./call-questions";
-import { FIRST_WORDS_MS } from "./call-reports";
+import { type ConnectedCall, FIRST_WORDS_MS } from "./call-reports";
 import { permissionQuestion, type PermissionAsk } from "./permissions";
 import type { Clock } from "./ports";
 import { hasWordsOf, isLongEnough, isReading, readingEnd } from "./read-aloud";
@@ -71,7 +70,7 @@ export class TeamQuestions<Talk> {
   /** The question that the next 通話 starts with. */
   private opened: OpenQuestion<Talk> | null = null;
   /** The connected 通話. */
-  private call: QuestionCall | null = null;
+  private call: ConnectedCall | null = null;
   private readTimer: unknown = null;
 
   constructor(private readonly clock: Clock, private readonly events: TeamQuestionEvents) {}
@@ -88,7 +87,7 @@ export class TeamQuestions<Talk> {
   }
 
   /** The 通話 connected. The open question goes on in it. One that came after the start of the 通話 is new for the 前台. */
-  connected(talk: Talk, call: QuestionCall): void {
+  connected(talk: Talk, call: ConnectedCall): void {
     this.call = call;
     const { open } = this;
     if (!open) return;
@@ -196,7 +195,7 @@ export class TeamQuestions<Talk> {
   }
 
   /** When the 前台 said the last word of it, or null. A result can follow in the same sentence. */
-  private lastWordMs(open: OpenQuestion<Talk>, { transcript }: QuestionCall): number | null {
+  private lastWordMs(open: OpenQuestion<Talk>, { transcript }: ConnectedCall): number | null {
     const said = transcript.frontWords(open.askedMs, Infinity);
     const end = readingEnd(open.text, open.named, said.map(({ word }) => word));
     if (end === null) return this.readMs(open);

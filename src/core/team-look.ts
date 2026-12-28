@@ -1,7 +1,5 @@
 // What the 夥伴 shows, and how the teacher learns without a 通話 that something waits (ADR 0008): one sound and a text in the bubble.
-// It is the same look as that of CallBuddy, for a 組長 with its 組員.
 import { BUBBLE_MS, ERROR_MS } from "./buddy";
-import { callTime } from "./call-buddy";
 import type { BuddyState, CallBuddyPorts, Clock, Cue } from "./ports";
 import { fixed, type Output, shown } from "./privacy";
 import { TEXT } from "./text";
@@ -14,6 +12,8 @@ export interface TeamNow {
   dictating(): boolean;
   /** What the 夥伴圖案 shows for the 聽寫, or null. */
   dictation(): BuddyState | null;
+  /** Claude Code is not ready yet. */
+  starting(): boolean;
   /** A 組員 works. */
   working(): boolean;
   /** The open question, with the name of its thing. */
@@ -161,7 +161,7 @@ export class TeamLook {
     const bubble = this.notice ? shown(this.notice.text, this.privacyMode) : this.waiting(question);
     if (this.notice?.error) return { state: "error", bubble };
     if (question !== null) return { state: "confirming", bubble };
-    return { state: this.now.working() ? "processing" : "idle", bubble };
+    return { state: this.now.working() ? "processing" : this.now.starting() ? "starting" : "idle", bubble };
   }
 
   /** It stays until the next 通話. A question is more important than a result. */
@@ -171,4 +171,13 @@ export class TeamLook {
     const first = question ?? (newest && shown(newest, this.privacyMode));
     return first === null ? null : [first, ...(more > 0 ? [TEXT.moreReports(more)] : [])].join("｜");
   }
+}
+
+/** 「1:05」, or 「1:01:05」 from one hour on. */
+function callTime(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}:${two(seconds % 60)}`;
+  return `${Math.floor(minutes / 60)}:${two(minutes % 60)}:${two(seconds % 60)}`;
 }

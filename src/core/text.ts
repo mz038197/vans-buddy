@@ -48,19 +48,8 @@ export const TEXT = {
   // ---- 通話 (新版) ----
   connecting: "正在接通…",
   inCall: (time: string) => `通話中 ${time}`,
-  /** The 前台 says it when a 派工 has no words, or when an echo can have hidden a part of them. */
-  sayAgain: "我沒有聽清楚，請再說一次。",
-  /** The same, when the 派工 can also be for the sentence before it. The teacher must not say that one again: it would run twice. */
-  sayOnlyNew: "前一件事我收到了，不用再說。如果是別的事，請再說一次。",
-  /** The 通話 ended before the words of a 派工 were complete. */
-  lastWordsLost: "最後那句話沒有聽完，所以沒有做。",
-  // After `stopped`: how far the 指令 was, and what comes now. They never say that a step is undone.
-  stoppedAt: (narration: string) => `停在這一步：${narration}`,
   stoppedAfterSteps: (steps: number) => `做到第 ${steps} 步。`,
   stoppedBeforeStart: "還沒有做任何一步。",
-  stoppedBeforeAddition: "補充的部分還沒有開始做。",
-  stoppedQueue: (count: number) => `排隊的 ${count} 件也不做了。`,
-  nextCommand: (words: string) => `接著做：${words}`,
   /** In the bubble: more results wait for the next 通話. */
   moreReports: (count: number) => `另外有 ${count} 件結果等著告訴你`,
   /** A question, or a result that waits, and its 指令. A long 指令 must not push the question out of what the 前台 can get. `language`: that of the question, when a 組長 asks it. */
@@ -68,18 +57,14 @@ export const TEXT = {
     const name = command.length > 30 ? `${command.slice(0, 30)}…` : command;
     return language === "en" ? `About “${name}”: ${question}` : `關於「${name}」：${question}`;
   },
-  /** Before the question again: the 前台 talked, but gave no 派工. */
-  noAnswerYet: "我還沒有收到你的回答。",
   // ---- for Claude Code ----
   /** Why the 工具關卡 did not let a step run. */
   earlierStepFailed: "夥伴擋住這一步：同一批前面的步驟沒有做成。先看前面的結果，再決定怎麼做。",
-  afterAskTeacher: "夥伴擋住這一步：同一批前面有問老師。先讀老師的回答，再決定要不要做；還要做的話，再呼叫一次。",
   stepsStopped: "夥伴擋住這一步：老師停掉了這個指令，或指令已經結束。",
-  /** `missing`: the kinds without a 同意. Only the 新版 of now has ask_teacher. A 組員 tells the 組長. */
+  /** `missing`: the kinds without a 同意. */
   needsConsent: (missing: readonly ConfirmedAction[]) =>
     `夥伴擋住這一步，所以沒有做：它會${actionNames(missing)}，而老師還沒有同意。` +
-    "你有 mcp__vans__ask_teacher 時，用它（kind: \"confirm\"）問老師，並填 action；有好幾類時，每一類問一次。" +
-    "沒有這個工具時，停下來告訴組長，請組長先問老師。老師同意以後，再做一次同一步。不要換別的方法做這件事。",
+    "停下來告訴組長，請組長先問老師。老師同意以後，再做一次同一步。不要換別的方法做這件事。",
   onlyLeaderRegisters: "夥伴擋住這一步：組員不能登記同意。停下來告訴組長要做什麼，請組長先問老師。",
   /** What the 組長 reads after it registered a 同意. */
   consentRegistered: (actions: readonly ConfirmedAction[]) => `已經登記：這個組員可以${actionNames(actions)}。`,
@@ -178,19 +163,12 @@ export const TEXT = {
   waitedTooLong: "夥伴擋住這一步，所以沒有做：它等了 9 分鐘還沒有輪到，因為別的事還在做。不是做不到。再呼叫一次同一步，繼續等。不要換別的方法做。",
   memberCannotSpeak: "夥伴擋住這一步：組員不能對老師說話。做完或要問老師時，停下來告訴組長。",
   memberCannotPermit: "夥伴擋住這一步：組員不能回答權限請求。等組長問老師。",
-  questionNotAsked: "沒有問老師：確認點要填 action。填好再問一次。不是付款、送出、刪除或關閉時，用 kind: \"ask_back\" 問。",
   stepTooLate: "夥伴擋住這一步：它等太久，或這一批已經結束。",
-  /** A 補充 in the same session. Other 指令 can be between it and its own 指令, so it names that one. */
-  addition: (goal: string, text: string) => `這是對「${goal}」的補充，不是新的指令：${text}`,
-  /** Claude Code stopped after a step that did not work, and did not say why. */
-  stepNotDone: "有一步沒有做成，也沒有說明原因。",
   /** Claude Code must not work without the 工具關卡, so it does not start. */
   toolGateNotStarted: "夥伴的工具關卡沒有啟動，請重新啟動夥伴。",
   /** Nobody knows if the slide changed, so the 夥伴 does not try again. */
   pageNotTurned: "PowerPoint 沒有正常回應，投影片可能沒有換頁。請看一下畫面。",
   inCallWith: (time: string, work: string) => `通話中 ${time}｜${work}`,
-  /** `next`: the first 指令 that waits. `more`: how many wait after it. */
-  workAndQueue: (work: string, next: string, more: number) => `${work}｜等前面那件事：${next}${more ? `（後面還有 ${more} 件）` : ""}`,
   callTooSlow: "10 秒內沒有接通，已經停止。請檢查網路，再按一下試試。",
   callNoNetwork: "連不到 router，請檢查網路。",
   callNoMicrophone: "麥克風打不開，不能通話。請檢查麥克風。",
@@ -239,8 +217,6 @@ export const TEXT = {
   translationNotJson: "router 的翻譯回覆不是 JSON",
   emptyTranslation: "router 的翻譯回覆沒有譯文",
   judgmentNotJson: "router 的判斷回覆不是 JSON",
-  dispatchNotJson: "router 的派工回覆不是 JSON",
-  noDispatch: "router 的派工回覆沒有指令",
   noVerdict: "router 的判斷回覆不是 agree、disagree 或 unclear",
   emptyCallWords: "呼叫詞不能是空的，請至少填一個。",
   endPhraseTwice: (word: string) => `「${word}」放在兩個結尾口令裡，請只放在一個。`,

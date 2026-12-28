@@ -1,5 +1,5 @@
 // The rules of the 組長 and of its 組員 (ADR 0012). The 組長 gets its rules after the system prompt, and each 組員 as its own prompt.
-import { CALL_RULES } from "./workspace";
+import { BUDDY_RULES } from "./workspace";
 
 export const LEAD_RULES = `# 組長
 
@@ -136,8 +136,8 @@ const MEMBER_CHANGES: [old: string | RegExp, now: string][] = [
   ],
 ];
 
-/** The rules of a 組員. How to work on the computer is the same as in CALL_RULES. */
-export const MEMBER_RULES = MEMBER_CHANGES.reduce((rules, [old, now]) => rules.replace(old, () => now), CALL_RULES);
+/** The rules of a 組員. How to work on the computer is the same as in BUDDY_RULES. */
+export const MEMBER_RULES = MEMBER_CHANGES.reduce((rules, [old, now]) => rules.replace(old, () => now), BUDDY_RULES);
 
 /** For the session of the 組長: the options of AcpAgent that make it one. */
 export const teamSession = () => ({

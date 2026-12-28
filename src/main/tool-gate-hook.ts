@@ -11,7 +11,6 @@ import type { AcpAgentOptions } from "./acp";
 const ANSWER_LIMIT_S = 600;
 /** They do many steps in one tool call, so the 工具關卡 cannot see them. */
 const BATCH_TOOLS = ["mcp__claude-in-chrome__browser_batch", "mcp__agent-desktop__desktop_batch"];
-const ASK_TEACHER = "mcp__vans__ask_teacher";
 
 /** The fields of the hook input that the 夥伴 reads. `agent_id`: only in a subagent. */
 interface HookInput { hook_event_name?: unknown; tool_use_id?: unknown; tool_name?: unknown; agent_id?: string; tool_input?: Record<string, unknown>; tool_response?: unknown; tool_calls?: { tool_use_id: string }[] }
@@ -86,7 +85,7 @@ export class ToolGateHook {
     if (event !== "PreToolUse") throw new Error("not an event of the gate");
     const blocked = await gate.mayRun(id, tool, by, input);
     if (blocked !== null) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: blocked } };
-    // No "allow" here: that would also skip the 權限開關. The 夥伴 must know who asks, and only the hook knows it (VC-650).
-    return tool === ASK_TEACHER ? { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { ...input, asker: by ?? "" } } } : {};
+    // No "allow" here: that would also skip the 權限開關.
+    return {};
   }
 }

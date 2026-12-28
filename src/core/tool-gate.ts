@@ -1,9 +1,8 @@
 // The 工具關卡 of the 新版 (ADR 0010): Claude Code asks it before each step (tool call), so a rule here does not depend on the model.
-// The 夥伴核心 can add one more rule (ToolGateState.refuse), for example what the 組長 and the 組員 may do.
-// A batch is what Claude Code sends in one message. The gate has four rules:
+// The 夥伴核心 adds one more rule (ToolGateState.refuse): what the 組長 and the 組員 may do.
+// A batch is what Claude Code sends in one message. The gate has three rules:
 // - When a step of a batch did not work, the later steps of that batch do not run.
-// - When a step of a batch asks the teacher (ask_teacher), the later steps of that batch do not run. Claude Code reads the answer, then calls them again if they are still needed.
-// - A step that uses the 畫面 waits for the 聽寫 of the teacher. With ToolGateState.screen it also waits until its 組員 has the 畫面.
+// - A step that uses the 畫面 waits for the 聽寫 of the teacher, and until its 組員 has the 畫面.
 // - A step that plainly pays, sends, deletes or closes does not run without the 同意 of the teacher for that kind (ADR 0012).
 import { switchForTool } from "./permissions";
 import { Consents } from "./consent";
@@ -19,13 +18,13 @@ export interface ToolGateState {
   working(by: string): boolean;
   dictating(): boolean;
   /** One more rule: why this step must not run, or null. The gate asks it one time for each step, before the step waits for the 畫面 or a place. `by`: the subagent, or "". `id`: the step. */
-  refuse?(tool: string, by: string, input: StepInput, id: string): string | null;
+  refuse(tool: string, by: string, input: StepInput, id: string): string | null;
   /** A step that could run is over. */
-  over?(tool: string, by: string, ok: boolean, id: string, input: StepInput): void;
-  /** Only with `screen`. true: the steps of `by` must not run yet. A text: this step must not run at all, and why. The gate asks it again while the step waits. */
-  waits?(by: string): boolean | string;
-  /** Only one 組員 at a time uses the 畫面. Without it, there is only one that works. */
-  screen?: ScreenTurn;
+  over(tool: string, by: string, ok: boolean, id: string, input: StepInput): void;
+  /** true: the steps of `by` must not run yet. A text: this step must not run at all, and why. The gate asks it again while the step waits. */
+  waits(by: string): boolean | string;
+  /** Only one 組員 at a time uses the 畫面. */
+  screen: ScreenTurn;
 }
 
 interface Step {
@@ -55,7 +54,7 @@ type Lane = Step[];
  * example because the message of Claude Code broke off and came again.
  */
 const LOST_MS = 5000;
-/** With ToolGateState.screen, a step can wait long. The gate answers before the hook of Claude Code gives up (ANSWER_LIMIT_S), so both know the same. */
+/** A step can wait long. The gate answers before the hook of Claude Code gives up (ANSWER_LIMIT_S), so both know the same. */
 const WAIT_LIMIT_MS = 9 * 60_000;
 
 /** These bring a window to the front. They are outside the 權限開關 「操作畫面」. */
@@ -65,8 +64,6 @@ const FRONT_TOOLS = new Set([
   ...["tabs_context_mcp", "tabs_create_mcp"].map((tool) => `mcp__claude-in-chrome__${tool}`),
 ]);
 export const usesScreen = (tool: string) => switchForTool(tool) === "desktop" || FRONT_TOOLS.has(tool);
-/** A 確認點 or a 反問. The answer of the teacher can change the later steps of the batch. */
-const ASK_TEACHER = "mcp__vans__ask_teacher";
 /** Only the 組長 reads the answer of the teacher, so no subagent can register a 同意. */
 const REGISTER_CONSENT = "mcp__vans__register_consent";
 
@@ -95,12 +92,10 @@ export class ToolGate {
       const step = this.note(id, by);
       if (step?.state !== "open") return answer(TEXT.stepTooLate);
       step.asked = { tool, by, input, answer };
-      if (this.state.screen) {
-        step.asked.limit = this.clock.setTimeout(() => {
-          this.answer(step, TEXT.waitedTooLong);
-          this.check();
-        }, WAIT_LIMIT_MS);
-      }
+      step.asked.limit = this.clock.setTimeout(() => {
+        this.answer(step, TEXT.waitedTooLong);
+        this.check();
+      }, WAIT_LIMIT_MS);
       step.known = true;
       step.tool = tool;
       const maybeLost = step.lane.slice(0, step.lane.indexOf(step)).filter((s) => s.state === "open" && !s.known);
@@ -155,7 +150,7 @@ export class ToolGate {
     // Claude Code did not wait for the answer.
     if (step.asked) this.answer(step, TEXT.stepTooLate);
     this.leaveScreen(step, ok);
-    if (step.runs && step.tool) this.state.over?.(step.tool, step.runs.by, ok, id, step.runs.input);
+    if (step.runs && step.tool) this.state.over(step.tool, step.runs.by, ok, id, step.runs.input);
     this.check();
   }
 
@@ -168,7 +163,7 @@ export class ToolGate {
       if (step.state === "open") this.leaveScreen(step, false);
     }
     for (const id of ids) this.steps.set(id, null);
-    this.state.screen?.batchOver(by);
+    this.state.screen.batchOver(by);
   }
 
   /** The turn of Claude Code is over, or it must stop. No step that waits runs any more. */
@@ -190,30 +185,27 @@ export class ToolGate {
         if (blocked === "wait") continue;
         this.answer(step, blocked);
         // It does not use the 畫面, so maybe one that waited behind it can.
-        again ||= blocked !== null && this.state.screen !== undefined;
+        again ||= blocked !== null;
       }
     } while (again);
   }
 
   /** A step that ran with the 畫面 is over. */
   private leaveScreen({ id, tool, runs }: Step, ok: boolean) {
-    if (runs && tool && usesScreen(tool)) this.state.screen?.over(runs.by, id, tool, ok);
+    if (runs && tool && usesScreen(tool)) this.state.screen.over(runs.by, id, tool, ok);
   }
 
   private decide(step: Step, request: StepRequest): "wait" | string | null {
     if (!this.state.working(request.by) || this.stopped.has(request.by)) return TEXT.stepsStopped;
     const before = step.lane.slice(0, step.lane.indexOf(step));
     if (before.some(({ state }) => state === "failed")) return TEXT.earlierStepFailed;
-    // At once, also while the teacher did not answer yet.
-    if (before.some((s) => s.tool === ASK_TEACHER)) return TEXT.afterAskTeacher;
     if (before.some(({ state }) => state === "open")) return "wait";
     const { screen } = this.state;
     const onScreen = usesScreen(request.tool);
-    if (!screen && onScreen && this.state.dictating()) return "wait";
-    // All earlier results are here. With `screen`, a step can still wait after this, and the 同意 can go in that time. So this comes again each time.
+    // All earlier results are here. A step can still wait after this, and the 同意 can go in that time. So this comes again each time.
     const { blocked, result } = this.permit(step, request);
-    if (blocked === null && screen) {
-      const waits = this.state.waits?.(request.by);
+    if (blocked === null) {
+      const waits = this.state.waits(request.by);
       if (typeof waits === "string") return waits;
       if (waits || (onScreen && this.state.dictating())) return "wait";
       const turn = onScreen ? screen.ask(request.by, request.tool) : null;
@@ -226,7 +218,7 @@ export class ToolGate {
 
   /** `blocked` null: the step may run. Else the reason for Claude Code. `result`: for the log. */
   private permit(step: Step, { tool, by, input }: StepRequest): { blocked: string | null; result: string } {
-    const refused = step.permitted ? null : (this.state.refuse?.(tool, by, input, step.id) ?? null);
+    const refused = step.permitted ? null : this.state.refuse(tool, by, input, step.id);
     if (refused !== null) return { blocked: refused, result: "refused" };
     step.permitted = true;
     if (tool === REGISTER_CONSENT && by !== "") return { blocked: TEXT.onlyLeaderRegisters, result: "not the leader" };
@@ -240,7 +232,7 @@ export class ToolGate {
     const { asked } = step;
     step.asked = null;
     this.clock.clearTimeout(asked?.limit);
-    if (blocked !== null && asked && usesScreen(asked.tool)) this.state.screen?.leaves(asked.by);
+    if (blocked !== null && asked && usesScreen(asked.tool)) this.state.screen.leaves(asked.by);
     if (blocked !== null) step.state = "failed";
     else if (asked) step.runs = { by: asked.by, input: asked.input };
     asked?.answer(blocked);

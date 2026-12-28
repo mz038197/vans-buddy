@@ -5,16 +5,14 @@ import { createBuddy } from "../core/buddy-core";
 import { ToolGateHook } from "../main/tool-gate-hook";
 import { makeCallFakes } from "./fake-call";
 import type { FakeStep } from "./fake-acp-agent";
-import { aMoment, atWork } from "./fake-gate";
-import { ToolGate, type ToolGateState } from "../core/tool-gate";
+import { aMoment, atWork, plainGate } from "./fake-gate";
 import { TEXT } from "../core/text";
-import { audio, FakeClock } from "./fakes";
+import { audio } from "./fakes";
 
 const FILL = "mcp__claude-in-chrome__form_input";
 const SUBMIT = "mcp__claude-in-chrome__computer";
 const CLICK = "mcp__agent-desktop__desktop_click";
 const FIND = "mcp__vans__find_files";
-const ASK = "mcp__vans__ask_teacher";
 
 test("同一批的前一步失敗：後面的步驟都不做，下一批照做", async (t) => {
   const w = await atWork(t, [[{ tool: FILL, how: "fails" }, { tool: SUBMIT }, { tool: FIND }], [{ tool: FIND }]]);
@@ -64,28 +62,6 @@ test("subagent 的步驟不等叫它的那一步；它裡面失敗的步驟，�
   assert.deepEqual(w.ran(), ["Agent", FILL, FIND, "Read"]);
 });
 
-test("同一批問老師以後的步驟都不做，大腦先讀老師的回答；前面的步驟和下一批照做", async (t) => {
-  const w = await atWork(t, [[{ tool: FIND }, { tool: ASK }, { tool: SUBMIT }, { tool: FIND }], [{ tool: SUBMIT }]]);
-  await w.go();
-  await w.over();
-  assert.deepEqual(w.ran(), [FIND, ASK, SUBMIT]);
-});
-
-test("老師還沒回答時，同時送出的後一步也不做", async (t) => {
-  const w = await atWork(t, [[{ tool: ASK, ms: 300 }, { tool: SUBMIT, together: true }]]);
-  await w.go();
-  await w.over();
-  assert.deepEqual(w.ran(), [ASK]);
-});
-
-test("subagent 問老師：擋它自己後面的步驟，不擋外面的步驟", async (t) => {
-  const inside: FakeStep[][] = [[{ tool: ASK }, { tool: SUBMIT }], [{ tool: FIND }]];
-  const w = await atWork(t, [[{ tool: "Agent", inside }, { tool: "Read" }]]);
-  await w.go();
-  await w.over();
-  assert.deepEqual(w.ran(), ["Agent", ASK, FIND, "Read"]);
-});
-
 test("聽寫時：不用畫面的步驟照做，用畫面的步驟等；貼上以後才繼續", async (t) => {
   for (const tool of [CLICK, "mcp__vans__show_buddy_tab", "mcp__vans__open_url"]) {
     const w = await atWork(t, [[{ tool: FIND }, { tool }]]);
@@ -121,7 +97,7 @@ test("「停」和選單的「全部停止」以後，等待中的和後面的�
     w.buddy.wakeKeyDown();
     await w.pass(1700);
     await aMoment();
-    if (stop === "menu") w.buddy.stopAll!();
+    if (stop === "menu") w.buddy.stopAll();
     else await w.pass(3000);
     await w.over();
     w.buddy.wakeKeyUp();
@@ -135,8 +111,9 @@ test("「停」和選單的「全部停止」以後，等待中的和後面的�
 test("關卡連不上：步驟不做", async (t) => {
   const w = await atWork(t, [[{ tool: FIND }]], { gateGone: true });
   await w.go();
-  await w.over();
-  assert.deepEqual(w.ran(), []);
+  await w.until(() => w.lines().some((line) => line.promptOver));
+  // The 組長 could not even start the 組員.
+  assert.ok(!w.lines().some((line) => line.ran));
 });
 
 test("關卡太久沒有回答：步驟不做，後面的也不做，聽寫結束也一樣", async (t) => {
@@ -176,8 +153,6 @@ test("新版停用 browser_batch 和 desktop_batch，每一個 hook 失敗時都
 test("舊版沒有工具關卡", () => {
   assert.equal(createBuddy(false, makeCallFakes().ports).toolGate, undefined);
 });
-
-const plainGate = (state: Partial<ToolGateState> = {}) => new ToolGate(new FakeClock(), { working: () => true, dictating: () => false, ...state });
 
 test("夥伴核心可以再擋一種步驟：說出原因，只擋那一個", async () => {
   const gate = plainGate({ refuse: (tool, by) => (tool === "Bash" && by === "" ? "組長不做" : null) });

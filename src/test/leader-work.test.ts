@@ -2,7 +2,7 @@
 // The first part has the real ACP client, 工具關卡 hooks and 夥伴 MCP between them. The second part needs only the words of the 通話.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { teamFrontInstructions } from "../core/front";
+import { frontInstructions } from "../core/front";
 import { TEXT } from "../core/text";
 import { LEAD_RULES, MEMBER_RULES, teamSession } from "../main/team-rules";
 import { delegation, frontSays, frontSaysWithEcho, teacherSays } from "./fake-call";
@@ -221,7 +221,7 @@ test("Claude Code 出錯時，前台收到原因", async () => {
 // ---- the instructions ----
 
 test("前台的說明：自然地回應，不說還沒確定的事，以組長說的為準；沒有固定的回應句子", () => {
-  const text = teamFrontInstructions("zh-TW");
+  const text = frontInstructions("zh-TW");
   for (const part of ["用你自己的話自然地回應", "也可以繼續聊天", "不說還沒確定的事，例如已經做好了，或一定會做", "有沒有開始、要問什麼、有沒有做完，以大腦說的為準"]) assert.ok(text.includes(part), part);
   assert.doesNotMatch(text, /先說一聲|收到了/);
 });

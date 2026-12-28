@@ -1,5 +1,4 @@
 import { Buddy } from "./buddy";
-import { CallBuddy } from "./call-buddy";
 import type { Recording } from "./dictation";
 import type { HeardWords } from "./heard";
 import type { CommandRecord } from "./history";
@@ -8,9 +7,10 @@ import type { PermissionAsk, PermissionSwitches } from "./permissions";
 import type { CallBuddyPorts } from "./ports";
 import type { OutputOptions } from "./presentation";
 import type { TeacherAnswer, TeacherQuestion } from "./teacher-question";
+import { TeamBuddy } from "./team-buddy";
 import type { ToolGate } from "./tool-gate";
 
-/** The interface of a 夥伴核心. The old one (Buddy) and the 新版 (CallBuddy) both have it, so the shell does not know which one runs. */
+/** The interface of a 夥伴核心. The old one (Buddy) and the 新版 (TeamBuddy) both have it, so the shell does not know which one runs. */
 export interface BuddyCore {
   start(): Promise<void>;
   /** The teacher clicked the 夥伴圖案 (or pressed the 耳機鍵 once). */
@@ -26,8 +26,10 @@ export interface BuddyCore {
   earphoneKeyLost(): void;
   speechEnded(): void;
   recorded(recording: Recording): Promise<void>;
-  askTeacher(question: TeacherQuestion): Promise<TeacherAnswer>;
-  permissionRequest(ask: PermissionAsk): Promise<string | null>;
+  /** ask_teacher of Claude Code. Only the old core has it: in the 新版 the 組長 speaks and reads the answer itself. */
+  askTeacher?(question: TeacherQuestion): Promise<TeacherAnswer>;
+  /** `member`: the agentId of the 組員 that asks. The old core has none. */
+  permissionRequest(ask: PermissionAsk, member: string): Promise<string | null>;
   newConversation(): Promise<void>;
   /** 「全部停止」 in the menu. It needs no 通話 and no network. Only the 新版 has it. */
   stopAll?(): void;
@@ -42,5 +44,5 @@ export interface BuddyCore {
 
 /** Choose the 夥伴核心 for this run. The 夥伴 does this one time, when it starts: one 喚醒鍵 cannot follow two sets of rules. */
 export function createBuddy(newVersion: boolean, ports: CallBuddyPorts): BuddyCore {
-  return newVersion ? new CallBuddy(ports) : new Buddy(ports);
+  return newVersion ? new TeamBuddy(ports) : new Buddy(ports);
 }

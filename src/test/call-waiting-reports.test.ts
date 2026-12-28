@@ -3,10 +3,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createBuddy } from "../core/buddy-core";
 import type { CallSetup } from "../core/ports";
-import type { TeacherAnswer } from "../core/teacher-question";
 import { type CallPage, LiveCalls } from "../main/live-call";
 import { delegation, type FakeCall, frontSays, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
-import { FakeAgent, flush } from "./fakes";
+import { FakeLead } from "./fake-lead";
+import { flush } from "./fakes";
 
 const asks = (startMs: number, text: string, id: string) => [...teacherSays(startMs, [text]), ...delegation(startMs + text.length * 150 + 500, id)];
 const DRAWN = "關於「畫一個三角形」：三角形畫好了。";
@@ -15,9 +15,10 @@ const QUESTION = "要刪除舊報告嗎？";
 
 /** The 新版 in a 通話 that is connected now. Its 指令 are at work or wait after `pass`. */
 async function inCall(script: TimedEvent[] = asks(500, "畫一個三角形", "a")) {
-  const agent = new FakeAgent();
+  const agent = new FakeLead();
   const f = makeCallFakes({ agent, call: { connectMs: 1700, script } });
   const buddy = createBuddy(true, f.ports);
+  agent.leads(buddy);
   void buddy.start();
   await flush();
   await agent.ready();
@@ -34,9 +35,7 @@ async function inCall(script: TimedEvent[] = asks(500, "畫一個三角形", "a"
     return f.calls.started.at(-1)!;
   };
   const ask = (question = QUESTION) => {
-    const asked: { answer?: TeacherAnswer } = {};
-    void buddy.askTeacher({ question, kind: "confirm" }).then((answer) => (asked.answer = answer));
-    return asked;
+    agent.ask(question);
   };
   const cues = () => f.log.filter((line) => line.startsWith("cue:"));
   buddy.click();
@@ -77,7 +76,7 @@ test("沒有做成時也一樣：先顯示出錯，之後文字還在", async ()
   await t.pass(4000);
   t.buddy.click();
   await t.agent.fail("找不到檔案");
-  const bubble = "關於「畫一個三角形」：Claude Code 出錯：找不到檔案";
+  const bubble = "關於「畫一個三角形」：找不到檔案";
   assert.deepEqual({ ...t.view }, { state: "error", bubble });
   await t.pass(60_000);
   assert.deepEqual({ ...t.view }, { state: "idle", bubble });
@@ -85,21 +84,17 @@ test("沒有做成時也一樣：先顯示出錯，之後文字還在", async ()
   assert.ok(openingOf(await t.callAgain()).endsWith(`1. 沒有做成：${bubble}`));
 });
 
-test("問題和結果的提示音不同；第二個問題自己也響一聲", async () => {
+test("問題和結果的提示音不同", async () => {
   const t = await inCall();
   await t.pass(4000);
   t.buddy.click();
   t.ask();
-  t.ask("備份也要刪嗎？");
   await flush();
   assert.deepEqual(t.cues(), ["cue:start", "cue:question"]);
   assert.deepEqual({ ...t.view }, { state: "confirming", bubble: `關於「畫一個三角形」：${QUESTION}` });
   await t.pass(600_100); // no answer in 10 minutes
-  assert.deepEqual(t.cues(), ["cue:start", "cue:question", "cue:question"]);
-  assert.match(t.view.bubble!, /備份也要刪嗎/);
-  await t.pass(600_000);
   await t.agent.reply("沒有刪除。");
-  assert.deepEqual(t.cues().slice(3), ["cue:result"]);
+  assert.deepEqual(t.cues().slice(2), ["cue:result"]);
   assert.deepEqual(t.spoken, []);
 });
 
@@ -137,46 +132,14 @@ test("說「停」或按「全部停止」停掉的指令，不是待回報", as
 /** 「畫一個三角形」 is done, and 「把音量調小」 asks, both after the hang-up. */
 async function resultAndQuestion() {
   const t = await inCall([...asks(500, "畫一個三角形", "a"), ...asks(3500, "把音量調小", "b"), ...asks(6500, "打開小畫家", "c")]);
-  t.reader.answer = async ({ words, question }) => (question !== undefined && words === "可以" ? { kind: "answer" } : { kind: "command", text: words });
   await t.pass(9500);
   t.buddy.click();
   await t.agent.reply("三角形畫好了。");
-  const asked = t.ask("要全部靜音嗎？");
+  t.ask("要全部靜音嗎？");
   await flush();
-  return { ...t, asked };
+  return t;
 }
 const MUTE = "關於「把音量調小」：要全部靜音嗎？";
-
-test("下次通話先念問題，再念結果；念完的不再念，對話框也收起來", async () => {
-  const t = await resultAndQuestion();
-  assert.equal(t.view.bubble, `${MUTE}｜另外有 1 件結果等著告訴你`);
-  assert.deepEqual(t.cues(), ["cue:start", "cue:result", "cue:question"]);
-  // The question is from 800 to 3500, and the result from 4200 to 7100.
-  const next = await t.callAgain([...frontSays(800, MUTE), ...frontSays(4200, DRAWN), ...asks(8000, "可以", "d")]);
-  assert.ok(openingOf(next).endsWith(`待回報：\n1. 問題：${MUTE}\n2. 結果：${DRAWN}`), openingOf(next));
-  assert.equal(t.view.bubble, `通話中 0:00｜${MUTE}`);
-  await t.pass(7500);
-  assert.deepEqual(next.said, []); // it read both by itself, and the result is not a lost answer
-  await t.pass(3500);
-  assert.deepEqual(t.asked.answer, { kind: "agree" });
-  // The answer lets the 指令 in the queue start.
-  await t.agent.reply("靜音了。");
-  assert.equal(t.agent.prompts.at(-1), "打開小畫家");
-  await t.pass(1000);
-  t.calls.started[1].emit({ type: "words", who: "front", text: "靜音了。", startMs: 11_500, endMs: 12_000 });
-  await t.pass(5000);
-  t.buddy.click();
-  assert.equal(t.view.bubble, "打開小畫家");
-  assert.equal(openingOf(await t.callAgain()), "");
-});
-
-test("老師不回答，說「停」：排隊的指令也開始做", async () => {
-  const t = await resultAndQuestion();
-  await t.callAgain([...frontSays(800, MUTE), ...teacherSays(5000, ["停"])]);
-  await t.pass(8000);
-  assert.deepEqual(t.asked.answer, { kind: "disagree", reason: "cancelled" });
-  assert.equal(t.agent.prompts.at(-1), "打開小畫家");
-});
 
 test("念到一半掛斷：那件事還在，下次再念一次；前面念完的不再念", async () => {
   for (const cut of [2000, 4300]) {

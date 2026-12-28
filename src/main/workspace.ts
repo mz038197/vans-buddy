@@ -141,36 +141,13 @@ AI 窗是 Orca 裡的一格。
 - 永遠不要輸入密碼或信用卡號。需要時，停下來請老師自己輸入。
 `;
 
-/** What is different in the 新版: the 前台 gives the 指令 and says the words of Claude Code. */
-const CALL_CHANGES: [old: string, now: string][] = [
-  [
-    "老師站在投影幕前，用語音給你指令，你操作這台 Windows 教室電腦。",
-    "老師站在投影幕前，和「前台」通話。前台把老師的話交給你，你操作這台 Windows 教室電腦。你不直接跟老師說話：你的旁白、結果和問題，都由前台念給老師聽。",
-  ],
-  ["因為這句話會用電腦語音念出來。", "因為這句話由前台念給老師聽。"],
-  [
-    "- 做完了就說結果，例如「LINE 已關掉。」。做不到就說原因。",
-    `- 真的做完了才說結果，例如「LINE 已關掉。」。做不到就說原因，不要說做完了。
-- 指令來自語音轉錄，名稱可能聽錯。找不到檔案、程式或其他名稱時，結果要說出你找的名稱，例如「找不到「雷尼」這個檔案。」，老師才能改正。`,
-  ],
-  ["夥伴會一邊念旁白，一邊做那件事。", "前台會念旁白，你同時做那件事。"],
-  ["夥伴會用語音念給老師聽。", "前台會念給老師聽。"],
-  [
-    "- 工具回傳老師說的原文，它來自語音轉錄，可能有錯字或簡體字。由你判斷老師同不同意。",
-    `- 同時填 action（pay 付款、send 送出、delete 刪除、close 關閉）。問題要說出這個動作，也要說出每一個對象的名稱。
-- 夥伴判斷老師同不同意，再告訴你結果。同意只給問的那個人用。老師同意以後，同一件事做到完，不用再問。對象或內容變了才再問，例如 30 位變成 300 位。
-- 好幾個對象要做同一件事時，一次問完，例如「要刪除甲、乙和丙嗎？」。`,
-  ],
-  [
-    "- 回答不明確時，用 mcp__vans__ask_teacher（kind: \"confirm\"）再問一次，不要猜。",
-    `- 沒有同意時，夥伴會擋住一看就知道是這四類的步驟。被擋下來時，先問老師，老師同意後再做同一步。不要換別的方法做。
-- 夥伴看不出來的步驟不會擋，例如按 Enter 送出訊息。這四類的步驟，沒有被擋也要先問。
-- 問老師和要做的那一步，不要放在同一輪。`,
-  ],
-];
+/**
+ * The CLAUDE.md of the 新版. The 組長 and its 組員 both read it, and each has its own rules in the session (team-rules.ts), so it must have none.
+ */
+export const TEAM_WORKSPACE_RULES = `# 夥伴
 
-/** The rules of the 新版（通話）. All other rules are the same as in BUDDY_RULES. */
-export const CALL_RULES = CALL_CHANGES.reduce((rules, [old, now]) => rules.replace(old, () => now), BUDDY_RULES);
+這是夥伴的工作資料夾。你是「組長」或「組員」，你的規則已經在前面的說明裡。照那份規則做。
+`;
 
 /**
  * Make the 工作資料夾 and write its CLAUDE.md. Returns the folder.

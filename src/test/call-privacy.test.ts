@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createBuddy } from "../core/buddy-core";
 import { delegation, type FakeCall, frontSays, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
-import { audio, FakeAgent, flush } from "./fakes";
+import { FakeLead } from "./fake-lead";
+import { audio, flush } from "./fakes";
 
 const asks = (startMs: number, text: string, id: string) => [...teacherSays(startMs, [text]), ...delegation(startMs + text.length * 150 + 500, id)];
 const OPEN = "打開王小明的成績";
@@ -14,9 +15,10 @@ const CONTENT = /王小明|成績|60|音量/;
 
 /** The 新版 with 隱私模式 on, in a 通話 that is connected now. */
 async function inCall(script: TimedEvent[] = asks(500, OPEN, "a"), privacyMode = true) {
-  const agent = new FakeAgent();
+  const agent = new FakeLead();
   const f = makeCallFakes({ agent, transcript: "今天交作業", call: { connectMs: 1700, script } });
   const buddy = createBuddy(true, f.ports);
+  agent.leads(buddy);
   const privacy = (on: boolean) => buddy.settingsChanged({ privacyMode: on });
   privacy(privacyMode);
   /** Every bubble of the test, also one that was there only for a moment. */
@@ -76,29 +78,14 @@ test("通話中沒有做成：只說「失敗」，不說原因", async () => {
   t.noContent();
 });
 
-test("排隊和停掉：固定的話照樣說，不說是哪件事，也不說做到哪裡", async () => {
-  const t = await inCall([...asks(500, OPEN, "a"), ...asks(3000, "把音量調小", "b"), ...teacherSays(6000, ["停"])]);
-  await t.pass(5900);
-  await t.agent.narrate("我先找王小明的檔案");
-  assert.deepEqual(texts(t.call), ["排隊：這件事在等前面那件事做完，前面還有 1 件。"]);
-  assert.equal(t.view.bubble, "通話中 0:05");
-  await t.pass(2000);
-  assert.deepEqual(t.call.said.at(-1), { text: "停掉了：已經停下來了。", delegation: "a" });
-  assert.match(t.view.bubble!, /｜已經停下來了。$/);
-  t.noContent();
-});
-
-test("確認點和反問照樣念和顯示，也先說是哪個指令", async () => {
-  for (const kind of ["confirm", "ask_back"] as const) {
-    const t = await inCall();
-    await t.pass(4000);
-    void t.buddy.askTeacher({ question: QUESTION, kind });
-    await flush();
-    assert.deepEqual(t.call.said, [{ text: `問題：關於「${OPEN}」：${QUESTION}`, delegation: "a" }]);
-    assert.equal(t.view.bubble, `通話中 0:04｜關於「${OPEN}」：${QUESTION}`);
-    t.buddy.click();
-    assert.deepEqual({ ...t.view }, { state: "confirming", bubble: `關於「${OPEN}」：${QUESTION}` });
-  }
+test("問題照樣念和顯示，也先說是哪個指令", async () => {
+  const t = await inCall();
+  await t.pass(4000);
+  t.agent.ask(QUESTION);
+  assert.deepEqual(t.call.said, [{ text: `問題：關於「${OPEN}」：${QUESTION}`, delegation: "a" }]);
+  assert.equal(t.view.bubble, `通話中 0:04｜關於「${OPEN}」：${QUESTION}`);
+  t.buddy.click();
+  assert.deepEqual({ ...t.view }, { state: "confirming", bubble: `關於「${OPEN}」：${QUESTION}` });
 });
 
 test("通話中打開：對話框馬上收起內容，之後的話也沒有內容；關掉後恢復", async () => {
@@ -111,9 +98,8 @@ test("通話中打開：對話框馬上收起內容，之後的話也沒有內�
   await t.agent.narrate("我打開王小明的成績單");
   assert.equal(t.call.said.length, 1);
   t.privacy(false);
-  await t.agent.narrate("我看一下成績單");
   await t.agent.reply("王小明 60 分。");
-  assert.deepEqual(texts(t.call).slice(1), ["還在做：我看一下成績單", "結果：王小明 60 分。"]);
+  assert.deepEqual(texts(t.call).slice(1), ["結果：王小明 60 分。"]);
   assert.equal(t.view.bubble, "通話中 0:04｜王小明 60 分。");
   t.privacy(true);
   assert.equal(t.view.bubble, "通話中 0:04｜完成");
@@ -180,7 +166,7 @@ test("問題裡的「完成」不算念過結果：念完問題以後，再說�
   await t.pass(6000);
   t.buddy.click();
   await t.agent.reply("王小明 60 分。");
-  void t.buddy.askTeacher({ question: "作業完成了嗎？", kind: "ask_back" });
+  t.agent.ask("作業完成了嗎？");
   await flush();
   const ASKED = "關於「把音量調小」：作業完成了嗎？";
   assert.equal(t.view.bubble, `${ASKED}｜另外有 1 件結果等著告訴你`);
@@ -212,11 +198,11 @@ test("下次通話的指令紀錄沒有指令和結果；關掉後又有", async
   await t.pass(4000);
   t.buddy.click();
   const records = (call: FakeCall) => call.setup.history!.map((l) => l.text).filter((text) => text.startsWith("指令紀錄"));
-  assert.deepEqual(records(await t.callAgain()), ["指令紀錄：結果：完成", "指令紀錄：還在做。"]);
+  assert.deepEqual(records(await t.callAgain()), ["指令紀錄：結果：完成"]);
   t.noContent();
   t.buddy.click();
   t.privacy(false);
-  assert.deepEqual(records(await t.callAgain()), [`指令紀錄：「${OPEN}」。結果：王小明 60 分。`, "指令紀錄：「把音量調小」。還在做。"]);
+  assert.deepEqual(records(await t.callAgain()), [`指令紀錄：「${OPEN}」。結果：王小明 60 分。`]);
 });
 
 // ---- 聽寫 ----

@@ -1,8 +1,6 @@
-// The 夥伴核心 with a 組長 and its 組員 (ADR 0012). It stands beside CallBuddy, and no setting starts it yet.
-// VC-652 has the way of one thing: the teacher says it, the 組長 gives it to one 組員, and the teacher hears the result.
-// VC-653 adds the questions of the 組長, VC-654 「停」, and VC-655 three things at a time with one 畫面. VC-656 adds what
-// happens after 掛斷, the next 通話 and 開新對話. VC-657 adds the other things that CallBuddy can do in a 通話.
-import { reasonOf, type CommandEnd } from "./call-commands";
+// The 夥伴核心 of the 新版 (ADR 0008 to 0012): the teacher talks with the 前台 in a 通話, the 組長 understands the words, and its 組員 do the work.
+// Like the old core, it gets events through its methods and acts only through the injected ports.
+import type { BuddyCore } from "./buddy-core";
 import { CallDictation } from "./call-dictation";
 import { CallGuard } from "./call-guard";
 import { WaitingReports } from "./call-reports";
@@ -10,28 +8,24 @@ import { CALL_LIMITS, Conversation } from "./conversation";
 import type { Recording } from "./dictation";
 import { Dispatches } from "./dispatches";
 import { HANG_UP, STOP, STOP_ALL } from "./fixed-phrases";
-import { endForFront, forFront, teamFrontInstructions } from "./front";
+import { endForFront, forFront, frontInstructions } from "./front";
 import type { HeardWords } from "./heard";
 import { CommandHistory, type CommandRecord } from "./history";
 import { IdleRule } from "./idle-rule";
 import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
-import type { PermissionAsk } from "./permissions";
-import type { AgentPort, Call, CallBuddyPorts, CallEvent, PageTurn } from "./ports";
-import { around, failure, fixed, ofEnd, type Output, secret, shown } from "./privacy";
+import { DEFAULT_PERMISSION_SWITCHES, permissionRules, type PermissionAsk, type PermissionSwitches } from "./permissions";
+import type { Call, CallBuddyPorts, CallEvent, PageTurn } from "./ports";
+import { around, type CommandEnd, failure, fixed, ofEnd, type Output, secret, shown } from "./privacy";
 import type { OutputOptions } from "./presentation";
 import { needsRead, readsWindow, ScreenTurn } from "./screen-turn";
 import type { StepInput } from "./step-check";
 import { TeamLook } from "./team-look";
-import { isTeacher, TeamMessages, type TeamMessage } from "./team-messages";
+import { isTeacher, type MessageReason, TeamMessages, type TeamMessage } from "./team-messages";
 import { TeamQuestions } from "./team-questions";
 import { TEXT } from "./text";
 import { ToolGate, usesScreen } from "./tool-gate";
 import { isShortAnswer, Transcript, type Line, type TeacherSentence } from "./transcript";
 
-export interface TeamPorts extends Omit<CallBuddyPorts, "agent" | "dispatchReader"> {
-  /** stopMember(): stop the work of one 組員, by its agentId. It does nothing when that one does not work. */
-  agent: AgentPort & { stopMember(member: string): void };
-}
 export const SAY_KINDS = ["start", "question", "done", "other"] as const;
 /**
  * One sentence of the 組長 for the teacher. `about`: the number of the message in which the teacher asked for this thing.
@@ -46,7 +40,8 @@ const ANSWER_PERMISSION = "mcp__vans__answer_permission";
 const REGISTER_CONSENT = "mcp__vans__register_consent";
 const STOP_MEMBER = "mcp__vans__stop_member";
 /** The only tools of the 組長: it does not work on the computer itself. */
-const LEAD_TOOLS = new Set(["Agent", "SendMessage", "ToolSearch", "mcp__vans__say", REGISTER_CONSENT, ANSWER_PERMISSION, STOP_MEMBER]);
+const FIND_TOOL = "ToolSearch";
+const LEAD_TOOLS = new Set(["Agent", "SendMessage", FIND_TOOL, "mcp__vans__say", REGISTER_CONSENT, ANSWER_PERMISSION, STOP_MEMBER]);
 const START_MEMBER = "Agent";
 const CALL_MEMBER = "SendMessage";
 const SAY = "mcp__vans__say";
@@ -136,9 +131,11 @@ interface Sent {
   started: boolean;
   /** The 組長 knows already that the 前台 answered it. */
   frontAnswered: boolean;
+  /** The 組長 used one of its tools while it read this. */
+  acted: boolean;
 }
 
-export class TeamBuddy {
+export class TeamBuddy implements BuddyCore {
   private talk: Talk | null = null;
   /** Message 1 is the first one. The numbers go on over many 通話 and 對話, so a late word of an old 組長 never belongs to a new message. */
   private readonly sent: Sent[] = [];
@@ -206,6 +203,11 @@ export class TeamBuddy {
   /** How many times in a row a question waited, by its matter. */
   private readonly holds = new Map<number, number>();
   private ready: Promise<void> = Promise.resolve();
+  /** Claude Code starts now. */
+  private preparing = false;
+  private readonly switches: PermissionSwitches = { ...DEFAULT_PERMISSION_SWITCHES };
+  /** How many messages maybe had words that were not for the 夥伴. For buddy.log. */
+  private extraMessages = 0;
   readonly toolGate: ToolGate;
   private readonly screen: ScreenTurn;
   /** From the press of a 聽寫 until its text is pasted. */
@@ -223,7 +225,7 @@ export class TeamBuddy {
   private spoken: BuddyLanguage = DEFAULT_LANGUAGE;
   private hearing = true;
 
-  constructor(private readonly ports: TeamPorts) {
+  constructor(private readonly ports: CallBuddyPorts) {
     this.questions = new TeamQuestions(ports.clock, {
       tell: (text, noAnswer) => {
         this.asksNoMore(noAnswer);
@@ -239,7 +241,6 @@ export class TeamBuddy {
       onSay: (message, text) => {
         if (this.talk) this.sayTo(this.talk, text, message, "said");
       },
-      onRead: () => {},
       mustWait: () => this.quiet || this.questions.unread,
       privacyMode: () => this.look.privacyMode,
     });
@@ -247,6 +248,7 @@ export class TeamBuddy {
       call: () => this.talk && { connectedAt: this.talk.connected?.at ?? null },
       dictating: () => this.dictation,
       dictation: () => this.dictations.look,
+      starting: () => this.notReady,
       working: () => this.busy.length > 0,
       question: () => this.questions.waiting,
       results: () => this.reports,
@@ -271,6 +273,7 @@ export class TeamBuddy {
       over: (tool, by, ok, id, input) => {
         const member = this.members.get(by);
         if (member) member.steps++;
+        if (by === "" && tool !== FIND_TOOL && this.reading[0]) this.reading[0].acted = true;
         if (tool === START_MEMBER && !ok) {
           for (const one of this.starting) if (one.id === id && !one.stopped) this.records.remove(one.record);
           this.starting = this.starting.filter((one) => one.id !== id);
@@ -295,9 +298,42 @@ export class TeamBuddy {
     }, ports.log);
   }
 
-  /** Start Claude Code. Messages of a 通話 before this is over wait for it. */
+  /** Start Claude Code. The teacher can start a 通話 before it is ready: the messages wait for it. When it does not start, each message tells why. */
   start(): Promise<void> {
-    return (this.ready = this.ports.agent.start());
+    this.ready = this.prepare();
+    return this.ready.catch(() => {});
+  }
+
+  private async prepare() {
+    this.preparing = true;
+    this.look.render();
+    let problem: string | null = null;
+    // agent-desktop first: its MCP server goes into the new session. Without it, Claude Code still starts.
+    try {
+      await this.ports.desktop?.prepare();
+    } catch (err) {
+      problem = TEXT.desktopUnavailable(reasonOf(err));
+    }
+    try {
+      await this.ports.agent.start();
+    } catch (err) {
+      problem = TEXT.claudeCodeFailed(reasonOf(err));
+      throw new Error(problem);
+    } finally {
+      this.preparing = false;
+      if (problem !== null) this.look.show(failure(problem), true);
+      else this.look.render();
+    }
+  }
+
+  /** Claude Code cannot read a message yet. */
+  private get notReady(): boolean {
+    return this.preparing || this.renewing !== null;
+  }
+
+  /** The switches apply from the next text for the 組長. */
+  permissionsChanged(patch: Partial<PermissionSwitches>): void {
+    Object.assign(this.switches, patch);
   }
 
   /** Start a 通話, or end the one that is on. A 聽寫 of the 耳機鍵 without a 通話 ends first: in a noisy room it does not end by itself. */
@@ -309,13 +345,13 @@ export class TeamBuddy {
   private startCall() {
     // The 前台 reads the 待回報 first. During a 聽寫 the 通話 starts in silence, and after it the 前台 gets them one by one.
     const opening = this.dictation ? undefined : this.reports.opening(this.questions.opening());
-    const open = [...[...this.busy, ...this.asking].map(([, one]) => one), ...this.starting.filter((one) => !one.stopped)].flatMap(({ thing }) => (thing ? [{ goal: thing, running: true }] : []));
+    const open = [...[...this.busy, ...this.asking].map(([, one]) => one), ...this.starting.filter((one) => !one.stopped)].flatMap(({ thing }) => thing || []);
     const history = this.conversation.forCall(open, opening, this.look.privacyMode);
     const { language } = this;
     this.spoken = language;
     const call = this.ports.call.start((event) => {
       if (this.talk === talk) this.callEvent(talk, event);
-    }, { instructions: teamFrontInstructions(language), ...(history.length && { history }), ...(opening !== undefined && { opening }) });
+    }, { instructions: frontInstructions(language), ...(history.length && { history }), ...(opening !== undefined && { opening }) });
     const transcript = new Transcript(this.ports.clock, (sentence) => {
       if (sentence.says(HANG_UP)) return this.endCall();
       this.stopWhenSaid(talk, sentence);
@@ -325,12 +361,8 @@ export class TeamBuddy {
     const dispatches = new Dispatches(this.ports.clock, transcript, {
       isFixed: (sentence) => [HANG_UP, STOP, STOP_ALL].some((command) => sentence.says(command)),
       onNewConversation: () => void this.newConversation(),
-      onPageTurn: (id, to, _said, sentences) => void this.turnPage(talk, id, to, sentences.at(-1)!),
-      onWords: decided,
-      onUnclear: decided,
-      onMaybeSecond: decided,
-      onNothing: decided,
-      onMoreWords: () => true,
+      onPageTurn: (id, to, sentence) => void this.turnPage(talk, id, to, sentence),
+      onOther: decided,
     });
     const idle = new IdleRule(this.ports.clock, () => this.endCall());
     const talk: Talk = { call, language, transcript, dispatches, idle, guard: null, connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false } };
@@ -582,9 +614,11 @@ export class TeamBuddy {
 
   private async renew(ready: Promise<void>, stopped: Stopped[]) {
     let problem: string | null = null;
+    // Before Claude Code is ready, nothing went to its first session, so that one is still new.
+    const unused = this.preparing;
     try {
       await ready;
-      await this.ports.agent.newConversation();
+      if (!unused) await this.ports.agent.newConversation();
     } catch (err) {
       problem = reasonOf(err);
     }
@@ -888,6 +922,7 @@ export class TeamBuddy {
       this.frontSpoke();
     } else if (event.type === "delegation") {
       talk.idle.restart();
+      if (talk.dispatches.has(event.id)) return;
       talk.connected?.messages.dispatched(event.id);
       talk.dispatches.add(event.id, event.atMs);
     } else this.endCall(event.problem);
@@ -1095,15 +1130,17 @@ export class TeamBuddy {
       rest.heard = heard;
       for (const record of rest.records) record.text = heard;
     }
-    const message: Sent = { talk, delegation, teacherMs, words, heard, records: rest?.records ?? [], matter, spoke: false, started: false, frontAnswered: false };
+    const message: Sent = { talk, delegation, teacherMs, words, heard, records: rest?.records ?? [], matter, spoke: false, started: false, frontAnswered: false, acted: false };
     const n = this.sent.push(message);
     this.reading.push(message);
     const about = TEXT.messageAbout(n, reason, teacher !== undefined);
     const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), about].join("\n");
+    if (delegation !== undefined && this.preparing && this.talk === talk) this.sayTo(talk, fixed(TEXT.stillStarting), message, "newer");
     const lost = teacher && TEXT.wordsLost(lines.filter(isTeacher).map((line) => line.text).join(""));
     try {
       // At 掛斷, also a 派工 without new words: nothing comes after it.
-      await this.prompt(text, "message", [], teacher || this.talk !== talk ? { talk, lost } : undefined);
+      const read = await this.prompt(text, "message", [], teacher || this.talk !== talk ? { talk, lost } : undefined);
+      if (read !== "unsent") this.countExtra(n, message, reason, lines.filter(isTeacher).length, read === "stopped");
     } catch (err) {
       // Without a 派工, the teacher does not wait for anything.
       if (delegation !== undefined && n > this.oldSent) this.tellResult(message, words, { ok: false, text: reasonOf(err) });
@@ -1116,6 +1153,19 @@ export class TeamBuddy {
     if (delegation !== undefined && this.talk === talk && !message.spoke) talk.call.say("", delegation);
   }
 
+  /**
+   * Words that are not for the 夥伴, such as a lecture, can go to the 組長 with the others (ADR 0012). The teacher wants to know how often,
+   * so buddy.log gets a number and never the words. Nobody knows which words they are, so this counts each message that has
+   * another sentence before the last one, or that the 組長 did nothing with. It can count too many, for example a command with a break in it.
+   * A chat that the 前台 answered needs nothing from the 組長, so one sentence of it does not count.
+   */
+  private countExtra(n: number, { acted, spoke }: Sent, reason: MessageReason, sentences: number, stopped: boolean) {
+    if (!sentences) return;
+    const ignored = reason !== "answered" && !stopped && !acted && !spoke;
+    if (sentences < 2 && !ignored) return;
+    this.ports.log?.(`maybe extra words to the 組長: ${++this.extraMessages} times (message ${n}, ${reason}, ${sentences} sentences${ignored ? ", nothing done" : ""})`);
+  }
+
   /** The 組長 reads a text of the 夥伴. Resolves with false when it did not get it. */
   private notify(text: string, kind: "notice" | "allStopped" = "notice", tells: Stopped[] = [], said?: Said): Promise<boolean> {
     return this.prompt(text, kind, tells, said).then(() => true, () => {
@@ -1125,7 +1175,8 @@ export class TeamBuddy {
     });
   }
 
-  private async prompt(text: string, kind: Prompt["kind"], tells: Stopped[] = [], said?: Said) {
+  /** "unsent": it was stopped before the 組長 got it. */
+  private async prompt(text: string, kind: Prompt["kind"], tells: Stopped[] = [], said?: Said): Promise<"read" | "stopped" | "unsent"> {
     const prompt: Prompt = { kind, tells, said, stopped: false };
     // Later, the next 通話 can have another one.
     const language = said?.talk?.language ?? this.spoken;
@@ -1134,11 +1185,14 @@ export class TeamBuddy {
     try {
       await this.ready;
       if (kind !== "allStopped") await stopRead;
-      if (prompt.stopped) return;
+      if (prompt.stopped) return "unsent";
       const { ends } = this;
+      this.ports.permissions?.apply(permissionRules(this.switches));
       await this.ports.agent.prompt(text, { onStep: () => {}, onNarration: () => {} }, language);
       // The 組長 does one turn after the other. A cancelled prompt can be over before the turns in front of it.
-      if (!prompt.stopped) this.endsRead = ends;
+      if (prompt.stopped) return "stopped";
+      this.endsRead = ends;
+      return "read";
     } catch (err) {
       // Before the steps that wait go on.
       if (said?.lost && !prompt.stopped) this.agreedNoMore(said.lost, said.tellsGone);
@@ -1243,6 +1297,7 @@ export class TeamBuddy {
   }
 }
 
+const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 const howFar = ({ steps }: Stopped) => (steps ? TEXT.stoppedAfterSteps(steps) : TEXT.stoppedBeforeStart);
 /** For the 組長. */
 const tellMember = (one: Stopped) => TEXT.stoppedMember(one.thing, one.member, howFar(one), one.tools);

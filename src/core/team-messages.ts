@@ -1,6 +1,6 @@
 // What the 組長 gets to read of a 通話, and when (ADR 0012 「送多少話給組長」). A lecture goes nowhere: only a 派工, an answer of the
 // 前台, or the late rest of a sentence sends words.
-import { HANG_UP, NEXT_PAGE, PREVIOUS_PAGE } from "./fixed-phrases";
+import { HANG_UP, NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE } from "./fixed-phrases";
 import type { Clock } from "./ports";
 import { NEW_SENTENCE_MS, type Line, type TeacherSentence, type Transcript } from "./transcript";
 
@@ -187,4 +187,4 @@ export class TeamMessages {
 
 export const isTeacher = (line: Line) => line.who === "teacher";
 /** The 夥伴 can do this whole line itself. */
-const mayBeOwn = (line: Line) => isTeacher(line) && [HANG_UP, NEXT_PAGE, PREVIOUS_PAGE].some((command) => command.find(line.text) !== null);
+const mayBeOwn = (line: Line) => isTeacher(line) && [HANG_UP, NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE].some((command) => command.find(line.text) !== null);

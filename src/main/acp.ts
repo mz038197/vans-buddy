@@ -72,8 +72,8 @@ export function lastLineIn(text: string, language: BuddyLanguage): string {
   return inLanguage.at(-1) ?? "";
 }
 
-/** One running prompt. `steps`: the title of each step by its toolCallId. `text`: what the model wrote since the last tool call. `language`: the 夥伴語言 of the 指令. */
-interface Turn { text: string; progress: AgentProgress; language: BuddyLanguage; steps: Map<string, string> }
+/** One running prompt. `text`: what the model wrote since the last tool call. `language`: the 夥伴語言 of the 指令. */
+interface Turn { text: string; progress: AgentProgress; language: BuddyLanguage }
 
 export class AcpAgent implements AgentPort {
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -128,7 +128,7 @@ export class AcpAgent implements AgentPort {
    */
   async prompt(text: string, progress: AgentProgress, language: BuddyLanguage = DEFAULT_LANGUAGE): Promise<string> {
     if (!this.sessionId) throw new Error(TEXT.claudeCodeNotReady);
-    const turn: Turn = { text: "", progress, language, steps: new Map() };
+    const turn: Turn = { text: "", progress, language };
     this.turn = turn;
     try {
       const note = this.opts.promptContext?.(text, language);
@@ -231,14 +231,8 @@ export class AcpAgent implements AgentPort {
       if (narration) turn.progress.onNarration(narration);
       const toolName: string = u._meta?.claudeCode?.toolName ?? u.title ?? "";
       if (!HIDDEN_TOOLS.has(toolName)) {
-        const title = String(u.title ?? toolName);
-        turn.steps.set(u.toolCallId, title);
-        turn.progress.onStep({ title });
+        turn.progress.onStep({ title: String(u.title ?? toolName) });
       }
-    }
-    if (u.sessionUpdate === "tool_call_update" && u.status === "failed") {
-      const title = turn.steps.get(u.toolCallId);
-      if (title !== undefined) turn.progress.onStepFailed?.({ title });
     }
   }
 

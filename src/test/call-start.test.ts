@@ -239,7 +239,7 @@ test("每一種亂的通話都不影響開始和結束：只響一聲、一直�
       assert.equal(view.state, "connecting", name);
       clock.advance(1 + 6000);
       assert.equal(view.state, "in-call", name);
-      assert.equal(view.bubble, "通話中 0:06", name);
+      assert.match(view.bubble!, /^通話中 0:06/, name); // 「停」 can add a text to it
       buddy.click();
       clock.advance(MINUTE);
       assert.equal(view.state, "idle", name);
