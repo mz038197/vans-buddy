@@ -1,10 +1,14 @@
 // A fake ACP agent for tests: speaks JSON-RPC lines on stdio like claude-agent-acp, with no Claude behind it.
 // FAKE_ACP_MODE: "ok" (default) | "auth" (session/new needs login) | "crash" (exits at initialize).
+// FAKE_ACP_LEAD: JSON of a LeadScript. Then the fake is a 組長: each prompt does the next item of `prompts`, whatever its text is.
 // FAKE_ACP_LOG: a file that gets a start line, then every message the client sent, one JSON per line.
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const mode = process.env.FAKE_ACP_MODE ?? "ok";
+const lead: LeadScript | null = JSON.parse(process.env.FAKE_ACP_LEAD ?? "null");
+/** The client declared the `subagents` capability: a turn ends while its background subagents still work (VC-650). */
+let subagents = false;
 const logFile = process.env.FAKE_ACP_LOG;
 const sessions = new Map<string, string[]>();
 interface HttpHook { url: string; headers?: Record<string, string>; timeout: number; onFailure?: string }
@@ -53,14 +57,27 @@ export interface FakeStep {
   together?: boolean;
   /** The steps of a subagent, while this tool runs. */
   inside?: FakeStep[][];
+  /** With `inside`: a background 組員 with this agentId does them. The tool gives its result at once. */
+  member?: string;
+  /** What Claude Code writes before the step. It is no tool call. */
+  writes?: string;
+}
+/** What a fake 組長 does. */
+export interface LeadScript {
+  /** For each prompt, in their order. */
+  prompts: FakeStep[][][];
+  /** For each end of a background 組員, in their order: Claude Code tells the 組長, and it goes on without a prompt. */
+  ends?: FakeStep[][][];
 }
 
 /**
  * Like Claude Code in VC-337: ACP shows all the tool calls of a batch first. Each one then asks the PreToolUse hook. A refused
  * one has no PostToolUse hook. It does not stop by itself after session/cancel, so only the gate holds the steps back.
  */
-async function runBatches(sessionId: string, batches: FakeStep[][], parent?: string) {
-  const agent = parent && { agent_id: `agent-of-${parent}` };
+async function runBatches(sessionId: string, batches: FakeStep[][], parent?: string, member?: string) {
+  const agent = member ? { agent_id: member } : parent && { agent_id: `agent-of-${parent}` };
+  // With the capability, a background 組員 has its own ACP session, with its agentId as the id.
+  const updates = (subagents && member) || sessionId;
   const told = (text: string) => logFile && appendFileSync(logFile, JSON.stringify({ told: text }) + "\n");
   /** Returns true when the step must not run. A hook can change the input, as in Claude Code. */
   const hook = async (event: string, input: { tool_input?: unknown; [field: string]: unknown }) => {
@@ -81,16 +98,22 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
     }
     return false;
   };
-  const run = async ({ id, tool, input = {}, response = "ok", how, ms = 0, inside }: FakeStep & { id: string }) => {
+  const run = async ({ id, tool, input = {}, response = "ok", how, ms = 0, inside, member: starts }: FakeStep & { id: string }) => {
     const step = { tool_use_id: id, tool_name: tool, tool_input: input };
     if (how === "lost") return;
-    const over = (status: string): void => void update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: id, status });
+    // The adapter does not send the call that starts a 組員, only one that failed.
+    const over = (status: string): void => {
+      if (!(subagents && starts && status === "completed")) update(updates, { sessionUpdate: "tool_call_update", toolCallId: id, status });
+    };
     if (how === "invalid" || (await hook("PreToolUse", step)) || how === "refused") return over("failed");
     if (logFile) appendFileSync(logFile, JSON.stringify({ ran: tool }) + "\n");
-    if (inside) await runBatches(sessionId, inside, id);
+    if (inside && starts) {
+      const work = background(sessionId, inside, id, starts);
+      if (!subagents) await work;
+    } else if (inside) await runBatches(sessionId, inside, id);
     await new Promise((resolve) => setTimeout(resolve, ms));
     let failed = how === "fails";
-    const own = /^mcp__vans__(ask_teacher|register_consent)$/.exec(tool)?.[1];
+    const own = /^mcp__vans__(ask_teacher|register_consent|say)$/.exec(tool)?.[1];
     if (own && vans.has(sessionId)) {
       const answer = await callVans(sessionId, own, step.tool_input);
       told((response = answer.text));
@@ -101,8 +124,10 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
   };
   for (const batch of batches) {
     const steps = batch.map((step) => ({ ...step, id: `toolu_${nextOwnId++}` }));
-    for (const { id, tool } of steps)
-      update(sessionId, { sessionUpdate: "tool_call", toolCallId: id, title: tool, status: "pending", _meta: { claudeCode: { toolName: tool, ...(parent && { parentToolUseId: parent }) } } });
+    for (const { id, tool, writes, member: starts } of steps) {
+      if (writes) update(updates, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: writes } });
+      if (!(subagents && starts)) update(updates, { sessionUpdate: "tool_call", toolCallId: id, title: tool, status: "pending", _meta: { claudeCode: { toolName: tool, ...(parent && { parentToolUseId: parent }) } } });
+    }
     const group: Promise<void>[] = [];
     for (const step of steps) {
       if (!step.together) await Promise.all(group.splice(0));
@@ -111,6 +136,16 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
     await Promise.all(group);
     await hook("PostToolBatch", { tool_calls: steps.map(({ id, tool }) => ({ tool_use_id: id, tool_name: tool })) });
   }
+}
+
+/** A background 組員 works. Its end starts the next turn of the 組長, which has no prompt. */
+async function background(sessionId: string, batches: FakeStep[][], call: string, member: string) {
+  const state = (now: object) => subagents && update(sessionId, { sessionUpdate: "subagent_update", sessionId: member, state: now });
+  state({ state: "running" });
+  await runBatches(sessionId, batches, call, member);
+  state({ state: "idle", stopReason: "end_turn" });
+  const next = lead?.ends?.shift();
+  if (next) await runBatches(sessionId, next);
 }
 
 /** Call a tool of the 夥伴 MCP, over its real HTTP. */
@@ -133,6 +168,7 @@ async function handle(msg: { id?: number; method: string; params: any }) {
         process.stderr.write("boom\n");
         process.exit(3);
       }
+      subagents = params.clientCapabilities?.subagents !== undefined;
       send({ method: "auth/status_update", params: { state: "authenticated" } });
       return send({ id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } });
     case "session/new": {
@@ -158,6 +194,10 @@ async function handle(msg: { id?: number; method: string; params: any }) {
       const past = sessions.get(sid);
       if (!past) return send({ id, error: { code: -32602, message: "unknown session" } });
       const text: string = params.prompt.map((b: { text?: string }) => b.text ?? "").join("");
+      if (lead) {
+        await runBatches(sid, lead.prompts.shift() ?? []);
+        return send({ id, result: { stopReason: "end_turn" } });
+      }
       if (text.startsWith("[[")) {
         await runBatches(sid, JSON.parse(text));
         return send({ id, result: { stopReason: "end_turn" } });
