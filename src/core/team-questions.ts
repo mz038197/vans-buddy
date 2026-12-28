@@ -49,8 +49,9 @@ export class TeamQuestions<Talk> {
     return TEXT.questionWaits(open.text, open.about);
   }
 
-  /** The 前台 got this question. */
-  asked(talk: Talk, about: number, text: string, askedMs: number, member?: string): void {
+  /** The 前台 got this question. Returns the one that it replaces before the teacher said something, or null. */
+  asked(talk: Talk, about: number, text: string, askedMs: number, member?: string): { text: string; about: number } | null {
+    const before = this.open?.talk === talk && !this.open.replied ? this.open : null;
     this.end();
     const timer = this.clock.setTimeout(() => {
       this.end();
@@ -61,6 +62,7 @@ export class TeamQuestions<Talk> {
       if (isFor(this.open, permission.member)) permission.question = this.open;
       permission.restart();
     }
+    return before;
   }
 
   /** When the 前台 got the question that is open in `talk`, or null. */

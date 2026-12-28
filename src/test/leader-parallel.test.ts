@@ -389,6 +389,93 @@ test("權限開關關掉時，只是讀取視窗的那一步同意後馬上做�
   }
 });
 
+// ---- 「停」 with several at work ----
+
+test("「停」停掉用畫面的那一件，其他的繼續；老師聽到停了哪一件、哪些還在做，畫面讓給下一個", async (t) => {
+  const w = await atWork(t, {
+    prompts: [[[
+      startThing("畫圖", "m1", [{ tool: FOCUS }], [longWork("圖", 2000)], [{ tool: TYPE }]),
+      startThing("查天氣", "m2", [longWork("天氣", 1200)]),
+      startThing("打開講義", "m3", [{ tool: "Read", ms: 100 }], [{ tool: OPEN }]),
+    ]]],
+  }, [...ONE_THING, ...teacherSays(6500, ["停"])]);
+  await w.until(() => w.started.length === 2);
+  await w.pass(3000);
+  await w.until(() => w.work.done.includes("天氣") && w.ran().includes(OPEN));
+  assert.deepEqual(w.work, { done: ["天氣"], stopped: ["圖"] });
+  assert.deepEqual(w.said().map((s) => s.text).filter((text) => text.startsWith("停掉了")), ["停掉了：已經停下來了。「畫圖」做到第 2 步。「查天氣」、「打開講義」還在做。"]);
+  assert.match(w.prompts()[1], /「畫圖」（組員 m1）.*其他的事照樣做/);
+  assert.ok(!w.ran().includes(TYPE));
+});
+
+test("好幾件都沒有用畫面時說「停」：夥伴一件都不停，組長問要停哪一件，再停那一件；別的問題之後再問", async () => {
+  const w = await working(3, [...ONE_THING, ...teacherSays(7000, ["停"]), ...answer(12_000, "第二件")]);
+  w.buddy.memberChanged("m1", false);
+  w.buddy.say(question("哪一份講義？", "m1"));
+  const working2 = w.step("m2", "Read");
+  await w.to(10_000);
+  assert.deepEqual(w.agent.stopped, []);
+  assert.equal(w.agent.cancelCalls, 0);
+  assert.equal(working2.result, null);
+  assert.match(w.agent.prompts.at(-1)!, /一件都沒有停：「第 2 件」（組員 m2）、「第 3 件」（組員 m3）/);
+  const which = { kind: "question" as const, text: "要停哪一件？", about: 1, read: 1, thing: "停" };
+  assert.equal(w.buddy.say(which), TEXT.questionAsked + TEXT.questionPutOff("哪一份講義？", 1));
+  await w.to(16_000);
+  w.buddy.stopMember("m2");
+  assert.deepEqual(w.agent.stopped, ["m2"]);
+  assert.equal(w.buddy.say(question("哪一份講義？", "m1", 2)), TEXT.questionAsked);
+  // Only this question went before the others.
+  assert.equal(w.buddy.say(which), TEXT.questionWaits("哪一份講義？", 1));
+});
+
+test("「全部停」：在做的、等畫面的、正要開始的、等老師回答的都停；排隊的也不做，之後說的新事照樣能派", async () => {
+  const w = await working(3, [...ONE_THING, ...teacherSays(7000, ["全部停"])]);
+  w.buddy.memberChanged("m3", false);
+  w.buddy.say(question("哪一張照片？", "m3"));
+  await w.does("m1", FOCUS);
+  const waits = w.step("m2", FOCUS);
+  const starting = w.step("", "Agent", { description: "寫公告" });
+  await w.pass();
+  assert.equal(starting.result, null);
+  await starting.end();
+  const fifth = w.step("", "Agent", { description: "寄信" });
+  await w.pass();
+  assert.equal(fifth.result, TEXT.membersFull);
+  await fifth.end();
+  w.agent.hold();
+  await w.to(10_000);
+  assert.equal(waits.result, TEXT.stepsStopped);
+  assert.deepEqual(w.agent.stopped, ["m1", "m2"]);
+  const notice = w.agent.prompts.at(-1)!;
+  for (const name of ["「第 1 件」（組員 m1）", "「第 2 件」（組員 m2）", "「第 3 件」（組員 m3）", "「寫公告」（還沒開始的組員）", "還沒做的事"]) assert.ok(notice.includes(name), notice);
+  assert.doesNotMatch(notice, /寄信/);
+  // Its own turn after the end of a 組員 starts nothing that waited.
+  for (const id of ["m1", "m2"]) w.buddy.memberChanged(id, false, true);
+  const late = w.step("", "Agent", { description: "寄信" });
+  await w.pass();
+  assert.equal(late.result, TEXT.leaderStopped);
+  await late.end();
+  w.agent.release();
+  await w.pass();
+  w.buddy.memberChanged("m4", true);
+  assert.deepEqual(w.agent.stopped, ["m1", "m2", "m4"]);
+  for (const id of ["m5", "m6", "m7"]) await w.begin(`新的 ${id}`, id);
+  await w.does("m5", FOCUS);
+});
+
+test("只有一件在做，另一件在等權限時說「停」：停掉在做的那一件", async () => {
+  const w = await working(2, [...ONE_THING, ...teacherSays(7000, ["停"])]);
+  void w.buddy.permissionRequest(permission("Bash"), "m1");
+  await w.to(10_000);
+  assert.deepEqual(w.agent.stopped, ["m2"]);
+});
+
+test("停掉一件以後，組長知道排隊的事可以派了", async () => {
+  const w = await working(3);
+  await w.step("", "Agent", { description: "寫公告" }).end(false);
+  assert.match(w.buddy.stopMember("m2"), /現在有空位.*「寫公告」/);
+});
+
 // ---- the instructions ----
 
 test("組長的說明：最多同時做 3 件，排隊的事之後自己開始；沒有留下一次只做一件", () => {

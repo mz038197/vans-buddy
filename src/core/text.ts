@@ -87,14 +87,24 @@ export const TEXT = {
   stoppedMember: (thing: string, member: string | null, far: string, tools: string[]) =>
     `${thing ? `「${thing}」` : ""}（${member === null ? "還沒開始的組員" : `組員 ${member}`}）${far}${tools.length ? `停的時候正在用 ${tools.join("、")}，這一步可能只做了一半。` : ""}`,
   /** `which`: what was stopped. "other": Claude Code stopped it itself. `stopped`: from stoppedMember. `heard`: the teacher got the same. */
-  stopNotice: (which: "one" | "all" | "other", stopped: string[], heard: boolean) =>
+  stopNotice: (which: "one" | "all" | "other", stopped: string[], heard: boolean, note: string) =>
     `【夥伴通知。${which === "other" ? "有組員被停掉了" : "老師說停，夥伴已經停了"}：${stopped.join("") || "還沒有組員在做。"}` +
     "做完的步驟沒有復原。停掉的組員不能再叫回來，它的問題和登記也沒有了。" +
     (which === "all" ? "老師以前說的、還沒做的事和還在等的問題也都停了，不要再做，也不要再問。" : "其他的事照樣做。") +
+    note +
     `${heard ? "夥伴已經告訴老師停在哪裡，不用再說。" : ""}】`,
+  /** After stoppedThing: these go on. */
+  othersGoOn: (things: string[]) => `${things.map((thing) => `「${thing}」`).join("、")}還在做。`,
+  /** Several 組員 work, and none has the 畫面. `about`: the newest message. */
+  stopWhich: (things: string[], about: number) =>
+    `【夥伴通知。老師說停，但是有好幾件在做，而且都沒有用畫面，所以夥伴一件都沒有停：${things.join("、")}。老師的話已經說出是哪一件時，直接用 stop_member 停它。不然馬上用 say（question，about ${about}）問老師要停哪一件，這次可以插在別的問題前面。】`,
+  /** One of `things` in stopWhich. */
+  memberAtWork: (thing: string, member: string | null) => `${thing ? `「${thing}」` : ""}（${member === null ? "還沒開始的組員" : `組員 ${member}`}）`,
+  /** After questionAsked: this question had no answer yet. */
+  questionPutOff: (question: string, about: number) => `第 ${about} 則的問題「${question}」還沒有回答，所以這一題回答以後，再問一次。`,
   /** The answer to stop_member. `stopped`: from stoppedMember. `heard`: the teacher heard where it stopped. */
-  stoppedByLeader: (stopped: string, heard: boolean) =>
-    `已經停掉：${stopped}做完的步驟沒有復原。這個組員不能再叫回來，它的問題和登記也沒有了。${heard ? "夥伴已經告訴老師停在哪裡，不用再說。" : ""}`,
+  stoppedByLeader: (stopped: string, heard: boolean, note: string) =>
+    `已經停掉：${stopped}做完的步驟沒有復原。這個組員不能再叫回來，它的問題和登記也沒有了。${heard ? "夥伴已經告訴老師停在哪裡，不用再說。" : ""}${note}`,
   noSuchMember: (id: string) => `沒有停：沒有組員 ${id}。用 Agent 給你的 agentId 再試一次。`,
   memberStoppedBefore: "這個組員以前就停掉了，不用再停。",
   memberIsDone: "沒有停：這個組員已經做完了，沒有事可以停。做完的步驟不會復原。",
