@@ -231,6 +231,30 @@ test("通話中的問題，還沒有念完就掛斷：響問題的提示音；�
   }
 });
 
+test("老師又說了話，所以問題先不念，這時掛斷：組長收到那些話，再問一次時響問題的提示音、顯示文字，下次通話先念", async () => {
+  for (const [script, atMs, held] of [
+    // The words wait for their time, or a 派工 has no new words.
+    [LATE_NO, 3500, TEXT.questionHeld],
+    [[...ONE_THING, ...delegation(5000, "b")], 5100, TEXT.questionHeld],
+    // They went out already, and the 組長 did not read them yet.
+    [LATE_NO, 4500, TEXT.questionUnread(2)],
+  ] as const) {
+    const w = await inCall([...script]);
+    await w.to(atMs);
+    startMember(w, "m1", "寄成績單");
+    assert.equal(question(w), held);
+    w.buddy.click();
+    await w.pass();
+    assert.equal(w.agent.prompts.length, 2);
+    assert.deepEqual(w.cues, []);
+    assert.equal(question(w, { read: 2 }), TEXT.questionKept);
+    assert.deepEqual(w.cues, ["question"]);
+    assert.equal(w.bubble(), ASKED);
+    done(w, "今天晴天。", "m2");
+    assert.ok(waitingOf(await w.callAgain()).startsWith(`1. 問題：${ASKED}\n2. 結果：`));
+  }
+});
+
 test("前台接通以後沒有念問題：夥伴請它念一次，念過才輪到結果；有念或老師已經回答時，夥伴不重念", async () => {
   const w = await hungUp();
   question(w);
