@@ -1,67 +1,174 @@
-// How the teacher learns, without a 通話, that something waits (ADR 0008): one sound and a text in the bubble.
+// What the 夥伴 shows, and how the teacher learns without a 通話 that something waits (ADR 0008): one sound and a text in the bubble.
+// It is the same look as that of CallBuddy, for a 組長 with its 組員.
 import { BUBBLE_MS, ERROR_MS } from "./buddy";
-import type { CallBuddyPorts, Clock, Cue } from "./ports";
+import { callTime } from "./call-buddy";
+import type { BuddyState, CallBuddyPorts, Clock, Cue } from "./ports";
+import { fixed, type Output, shown } from "./privacy";
 import { TEXT } from "./text";
 
-/** What waits for the teacher now. */
-export interface TeamWaits {
-  /** A 通話 starts or goes on. */
-  inCall(): boolean;
+/** What the look comes from. */
+export interface TeamNow {
+  /** The 通話 that starts or goes on, or null. `connectedAt`: null until it connects. */
+  call(): { connectedAt: number | null } | null;
+  /** A 聽寫 goes on, from the press until its text is pasted. */
+  dictating(): boolean;
+  /** What the 夥伴圖案 shows for the 聽寫, or null. */
+  dictation(): BuddyState | null;
+  /** A 組員 works. */
+  working(): boolean;
   /** The open question, with the name of its thing. */
   question(): string | null;
   /** The results that the teacher did not hear, and the newest one. */
-  results(): { count: number; newest: string | null };
+  results(): { count: number; newest: Output | null };
 }
-type View = Pick<CallBuddyPorts["view"], "playCue" | "showBubble" | "hideBubble">;
 
 export class TeamLook {
-  /** A sound that the teacher did not hear yet, because a 通話 started. */
+  privacyMode = false;
+  /** A sound that the teacher did not hear yet, because a 通話 started or a 聽寫 goes on. */
   private cue: Cue | null = null;
+  private state: BuddyState = "idle";
   private bubble: string | null = null;
   /** A text for some seconds. It covers what waits. */
-  private notice: { text: string; timer: unknown } | null = null;
+  private notice: { text: Output; error: boolean; ofCall: boolean; timer: unknown } | null = null;
+  /** The same, for the 聽寫. It covers all others, until one of them has a newer notice. */
+  private dictationNotice: { text: string; timer: unknown } | null = null;
+  /** The newest thing that the 組長 said that it starts. Only a 通話 shows it. */
+  private work: Output | null = null;
+  /** The errors of the 喚醒鍵 and the 耳機鍵 that the teacher did not see yet, oldest first. */
+  private readonly lostKeys: string[] = [];
+  /** Shows the next second of the 通話. */
+  private secondTimer: unknown = null;
 
-  constructor(private readonly clock: Clock, private readonly view: View, private readonly waits: TeamWaits) {}
+  constructor(private readonly clock: Clock, private readonly view: CallBuddyPorts["view"], private readonly now: TeamNow) {}
 
-  /** Something waits for the teacher. One sound is enough for all of it, and a question goes first. While a 通話 starts, the sound waits. */
+  /** Something waits for the teacher. One sound is enough for all of it, and a question goes first. While a 通話 starts and during a 聽寫, the sound waits. */
   ring(cue?: "question" | "result"): void {
     if (cue && this.cue !== "question") this.cue = cue;
-    if (!this.cue || this.waits.inCall()) return;
+    if (!this.cue || this.now.call() || this.now.dictating()) return;
     // What it was for can be over now.
-    const now = this.cue === "question" && this.waits.question() !== null ? "question" : this.waits.results().count ? "result" : null;
+    const now = this.cue === "question" && this.now.question() !== null ? "question" : this.now.results().count ? "result" : null;
     this.cue = null;
     if (now) this.view.playCue(now);
   }
 
-  /** A 通話 connected, so the 前台 tells it now. Or nothing waits any more. */
+  /** Nothing waits any more. */
   silence(): void {
     this.cue = null;
   }
 
-  show(text: string, error = false): void {
-    this.clock.clearTimeout(this.notice?.timer);
+  /** The teacher starts a 通話. */
+  callStarts(): void {
+    this.clearNotice();
+    this.work = null;
+    this.render();
+  }
+
+  /** The 前台 hears the teacher now, and it tells what waits. */
+  connected(): void {
+    this.view.playCue("start");
+    this.silence();
+    this.nextSecond();
+  }
+
+  callIsOver(): void {
+    this.clock.clearTimeout(this.secondTimer);
+    if (this.notice?.ofCall) this.clearNotice();
+    this.work = null;
+  }
+
+  /** The 組長 said what it starts. */
+  starts(text: Output): void {
+    this.work = text;
+    this.render();
+  }
+
+  /** No 組員 works any more. */
+  workIsOver(): void {
+    this.work = null;
+    this.render();
+  }
+
+  /** `ofCall`: the 前台 tells it too, so nobody needs it after the 通話. */
+  show(text: Output, error = false, ofCall = false): void {
+    this.clearNotice();
+    this.clearDictationNotice();
     const timer = this.clock.setTimeout(() => {
       this.notice = null;
       this.render();
     }, error ? ERROR_MS : BUBBLE_MS);
-    this.notice = { text, timer };
+    this.notice = { text, error, ofCall, timer };
     this.render();
   }
 
+  showForDictation(text: string): void {
+    this.clearDictationNotice();
+    const timer = this.clock.setTimeout(() => {
+      this.dictationNotice = null;
+      this.render();
+    }, BUBBLE_MS);
+    this.dictationNotice = { text, timer };
+    this.render();
+  }
+
+  /** At rest, the teacher sees it now. Else it waits for the end of what goes on. */
+  keyLost(message: string): void {
+    if (!this.lostKeys.includes(message)) this.lostKeys.push(message);
+    this.render();
+  }
+
+  /** Something new waits for the teacher, so an old notice must not cover it. */
+  clearNotice(): void {
+    this.clock.clearTimeout(this.notice?.timer);
+    this.notice = null;
+  }
+
+  private clearDictationNotice() {
+    this.clock.clearTimeout(this.dictationNotice?.timer);
+    this.dictationNotice = null;
+  }
+
+  /** Show how long the 通話 is, and again at each full second. */
+  private nextSecond() {
+    const connectedAt = this.now.call()?.connectedAt;
+    if (connectedAt == null) return;
+    this.render();
+    this.secondTimer = this.clock.setTimeout(() => this.nextSecond(), 1000 - ((this.clock.now() - connectedAt) % 1000));
+  }
+
   render(): void {
-    const bubble = this.waits.inCall() ? null : (this.notice?.text ?? this.waiting());
+    const look = this.look();
+    if (look.state === "idle" && !this.notice && this.lostKeys.length) return this.show(fixed(this.lostKeys.shift()!), true);
+    const state = this.now.dictation() ?? look.state;
+    const bubble = this.dictationNotice?.text ?? look.bubble;
+    if (state !== this.state) this.view.setState((this.state = state));
     if (bubble === this.bubble) return;
     this.bubble = bubble;
     if (bubble === null) this.view.hideBubble();
     else this.view.showBubble(bubble);
   }
 
+  /** What the 夥伴 shows without the 聽寫. */
+  private look(): { state: BuddyState; bubble: string | null } {
+    const call = this.now.call();
+    const question = this.now.question();
+    if (call) {
+      if (call.connectedAt === null) return { state: "connecting", bubble: TEXT.connecting };
+      const output = this.notice?.text ?? (question === null ? this.work : fixed(question));
+      const text = output && shown(output, this.privacyMode);
+      const time = callTime(this.clock.now() - call.connectedAt);
+      return { state: "in-call", bubble: text === null ? TEXT.inCall(time) : TEXT.inCallWith(time, text) };
+    }
+    const bubble = this.notice ? shown(this.notice.text, this.privacyMode) : this.waiting(question);
+    if (this.notice?.error) return { state: "error", bubble };
+    if (question !== null) return { state: "confirming", bubble };
+    return { state: this.now.working() ? "processing" : "idle", bubble };
+  }
+
   /** It stays until the next 通話. A question is more important than a result. */
-  private waiting(): string | null {
-    const question = this.waits.question();
-    const { count, newest } = this.waits.results();
+  private waiting(question: string | null): string | null {
+    const { count, newest } = this.now.results();
     const more = question === null ? count - 1 : count;
-    const first = question ?? newest;
+    const first = question ?? (newest && shown(newest, this.privacyMode));
     return first === null ? null : [first, ...(more > 0 ? [TEXT.moreReports(more)] : [])].join("｜");
   }
 }

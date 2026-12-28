@@ -1,16 +1,19 @@
 // The 夥伴核心 with a 組長 and its 組員 (ADR 0012). It stands beside CallBuddy, and no setting starts it yet.
 // VC-652 has the way of one thing: the teacher says it, the 組長 gives it to one 組員, and the teacher hears the result.
 // VC-653 adds the questions of the 組長, VC-654 「停」, and VC-655 three things at a time with one 畫面. VC-656 adds what
-// happens after 掛斷, the next 通話 and 開新對話. The other things of CallBuddy come with VC-657.
+// happens after 掛斷, the next 通話 and 開新對話. VC-657 adds the other things that CallBuddy can do in a 通話.
 import { reasonOf, type CommandEnd } from "./call-commands";
+import { CallGuard } from "./call-guard";
 import { WaitingReports } from "./call-reports";
 import { CALL_LIMITS, Conversation } from "./conversation";
 import { Dispatches } from "./dispatches";
-import { STOP, STOP_ALL } from "./fixed-phrases";
+import { HANG_UP, STOP, STOP_ALL } from "./fixed-phrases";
 import { endForFront, forFront, teamFrontInstructions } from "./front";
+import { IdleRule } from "./idle-rule";
 import { DEFAULT_LANGUAGE } from "./language";
 import type { PermissionAsk } from "./permissions";
 import type { AgentPort, Call, CallBuddyPorts, CallEvent } from "./ports";
+import { failure, fixed, ofEnd } from "./privacy";
 import { needsRead, readsWindow, ScreenTurn } from "./screen-turn";
 import type { StepInput } from "./step-check";
 import { TeamLook } from "./team-look";
@@ -20,8 +23,7 @@ import { TEXT } from "./text";
 import { ToolGate, usesScreen } from "./tool-gate";
 import { isShortAnswer, Transcript, type Line, type TeacherSentence } from "./transcript";
 
-export interface TeamPorts extends Pick<CallBuddyPorts, "clock" | "call" | "log"> {
-  view: Pick<CallBuddyPorts["view"], "playCue" | "showBubble" | "hideBubble">;
+export interface TeamPorts extends Omit<CallBuddyPorts, "agent" | "dispatchReader"> {
   /** stopMember(): stop the work of one 組員, by its agentId. It does nothing when that one does not work. */
   agent: AgentPort & { stopMember(member: string): void };
 }
@@ -59,6 +61,10 @@ interface Talk {
   frontSpeaks: boolean;
   /** Finds the 派工 for 「開新對話」. The 組長 gets all others. */
   readonly dispatches: Dispatches;
+  /** Ends it when the 前台 does nothing for 20 seconds. */
+  readonly idle: IdleRule;
+  /** Reports it to the router while it is connected, and ends it when it is dead. */
+  guard: CallGuard | null;
   /** When the 前台 got words to say: from the 組長, or why Claude Code failed. */
   readonly saidAt: number[];
   /** The last 「停」 or 「全部停」. */
@@ -167,6 +173,9 @@ export class TeamBuddy {
   readonly toolGate: ToolGate;
   private readonly screen: ScreenTurn;
   private dictation = false;
+  /** The computer sleeps, or goes to sleep now. */
+  private asleep = false;
+  private hearing = true;
 
   constructor(private readonly ports: TeamPorts) {
     this.questions = new TeamQuestions(ports.clock, {
@@ -188,9 +197,12 @@ export class TeamBuddy {
       privacyMode: () => false,
     });
     this.look = new TeamLook(ports.clock, ports.view, {
-      inCall: () => this.talk !== null,
+      call: () => this.talk && { connectedAt: this.talk.connected?.at ?? null },
+      dictating: () => this.dictation,
+      dictation: () => null,
+      working: () => this.busy.length > 0,
       question: () => this.questions.waiting,
-      results: () => ({ count: this.reports.count, newest: this.reports.newest?.full ?? null }),
+      results: () => this.reports,
     });
     this.screen = new ScreenTurn(ports.clock, () => this.toolGate.check());
     // The 組員 work on after the turn of the 組長, so the gate never hears of the end of a turn here.
@@ -240,19 +252,26 @@ export class TeamBuddy {
       if (this.talk === talk) this.callEvent(talk, event);
     }, { instructions: teamFrontInstructions(DEFAULT_LANGUAGE), ...(history.length && { history }), ...(opening !== undefined && { opening }) });
     const transcript = new Transcript(this.ports.clock, (sentence) => {
+      if (sentence.says(HANG_UP)) return this.endCall();
       this.stopWhenSaid(talk, sentence);
       talk.dispatches.update();
     });
-    const nothing = () => {};
+    const decided = (id: string) => talk.connected?.messages.decided(id);
     const dispatches = new Dispatches(this.ports.clock, transcript, {
-      isFixed: (sentence) => sentence.says(STOP) || sentence.says(STOP_ALL),
+      isFixed: (sentence) => [HANG_UP, STOP, STOP_ALL].some((command) => sentence.says(command)),
       onNewConversation: () => void this.newConversation(),
-      onWords: nothing, onPageTurn: nothing, onUnclear: nothing, onMaybeSecond: nothing, onNothing: nothing,
+      onPageTurn: decided,
+      onWords: decided,
+      onUnclear: decided,
+      onMaybeSecond: decided,
+      onNothing: decided,
       onMoreWords: () => true,
     });
-    const talk: Talk = { call, transcript, dispatches, connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false } };
+    const idle = new IdleRule(this.ports.clock, () => this.endCall());
+    const talk: Talk = { call, transcript, dispatches, idle, guard: null, connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false } };
     this.talk = talk;
-    this.look.render();
+    if (!this.hearing) call.setHearing(false);
+    this.look.callStarts();
   }
 
   /** The connection to Claude Code tells it: a 組員 starts to work, also when the 組長 called it again, or its work is over. `stopped`: somebody stopped it. */
@@ -316,6 +335,28 @@ export class TeamBuddy {
     this.toolGate.check();
   }
 
+  private updateHearing() {
+    const hearing = !this.dictation && !this.asleep;
+    if (hearing === this.hearing) return;
+    this.hearing = hearing;
+    this.talk?.call.setHearing(hearing);
+  }
+
+  /** No sound goes out from here on. So after the sleep, nothing is sent before the 夥伴 knows how long it was. */
+  computerSleeps(): void {
+    this.asleep = true;
+    this.talk?.guard?.sleeps();
+    this.updateHearing();
+  }
+
+  computerWoke(): void {
+    // A 通話 that was not connected yet has no good report. The teacher starts it again.
+    if (this.talk?.guard) this.talk.guard.woke();
+    else if (this.talk) this.endCall(TEXT.callSlept);
+    this.asleep = false;
+    this.updateHearing();
+  }
+
   /** 「全部停止」 in the menu. It needs no 通話 and no network. It also stops what the teacher said just before. */
   stopAll(): void {
     this.stop(true, this.talk?.connected?.now());
@@ -347,8 +388,8 @@ export class TeamBuddy {
     this.renewing = null;
     // A step of the old 組長 must not hold back the first one of the new 組長.
     this.toolGate.turnOver();
-    if (problem === null) return this.look.show(TEXT.newConversationDone);
-    this.look.show(TEXT.newConversationFailed(problem), true);
+    if (problem === null) return this.look.show(fixed(TEXT.newConversationDone));
+    this.look.show(failure(TEXT.newConversationFailed(problem)), true);
     void this.notify(TEXT.stopNotice("all", stopped.map(tellMember), false, ""));
   }
 
@@ -441,7 +482,11 @@ export class TeamBuddy {
     const named = TEXT.questionAbout(thing, text);
     const putOff = this.questions.asked(talk?.connected ? { talk, askedMs: talk.connected.now() } : null, { about, text, named, member });
     if (talk) this.sayTo(talk, forFront.question(named), message);
-    else this.look.ring("question");
+    else {
+      this.look.clearNotice();
+      this.look.ring("question");
+      this.look.render();
+    }
     return (talk ? TEXT.questionAsked : TEXT.questionKept) + (putOff ? TEXT.questionPutOff(putOff.text, putOff.about) : "");
   }
 
@@ -454,10 +499,13 @@ export class TeamBuddy {
     const { talk } = this;
     if (talk?.connected) {
       this.sayTo(talk, endForFront(end).full, message);
+      this.look.show(ofEnd(end), !end.ok, true);
       return TEXT.saidIt;
     }
     this.look.ring("result");
-    this.look.render();
+    this.look.clearNotice();
+    if (end.ok) this.look.render();
+    else this.look.show(this.reports.newest!, true);
     return TEXT.resultKept;
   }
 
@@ -567,7 +615,10 @@ export class TeamBuddy {
         onReplaced: (delegation) => talk.call.say("", delegation),
       });
       talk.connected = { messages, now, at: connectedAt };
-      this.look.silence();
+      // The sound tells the teacher that the 前台 hears now.
+      this.look.connected();
+      talk.idle.restart();
+      talk.guard = new CallGuard(this.ports.clock, talk.call, event.expiresAt, (problem) => this.endCall(problem));
       const connected = { transcript: talk.transcript, now, frontSpeaks: () => talk.frontSpeaks };
       this.questions.connected(talk, connected);
       this.reports.connected(connected);
@@ -576,16 +627,21 @@ export class TeamBuddy {
       talk.transcript.hear(event);
       talk.connected?.messages.heard();
       talk.dispatches.update();
-      if (event.who === "front") this.frontSpoke();
+      if (event.who !== "front") return;
+      talk.idle.restart();
+      this.frontSpoke();
     } else if (event.type === "sound") {
       if (event.who !== "front") return;
+      // Only the 前台 counts. A sound of the teacher can be the lecture, noise or the speaker.
       talk.frontSpeaks = event.on;
-      if (!event.on) this.frontSpoke();
+      if (event.on) return talk.idle.pause("front");
+      talk.idle.resume("front");
+      this.frontSpoke();
     } else if (event.type === "delegation") {
+      talk.idle.restart();
       talk.connected?.messages.dispatched(event.id);
       talk.dispatches.add(event.id, event.atMs);
-    }
-    else if (event.type === "ended") this.endCall();
+    } else this.endCall(event.problem);
   }
 
   /** The 前台 said something, or its voice stopped. */
@@ -707,8 +763,8 @@ export class TeamBuddy {
     this.sayTo(talk, forFront.stopped(TEXT.stopped + where + (goOn.length ? TEXT.othersGoOn(goOn) : "")));
   }
 
-  /** The only way out of a 通話. A lost connection is the same as 掛斷: the 組員 go on. */
-  private endCall() {
+  /** The only way out of a 通話. A lost connection is the same as 掛斷: the 組員 go on. `problem`: what the teacher must know. */
+  private endCall(problem?: string) {
     const { talk } = this;
     if (!talk) return;
     // No more words come, so a last 「停」 does not wait for them.
@@ -717,6 +773,7 @@ export class TeamBuddy {
     this.reports.disconnected();
     const waits = this.questions.unheard ? "question" : this.reports.count ? "result" : undefined;
     this.talk = null;
+    for (const sentence of talk.transcript.between(-Infinity, Infinity)) if (sentence.says(HANG_UP)) talk.connected?.messages.hangUp(sentence);
     // The last words can be the answer to a question of this 通話.
     talk.connected?.messages.close();
     this.questions.disconnected();
@@ -726,10 +783,14 @@ export class TeamBuddy {
     }
     talk.dispatches.close();
     talk.transcript.close();
+    talk.idle.close();
+    talk.guard?.close();
+    this.look.callIsOver();
     void talk.call.end();
     // What the teacher did not hear to its end waits now. Without a connected 通話, its sound came already.
     this.look.ring(talk.connected ? waits : undefined);
-    this.look.render();
+    if (problem !== undefined) this.look.show(fixed(problem), true);
+    else this.look.render();
   }
 
   /** What the 組長 writes in its turn goes nowhere: it speaks only with say(). */
