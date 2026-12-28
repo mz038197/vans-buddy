@@ -86,6 +86,56 @@ test("老師交代以後馬上說「停」：組長還沒派組員，所以不�
   assert.deepEqual(w.said().filter((s) => s.text).map((s) => s.text), ["停掉了：已經停下來了。還沒有做任何一步。"]);
 });
 
+for (const words of ["停", "全部停"]) {
+  test(`一件做完，組長自己開始下一輪、還沒派下一件時說「${words}」：那一輪後面的步驟都不做，老師和組長都知道；之後說的新事照樣做`, async (t) => {
+    const w = await atWork(
+      t,
+      {
+        prompts: [[[startThing("打開講義", "m1", [{ tool: OPEN }])]], [], [[startThing("找照片", "m3", [longWork("照片", 50)])]]],
+        ends: [[[{ tool: "ToolSearch", ms: 600 }], [startThing("查天氣", "m2", [longWork("天氣", 50)])]]],
+      },
+      [...ONE_THING, ...teacherSays(6500, [words]), ...order(12_000, "找校慶的照片")],
+    );
+    await w.until(() => w.ran().includes("ToolSearch"));
+    await w.pass(3000);
+    // The fake 組長 does not hear the cancellation, so only the gate holds that turn back.
+    await w.until(() => w.order().filter((x) => x === "over").length === 2);
+    assert.deepEqual(w.told(), [TEXT.leaderStopped]);
+    assert.deepEqual(w.work.done, []);
+    assert.deepEqual(stops(w).map((s) => s.text), ["停掉了：已經停下來了。"]);
+    assert.match(w.prompts()[1], /老師說停.*還沒做的事.*都停了/);
+    await w.pass(6000);
+    await w.until(() => w.work.done.length === 1);
+    assert.deepEqual(w.work.done, ["照片"]);
+  });
+}
+
+test("組長還在讀停的通知時，步驟都被擋；老師說的新事等它讀完才送，所以不會被擋", async () => {
+  const w = await inCall([...ONE_THING, ...teacherSays(6500, ["全部停"]), ...order(9000, "查天氣")]);
+  await w.to(5000);
+  w.buddy.memberChanged("m1", true);
+  w.agent.hold();
+  await w.to(14_000);
+  assert.equal(w.agent.prompts.length, 2);
+  assert.equal(await w.buddy.toolGate.mayRun("a1", "Agent"), TEXT.leaderStopped);
+  w.buddy.toolGate.batchOver(["a1"]);
+  w.agent.release();
+  await w.to(14_100);
+  assert.match(w.agent.prompts[2], /老師：查天氣/);
+  assert.equal(await w.buddy.toolGate.mayRun("a2", "Agent"), null);
+});
+
+test("組長讀過做完的事以後，沒有事在做：說「停」時夥伴不說話", async () => {
+  const w = await inCall([...ONE_THING, ...order(6000, "謝謝"), ...teacherSays(12_000, ["停"])]);
+  await w.to(5000);
+  w.buddy.memberChanged("m1", true);
+  w.buddy.memberChanged("m1", false);
+  await w.to(16_000);
+  assert.equal(w.agent.prompts.length, 2);
+  assert.ok(!w.said().some((s) => s.text.startsWith("停掉了：")));
+  assert.equal(await w.buddy.toolGate.mayRun("a1", "Agent"), null);
+});
+
 test("「停」來的時候組員正要開始：它一出現就停，第一步也不做；之後可以派新的", async (t) => {
   const w = await atWork(t, { prompts: [[[{ tool: "ToolSearch" }]]] }, [...ONE_THING, ...teacherSays(6500, ["停"])]);
   await w.until(() => w.order().includes("over"));
@@ -149,6 +199,34 @@ test("「天氣不用查了」：組長停那個組員，效果和夥伴停的�
   assert.deepEqual(stops(w).map((s) => s.text), ["停掉了：已經停下來了。「查天氣」做到第 1 步。"]);
   await w.until(() => w.prompts().length === 3);
   assert.match(w.prompts()[2], /你停掉了組員：「查天氣」（組員 m1）做到第 1 步/);
+});
+
+test("「天氣不用查了」，但那個組員正停下來等老師回答：TaskStop 就算失敗，也照樣擋住、問題失效、老師聽到停在哪裡", async (t) => {
+  const question: FakeStep = { ...ask("查天氣", "哪裡的天氣？"), input: { ...ask("查天氣", "哪裡的天氣？").input, member: "m1" } };
+  const w = await atWork(
+    t,
+    { prompts: [[[startThing("查天氣", "m1", [{ tool: "Read" }])]], [[{ ...taskStop("m1"), how: "fails" }], [ask("印講義", "要印幾份？", 2)]]], ends: [[[register("m1", "delete")], [question]]] },
+    [...ONE_THING, ...order(6500, "天氣不用查了")],
+  );
+  await w.until(() => w.said().some((s) => s.text.endsWith("哪裡的天氣？")));
+  await w.pass(4500);
+  await w.until(() => w.said().some((s) => s.text.endsWith("要印幾份？")));
+  assert.deepEqual(stops(w).map((s) => s.text), ["停掉了：已經停下來了。「查天氣」做到第 1 步。"]);
+  assert.equal(await w.buddy.toolGate.mayRun("s1", "Bash", "m1", DELETE.input), TEXT.stepsStopped);
+  await w.until(() => w.prompts().length === 3);
+  assert.match(w.prompts()[2], /你停掉了組員：「查天氣」（組員 m1）/);
+});
+
+test("組長對已經做完的組員用 TaskStop：不說停掉了什麼，它也還能再叫回來", async () => {
+  const w = await inCall([]);
+  w.buddy.memberChanged("m1", true);
+  w.buddy.memberChanged("m1", false);
+  assert.equal(await w.buddy.toolGate.mayRun("s1", "TaskStop", "", { task_id: "m1" }), null);
+  w.buddy.toolGate.ended("s1", false);
+  w.buddy.toolGate.batchOver(["s1"]);
+  assert.deepEqual(w.said(), []);
+  assert.deepEqual(w.agent.prompts, []);
+  assert.equal(await w.buddy.toolGate.mayRun("s2", "SendMessage", "", { to: "m1" }), null);
 });
 
 test("組長用別的名字停組員：Claude Code 回報停掉時，工具照樣中斷，老師也聽到", async (t) => {
@@ -271,7 +349,23 @@ test("剛做完的組員也能接著做；它接著做時說「停」，也真�
   await w.pass(5500);
   await workTime();
   assert.deepEqual(w.work, { done: [], stopped: ["放大"] });
-  assert.deepEqual(stops(w).map((s) => s.text), ["停掉了：已經停下來了。「打開講義」做到第 1 步。"]);
+  assert.deepEqual(stops(w).map((s) => s.text), ["停掉了：已經停下來了。「打開講義」做到第 2 步。"]);
+});
+
+test("組員做了幾步、問完又被叫回來時說「停」：步數接著算，不會說還沒有做任何一步", async () => {
+  const w = await inCall(teacherSays(6500, ["停"]));
+  await w.to(5000);
+  const { toolGate } = w.buddy;
+  w.buddy.memberChanged("m1", true);
+  for (const id of ["s1", "s2"]) {
+    assert.equal(await toolGate.mayRun(id, OPEN, "m1"), null);
+    toolGate.ended(id, true);
+  }
+  w.buddy.memberChanged("m1", false);
+  assert.equal(await toolGate.mayRun("c1", "SendMessage", "", { to: "m1" }), null);
+  w.buddy.memberChanged("m1", true);
+  await w.to(10_000);
+  assert.deepEqual(w.said().map((s) => s.text), ["停掉了：已經停下來了。做到第 2 步。"]);
 });
 
 // ---- the instructions ----

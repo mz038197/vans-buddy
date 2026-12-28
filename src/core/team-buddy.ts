@@ -55,11 +55,16 @@ interface Member {
   state: "works" | "called" | "rests" | "stopped";
   /** What it does, as the 組長 wrote it. Can be "". */
   thing: string;
-  /** How many steps are over since it started to work. */
+  /** How many steps are over. They go on after the 組長 called it again. */
   steps: number;
+  /** The 組長 asked the teacher for it, and it did not work since then. So at rest, its work is not done. */
+  asks?: boolean;
 }
-/** A text that the 組長 did not finish yet. `message`: words of a 通話. `stopped`: the teacher does not want it any more. */
-interface Prompt { readonly message: boolean; stopped: boolean }
+/**
+ * A text that the 組長 did not finish yet. `kind`: words of a 通話, a notice, or the notice that everything stopped.
+ * `stopped`: the teacher does not want it any more.
+ */
+interface Prompt { readonly kind: "message" | "notice" | "allStopped"; stopped: boolean }
 /** What was stopped, for the 組長 and for the teacher. `member`: null when it did not start yet. */
 interface Stopped { member: string | null; thing: string; steps: number; tools: string[] }
 /** A message that the 組長 got. */
@@ -86,6 +91,12 @@ export class TeamBuddy {
   /** The 組長 starts a 組員, and nothing told of that 組員 yet. `stopped`: 「停」 came before that. */
   private starting: { thing: string; stopped: boolean } | null = null;
   private readonly prompts = new Set<Prompt>();
+  /** The 組長 read the notice that everything stopped. New texts wait for it. */
+  private stopRead: Promise<void> = Promise.resolve();
+  /** How many times the work of a 組員 was over. After each, the 組長 starts a turn without a prompt, and nothing tells of that turn. */
+  private ends = 0;
+  /** So many of `ends` came before a prompt that is over now. The turns of these are over too. */
+  private endsRead = 0;
   private readonly questions: TeamQuestions<Talk>;
   /** How many times in a row a question waited, by its matter. */
   private readonly holds = new Map<number, number>();
@@ -131,13 +142,16 @@ export class TeamBuddy {
     if (!working) {
       // The 組長 can name a 組員 in another way than by its agentId. Then TaskStop did not tell which one it stops.
       if (stopped && known?.state === "works") this.tellStopped("leader", [this.block(id, known)]);
-      if (known?.state === "works") known.state = "rests";
+      if (known?.state === "works") {
+        known.state = "rests";
+        this.ends++;
+      }
       this.toolGate.dropConsent(id);
     } else if (known?.state === "stopped") this.ports.agent.stopMember(id);
     else if (known?.state !== "works") {
       const { starting } = this;
       if (!known) this.starting = null;
-      const member: Member = { state: "works", thing: (known ?? starting)?.thing ?? "", steps: 0 };
+      const member: Member = { state: "works", thing: (known ?? starting)?.thing ?? "", steps: known?.steps ?? 0 };
       this.members.set(id, member);
       if (known || !starting?.stopped) return;
       this.block(id, member);
@@ -181,6 +195,8 @@ export class TeamBuddy {
       }
       this.holds.clear();
       this.questions.asked(talk, about, text, now, member);
+      const asker = this.members.get(member ?? "");
+      if (asker) asker.asks = true;
     }
     message.spoke = true;
     if (kind === "start") message.started = true;
@@ -242,6 +258,7 @@ export class TeamBuddy {
     }
     const rest = all || !stopped.length;
     let some = stopped.length > 0;
+    let ownTurn = false;
     if (rest) {
       if (saidMs !== undefined && this.talk?.connected?.messages.drop(saidMs)) some = true;
       const question = this.questions.drop();
@@ -251,14 +268,15 @@ export class TeamBuddy {
       const asker = this.members.get(id);
       if (asker?.state === "rests") stopped.push(this.block(id, asker));
       for (const prompt of this.prompts) {
-        if (prompt.message && !prompt.stopped) some = true;
+        if (prompt.kind === "message" && !prompt.stopped) some = true;
         prompt.stopped = true;
       }
-      // Also without a prompt: the end of a 組員 starts a turn of the 組長 too, and nothing tells of that turn.
+      ownTurn = this.ends > this.endsRead;
       this.ports.agent.cancel();
     }
     for (const [id] of atWork) this.ports.agent.stopMember(id);
-    if (some) this.tellStopped(rest ? "all" : "one", stopped);
+    // Nobody knows if a turn of its own is on, or what it is about. So say only that it stopped.
+    if (some || ownTurn) this.tellStopped(rest ? "all" : "one", stopped, some ? TEXT.stoppedBeforeStart : "");
   }
 
   /** From now on, nothing of this 組員 runs, and nobody asks or agrees for it. */
@@ -269,15 +287,16 @@ export class TeamBuddy {
     return { member: id, thing: member.thing, steps: member.steps + tools.length, tools };
   }
 
-  /** The teacher hears where it stopped, and the 組長 knows it too. */
-  private tellStopped(which: "one" | "all" | "leader", stopped: Stopped[]) {
+  /** The teacher hears where it stopped, and the 組長 knows it too. `noMember`: how far it was when no 組員 had it. */
+  private tellStopped(which: "one" | "all" | "leader", stopped: Stopped[], noMember = "") {
     const far = ({ steps }: Stopped) => (steps ? TEXT.stoppedAfterSteps(steps) : TEXT.stoppedBeforeStart);
     const { talk } = this;
     if (talk?.connected) {
       talk.saidAt.push(talk.connected.now());
-      talk.call.say(forFront.stopped(TEXT.stopped + (stopped.map((one) => TEXT.stoppedThing(one.thing, far(one))).join("") || TEXT.stoppedBeforeStart)));
+      talk.call.say(forFront.stopped(TEXT.stopped + (stopped.map((one) => TEXT.stoppedThing(one.thing, far(one))).join("") || noMember)));
     }
-    this.notify(TEXT.stopNotice(which, stopped.map((one) => TEXT.stoppedMember(one.thing, one.member, far(one), one.tools)), talk?.connected != null));
+    const read = this.notify(TEXT.stopNotice(which, stopped.map((one) => TEXT.stoppedMember(one.thing, one.member, far(one), one.tools)), talk?.connected != null), which === "all" ? "allStopped" : "notice");
+    if (which === "all") this.stopRead = read;
   }
 
   private endCall() {
@@ -308,7 +327,7 @@ export class TeamBuddy {
     const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), about].join("\n");
     let answer = "";
     try {
-      await this.prompt(text, true);
+      await this.prompt(text, "message");
     } catch (err) {
       answer = forFront.failure(reasonOf(err));
     }
@@ -319,16 +338,22 @@ export class TeamBuddy {
   }
 
   /** The 組長 reads a text of the 夥伴. */
-  private notify(text: string) {
-    this.prompt(text, false).catch((err) => this.ports.log?.(`the 組長 did not get a notice: ${reasonOf(err)}`));
+  private notify(text: string, kind: "notice" | "allStopped" = "notice"): Promise<void> {
+    return this.prompt(text, kind).catch((err) => this.ports.log?.(`the 組長 did not get a notice: ${reasonOf(err)}`));
   }
 
-  private async prompt(text: string, message: boolean) {
-    const prompt: Prompt = { message, stopped: false };
+  private async prompt(text: string, kind: Prompt["kind"]) {
+    const prompt: Prompt = { kind, stopped: false };
     this.prompts.add(prompt);
+    const { stopRead } = this;
     try {
       await this.ready;
-      if (!prompt.stopped) await this.ports.agent.prompt(text, { onStep: () => {}, onNarration: () => {} }, DEFAULT_LANGUAGE);
+      if (kind !== "allStopped") await stopRead;
+      if (prompt.stopped) return;
+      const { ends } = this;
+      await this.ports.agent.prompt(text, { onStep: () => {}, onNarration: () => {} }, DEFAULT_LANGUAGE);
+      // The 組長 does one turn after the other. A cancelled prompt can be over before the turns in front of it.
+      if (!prompt.stopped) this.endsRead = ends;
     } finally {
       this.prompts.delete(prompt);
     }
@@ -341,8 +366,8 @@ export class TeamBuddy {
       if (this.starting?.stopped && !this.members.has(by)) return TEXT.stepsStopped;
       return tool === SAY ? TEXT.memberCannotSpeak : tool === ANSWER_PERMISSION ? TEXT.memberCannotPermit : null;
     }
-    // Claude Code needs a moment to end a turn that was stopped.
-    if ([...this.prompts].some((prompt) => prompt.stopped)) return TEXT.leaderStopped;
+    // Claude Code needs a moment to end a turn that was stopped, also one without a prompt. The end of the notice shows that it is over.
+    if ([...this.prompts].some((prompt) => prompt.stopped || prompt.kind === "allStopped")) return TEXT.leaderStopped;
     if (!LEAD_TOOLS.has(tool)) return TEXT.onlyMembersWork;
     if (tool === CALL_MEMBER || tool === STOP_MEMBER) return this.refuseFor(tool, String(tool === CALL_MEMBER ? input.to : input.task_id));
     if (tool !== START_MEMBER) return null;
@@ -351,13 +376,16 @@ export class TeamBuddy {
     return null;
   }
 
-  /** The 組長 calls or stops the 組員 `id`. */
+  /**
+   * The 組長 calls or stops the 組員 `id`. A stop counts before TaskStop runs, because Claude Code can refuse it for a 組員 at rest.
+   * A 組員 at rest that does not ask is done, so nothing stops.
+   */
   private refuseFor(tool: string, id: string): string | null {
     const member = this.members.get(id);
     if (tool === CALL_MEMBER) {
       if (member?.state === "stopped") return TEXT.memberStopped;
-      if (member?.state === "rests") Object.assign(member, { state: "called", steps: 0 });
-    } else if (member?.state === "works" || member?.state === "called") this.tellStopped("leader", [this.block(id, member)]);
+      if (member?.state === "rests") member.state = "called";
+    } else if (member && member.state !== "stopped" && (member.state !== "rests" || member.asks)) this.tellStopped("leader", [this.block(id, member)]);
     return null;
   }
 }

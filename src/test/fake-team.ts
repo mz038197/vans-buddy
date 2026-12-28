@@ -109,7 +109,26 @@ export async function inCall(script: TimedEvent[], lead: (n: number, buddy: Team
   const clock = new FakeClock();
   const calls = new FakeCalls(clock, { script });
   let n = 0;
-  const agent = Object.assign(new FakeAgent(() => (lead(++n, buddy), "組長寫的文字")), {
+  const fake = new FakeAgent(() => (lead(++n, buddy), "組長寫的文字"));
+  const prompt = fake.prompt.bind(fake);
+  /** While it is there, the turn of each new prompt goes on. */
+  let turn: { over: Promise<void>; end(): void } | null = null;
+  const agent = Object.assign(fake, {
+    prompt: async (...args: Parameters<typeof prompt>) => {
+      const { over } = turn ?? {};
+      const answer = await prompt(...args);
+      await over;
+      return answer;
+    },
+    hold: () => {
+      let end = () => {};
+      const over = new Promise<void>((resolve) => (end = resolve));
+      turn = { over, end };
+    },
+    release: () => {
+      turn?.end();
+      turn = null;
+    },
     /** The 組員 that the 夥伴 stopped. */
     stopped: [] as string[],
     stopMember: (member: string) => void agent.stopped.push(member),
