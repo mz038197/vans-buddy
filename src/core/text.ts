@@ -133,6 +133,8 @@ export const TEXT = {
   membersFull: "夥伴擋住這一步：已經有 3 件事在做，所以這件事先排隊。夥伴會告訴老師它在排隊，你不用說。記住它，有一件做完、停掉或在等老師回答時，再派一次。",
   /** For the 前台. */
   thingWaits: (thing: string) => `${thing ? `「${thing}」` : "這件事"}等前面的事做完再做。`,
+  readFirst: "夥伴擋住這一步，所以沒有做：你離開過畫面，或老師剛回答，視窗的內容可能變了。先用 desktop_snapshot、desktop_find 或 desktop_screenshot 重新讀取視窗，再做一次。內容和老師同意的不一樣時，不要做，停下來告訴組長。",
+  waitedTooLong: "夥伴擋住這一步，所以沒有做：它等了 9 分鐘還沒有輪到，因為別的事還在做。不是做不到。再呼叫一次同一步，繼續等。不要換別的方法做。",
   memberCannotSpeak: "夥伴擋住這一步：組員不能對老師說話。做完或要問老師時，停下來告訴組長。",
   memberCannotPermit: "夥伴擋住這一步：組員不能回答權限請求。等組長問老師。",
   questionNotAsked: "沒有問老師：確認點要填 action。填好再問一次。不是付款、送出、刪除或關閉時，用 kind: \"ask_back\" 問。",

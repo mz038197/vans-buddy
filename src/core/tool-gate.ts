@@ -3,12 +3,13 @@
 // A batch is what Claude Code sends in one message. The gate has four rules:
 // - When a step of a batch did not work, the later steps of that batch do not run.
 // - When a step of a batch asks the teacher (ask_teacher), the later steps of that batch do not run. Claude Code reads the answer, then calls them again if they are still needed.
-// - A step that uses the 畫面 waits for the 聽寫 of the teacher.
+// - A step that uses the 畫面 waits for the 聽寫 of the teacher. With ToolGateState.screen it also waits until its 組員 has the 畫面.
 // - A step that plainly pays, sends, deletes or closes does not run without the 同意 of the teacher for that kind (ADR 0012).
 import { switchForTool } from "./permissions";
 import { Consents } from "./consent";
 import { ElementNames } from "./element-names";
 import type { Clock } from "./ports";
+import type { ScreenTurn } from "./screen-turn";
 import { seenActions, type StepInput } from "./step-check";
 import type { ConfirmedAction } from "./teacher-question";
 import { TEXT } from "./text";
@@ -21,6 +22,8 @@ export interface ToolGateState {
   refuse?(tool: string, by: string, input: StepInput, id: string): string | null;
   /** A step that could run is over. */
   over?(tool: string, by: string, ok: boolean, id: string, input: StepInput): void;
+  /** Only one 組員 at a time uses the 畫面. Without it, there is only one that works. */
+  screen?: ScreenTurn;
 }
 
 interface Step {
@@ -36,7 +39,7 @@ interface Step {
   /** Aborts when stop() came while the step could run. */
   readonly stop: AbortController;
   /** Claude Code waits for the answer. */
-  asked: (StepRequest & { answer(blocked: string | null): void }) | null;
+  asked: (StepRequest & { answer(blocked: string | null): void; limit?: unknown }) | null;
 }
 /** `by`: the subagent, as the hooks name it. */
 interface StepRequest { tool: string; by: string; input: StepInput }
@@ -48,6 +51,8 @@ type Lane = Step[];
  * example because the message of Claude Code broke off and came again.
  */
 const LOST_MS = 5000;
+/** With ToolGateState.screen, a step can wait long. The gate answers before the hook of Claude Code gives up (ANSWER_LIMIT_S), so both know the same. */
+const WAIT_LIMIT_MS = 9 * 60_000;
 
 /** These bring a window to the front. They are outside the 權限開關 「操作畫面」. */
 const FRONT_TOOLS = new Set([
@@ -86,6 +91,12 @@ export class ToolGate {
       const step = this.note(id, by);
       if (step?.state !== "open") return answer(TEXT.stepTooLate);
       step.asked = { tool, by, input, answer };
+      if (this.state.screen) {
+        step.asked.limit = this.clock.setTimeout(() => {
+          this.answer(step, TEXT.waitedTooLong);
+          this.check();
+        }, WAIT_LIMIT_MS);
+      }
       step.known = true;
       step.tool = tool;
       const maybeLost = step.lane.slice(0, step.lane.indexOf(step)).filter((s) => s.state === "open" && !s.known);
@@ -139,6 +150,7 @@ export class ToolGate {
     step.state = ok ? "done" : "failed";
     // Claude Code did not wait for the answer.
     if (step.asked) this.answer(step, TEXT.stepTooLate);
+    this.leaveScreen(step, ok);
     if (step.runs && step.tool) this.state.over?.(step.tool, step.runs.by, ok, id, step.runs.input);
     this.check();
   }
@@ -149,6 +161,7 @@ export class ToolGate {
     for (const step of lane.splice(0)) {
       this.steps.set(step.id, null);
       if (step.asked) this.answer(step, TEXT.stepTooLate);
+      if (step.state === "open") this.leaveScreen(step, false);
     }
     for (const id of ids) this.steps.set(id, null);
   }
@@ -163,11 +176,23 @@ export class ToolGate {
 
   /** Something changed: answer each step that does not have to wait any more. */
   check(): void {
-    for (const step of [...this.steps.values()]) {
-      if (!step?.asked) continue;
-      const blocked = this.decide(step, step.asked);
-      if (blocked !== "wait") this.answer(step, blocked);
-    }
+    let again: boolean;
+    do {
+      again = false;
+      for (const step of [...this.steps.values()]) {
+        if (!step?.asked) continue;
+        const blocked = this.decide(step, step.asked);
+        if (blocked === "wait") continue;
+        this.answer(step, blocked);
+        // It does not use the 畫面, so maybe one that waited behind it can.
+        again ||= blocked !== null && this.state.screen !== undefined;
+      }
+    } while (again);
+  }
+
+  /** A step that ran with the 畫面 is over. */
+  private leaveScreen({ id, tool, runs }: Step, ok: boolean) {
+    if (runs && tool && usesScreen(tool)) this.state.screen?.over(runs.by, id, tool, ok);
   }
 
   private decide(step: Step, request: StepRequest): "wait" | string | null {
@@ -177,9 +202,14 @@ export class ToolGate {
     // At once, also while the teacher did not answer yet.
     if (before.some((s) => s.tool === ASK_TEACHER)) return TEXT.afterAskTeacher;
     if (before.some(({ state }) => state === "open")) return "wait";
+    const screen = usesScreen(request.tool) ? this.state.screen : undefined;
     if (usesScreen(request.tool) && this.state.dictating()) return "wait";
+    const turn = screen?.ask(request.by, request.tool) ?? null;
+    if (turn !== null) return turn;
     // Its turn came, so all earlier results are here.
-    return this.permit(step.id, request);
+    const blocked = this.permit(step.id, request);
+    if (blocked === null) screen?.begins(request.by, step.id);
+    return blocked;
   }
 
   /** null: the step may run. Else the reason for Claude Code. */
@@ -203,6 +233,8 @@ export class ToolGate {
   private answer(step: Step, blocked: string | null) {
     const { asked } = step;
     step.asked = null;
+    this.clock.clearTimeout(asked?.limit);
+    if (blocked !== null && asked && usesScreen(asked.tool)) this.state.screen?.leaves(asked.by);
     if (blocked !== null) step.state = "failed";
     else if (asked) step.runs = { by: asked.by, input: asked.input };
     asked?.answer(blocked);

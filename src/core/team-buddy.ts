@@ -7,6 +7,7 @@ import { forFront, teamFrontInstructions } from "./front";
 import { DEFAULT_LANGUAGE } from "./language";
 import type { PermissionAsk } from "./permissions";
 import type { AgentPort, Call, CallBuddyPorts, CallEvent } from "./ports";
+import { ScreenTurn } from "./screen-turn";
 import type { StepInput } from "./step-check";
 import { isTeacher, TeamMessages, type TeamMessage } from "./team-messages";
 import { TeamQuestions } from "./team-questions";
@@ -112,13 +113,17 @@ export class TeamBuddy {
   private readonly holds = new Map<number, number>();
   private ready: Promise<void> = Promise.resolve();
   readonly toolGate: ToolGate;
+  private readonly screen: ScreenTurn;
+  private dictation = false;
 
   constructor(private readonly ports: TeamPorts) {
     this.questions = new TeamQuestions(ports.clock, (text) => this.notify(text));
+    this.screen = new ScreenTurn(ports.clock, () => this.toolGate.check());
     // The 組員 work on after the turn of the 組長, so the gate never hears of the end of a turn here.
     this.toolGate = new ToolGate(ports.clock, {
       working: () => true,
-      dictating: () => false,
+      dictating: () => this.dictation,
+      screen: this.screen,
       refuse: (tool, by, input, id) => this.refuse(tool, by, input, id),
       over: (tool, by, ok, id) => {
         const member = this.members.get(by);
@@ -155,6 +160,7 @@ export class TeamBuddy {
       if (stopped && known?.state === "works") this.tellStopped("other", [this.block(id, known)]);
       if (known?.state === "works") known.state = "rests";
       this.toolGate.dropConsent(id);
+      this.screen.release(id);
     } else if (known?.state === "stopped") this.ports.agent.stopMember(id);
     else if (known?.state !== "works") {
       const starting = known ? undefined : this.starting.shift();
@@ -180,6 +186,12 @@ export class TeamBuddy {
     this.ports.agent.stopMember(id);
     this.sayStopped([stopped]);
     return TEXT.stoppedByLeader(tellMember(stopped), this.talk?.connected != null);
+  }
+
+  /** A 聽寫 of the teacher starts or is over. Steps that use the 畫面 wait for it. */
+  dictating(on: boolean): void {
+    this.dictation = on;
+    this.toolGate.check();
   }
 
   /** 「全部停止」 in the menu. It needs no 通話 and no network. It also stops what the teacher said just before. */
@@ -312,6 +324,7 @@ export class TeamBuddy {
   private block(id: string, member: Member): Stopped {
     member.state = "stopped";
     const tools = this.toolGate.stop(id);
+    this.screen.release(id);
     this.questions.stopped(id);
     return { member: id, thing: member.thing, steps: member.steps + tools.length, tools };
   }
