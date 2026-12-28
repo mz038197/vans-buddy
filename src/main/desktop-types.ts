@@ -7,6 +7,14 @@
  */
 export type DesktopCommand = (args: string[]) => Promise<unknown>;
 
+/** The same port, but no new command starts after `stopped` (ToolContext.stopped). The command that runs then goes to its end. */
+export function untilStopped(command: DesktopCommand, stopped?: AbortSignal): DesktopCommand {
+  return async (args) => {
+    stopped?.throwIfAborted();
+    return command(args);
+  };
+}
+
 /** A rectangle on the screen, in physical pixels. A screen left of or above the main screen has negative values. */
 export interface Bounds {
   x: number;

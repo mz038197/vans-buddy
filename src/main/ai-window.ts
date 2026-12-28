@@ -3,7 +3,7 @@
 // Tests give a fake Orca (src/test/fake-orca.ts). The real port is AgentDesktop.command.
 import { z } from "zod";
 import { defineTool, type BuddyTool } from "./buddy-mcp";
-import { centreOf, type Bounds, type DesktopCommand, type WindowInfo } from "./desktop-types";
+import { centreOf, untilStopped, type Bounds, type DesktopCommand, type WindowInfo } from "./desktop-types";
 
 /** The texts of Orca that the tool reads. Keep them in this one place: when Orca or xterm.js changes them, change them here. */
 export const ORCA_TEXT = {
@@ -174,7 +174,7 @@ export function aiWindowTools(command: DesktopCommand): BuddyTool[] {
         position: z.string().min(1).optional().describe("The position name of the AI 窗, for example 左上 or 右邊. Leave it out when there is one AI 窗"),
         click: z.boolean().optional().describe("Click the input after the move. Default: false (only move the cursor)"),
       },
-      run: async ({ position, click }) => goToAiWindow(command, position, click ?? false),
+      run: async ({ position, click }, { stopped }) => goToAiWindow(untilStopped(command, stopped), position, click ?? false),
     }),
   ];
 }
