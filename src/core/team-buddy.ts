@@ -85,8 +85,8 @@ interface Member {
  * `said`: it has something that the teacher said.
  */
 interface Prompt { readonly kind: "message" | "notice" | "allStopped"; readonly tells: Stopped[]; readonly said?: Said; stopped: boolean }
-/** Something that the teacher said in `talk`. It can be 「不要」 or 「停」. */
-interface Said { readonly talk: Talk | null }
+/** Something that the teacher said in `talk`. It can be 「不要」 or 「停」. `lost`: for the 組長 when it could not read it. Without it, there are no new words. */
+interface Said { readonly talk: Talk | null; readonly lost?: string }
 /** What was stopped, for the 組長 and for the teacher. `member`: null when it did not start yet. */
 interface Stopped { member: string | null; thing: string; steps: number; tools: string[] }
 /** A message that the 組長 got. */
@@ -135,13 +135,18 @@ export class TeamBuddy {
    * `ends`: after so many ends of its work the 同意 is gone. null: the 組長 did not tell the 組員 yet.
    */
   private readonly grants = new Map<string, { readonly tool: string; ends: number | null }>();
+  /**
+   * What the teacher agreed to before does not count, and `why`. Until the teacher says something new, the 組長 cannot register a 同意.
+   * `told`: the 組長 got the notice of it, or it is on its way.
+   */
+  private notAgreed: { readonly why: string; told: boolean } | null = null;
   /** 「停」 came, and the 組長 must ask which one. That question does not wait for another one. */
   private asksWhich = false;
   /** These things had to wait, by the name that the 組長 gave. It can start one with another name, so an old name can stay here. */
   private readonly waitingThings = new Set<string>();
   private readonly prompts = new Set<Prompt>();
   /** The 組長 read the notice that everything stopped. New texts wait for it. */
-  private stopRead: Promise<void> = Promise.resolve();
+  private stopRead: Promise<unknown> = Promise.resolve();
   /** How many times the work of a 組員 was over. After each, the 組長 starts a turn without a prompt, and nothing tells of that turn. */
   private ends = 0;
   /** So many of `ends` came before a prompt that is over now. The turns of these are over too. */
@@ -356,6 +361,7 @@ export class TeamBuddy {
     this.held = [];
     this.additions.clear();
     this.grants.clear();
+    this.notAgreed = null;
     this.waitingThings.clear();
     this.holds.clear();
     this.asksWhich = false;
@@ -490,6 +496,21 @@ export class TeamBuddy {
       if (this.toolGate.dropConsent(id)) dropped = true;
     }
     return dropped;
+  }
+
+  /** Nothing that the teacher agreed to until now counts any more. `why`: for the 組長. */
+  private agreedNoMore(why: string) {
+    this.notAgreed = { why, told: false };
+    const granted = this.grants.size > 0;
+    const registered = this.dropAgreed();
+    if (this.questions.forgetAnswers() || granted || registered) this.tellNotAgreed();
+  }
+
+  private tellNotAgreed() {
+    const { notAgreed } = this;
+    if (!notAgreed || notAgreed.told) return;
+    notAgreed.told = true;
+    void this.notify(TEXT.agreedGone(notAgreed.why)).then((read) => (notAgreed.told = read));
   }
 
   /** The teacher answered this 組員, or the time for it is over. It goes on, before all that did not start yet. */
@@ -695,16 +716,22 @@ export class TeamBuddy {
     const teacherMs = teacher?.startMs ?? before?.teacherMs ?? nowMs;
     // The order of the lines does not show it: a line stands where it starts.
     const early = (line: Line) => this.questions.tooEarly(talk, line.startMs);
-    if (teacher) this.questions.told(talk, teacher.startMs);
+    if (teacher) {
+      this.questions.told(talk, teacher.startMs);
+      // The 組長 remembers what the teacher agreed to, so it must know this before it reads the new words.
+      this.tellNotAgreed();
+      this.notAgreed = null;
+    }
     const matter = reason === "rest" && before ? before.matter : this.sent.length + 1;
     const words = teacher?.text ?? before?.words ?? "";
     const message: Sent = { talk, delegation, teacherMs, words, matter, spoke: false, started: false, frontAnswered: false };
     const n = this.sent.push(message);
     const about = TEXT.messageAbout(n, reason, teacher !== undefined);
     const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), about].join("\n");
+    const lost = teacher && TEXT.wordsLost(lines.filter(isTeacher).map((line) => line.text).join(""));
     try {
       // At 掛斷, also a 派工 without new words: nothing comes after it.
-      await this.prompt(text, "message", [], teacher || this.talk !== talk ? { talk } : undefined);
+      await this.prompt(text, "message", [], teacher || this.talk !== talk ? { talk, lost } : undefined);
     } catch (err) {
       // Without a 派工, the teacher does not wait for anything.
       if (delegation !== undefined && n > this.oldSent) this.tellResult(message, words, { ok: false, text: reasonOf(err) });
@@ -714,9 +741,12 @@ export class TeamBuddy {
     if (delegation !== undefined && this.talk === talk && !message.spoke) talk.call.say("", delegation);
   }
 
-  /** The 組長 reads a text of the 夥伴. */
-  private notify(text: string, kind: "notice" | "allStopped" = "notice", tells: Stopped[] = []): Promise<void> {
-    return this.prompt(text, kind, tells).catch((err) => this.ports.log?.(`the 組長 did not get a notice: ${reasonOf(err)}`));
+  /** The 組長 reads a text of the 夥伴. Resolves with false when it did not get it. */
+  private notify(text: string, kind: "notice" | "allStopped" = "notice", tells: Stopped[] = [], said?: Said): Promise<boolean> {
+    return this.prompt(text, kind, tells, said).then(() => true, (err) => {
+      this.ports.log?.(`the 組長 did not get a notice: ${reasonOf(err)}`);
+      return false;
+    });
   }
 
   private async prompt(text: string, kind: Prompt["kind"], tells: Stopped[] = [], said?: Said) {
@@ -731,6 +761,10 @@ export class TeamBuddy {
       await this.ports.agent.prompt(text, { onStep: () => {}, onNarration: () => {} }, DEFAULT_LANGUAGE);
       // The 組長 does one turn after the other. A cancelled prompt can be over before the turns in front of it.
       if (!prompt.stopped) this.endsRead = ends;
+    } catch (err) {
+      // Before the steps that wait go on.
+      if (said?.lost && !prompt.stopped) this.agreedNoMore(said.lost);
+      throw err;
     } finally {
       this.prompts.delete(prompt);
       if (said) this.toolGate.check();
@@ -752,6 +786,7 @@ export class TeamBuddy {
     }
     // Claude Code needs a moment to end a turn that was stopped, also one without a prompt. The end of the notice shows that it is over.
     if ([...this.prompts].some((prompt) => prompt.stopped || prompt.kind === "allStopped")) return TEXT.leaderStopped;
+    if (tool === REGISTER_CONSENT && this.notAgreed) return TEXT.cannotRegister(this.notAgreed.why);
     if (tool === "TaskStop") return TEXT.useStopMember;
     if (!LEAD_TOOLS.has(tool)) return TEXT.onlyMembersWork;
     if (tool === CALL_MEMBER) {

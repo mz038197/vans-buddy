@@ -143,6 +143,12 @@ export const TEXT = {
   placeFree: "現在有空位。還有排隊的事沒有派過，而且老師還要做時，現在派一件。已經派過的，或老師取消的，不要再派。",
   /** After questionAsked. */
   consentsGone: "問老師以前登記的同意已經取消。老師這次同意時，再用 register_consent 登記一次。問的是別件事時，也把原來那件事再登記一次，不用再問老師。",
+  /** The teacher said something that the 組長 did not read or did not settle. So what the teacher agreed to before does not count. `why`: one of the texts below. */
+  agreedGone: (why: string) =>
+    `【夥伴通知。${why}所以老師以前的同意都不算了，夥伴也取消了登記。不要照以前的回答再登記。還要付款、送出、刪除、關閉，或還有權限請求時，先用 say（question）再問老師。不需要同意的步驟照樣做。】`,
+  /** The 組長 wants to register a 同意 after that, and the teacher said nothing new. */
+  cannotRegister: (why: string) => `夥伴擋住這一步，所以沒有登記：${why}以前的同意都不算了。先用 say（question）再問老師，老師回答以後才登記。`,
+  wordsLost: (words: string) => `老師說了「${words}」，但是 Claude Code 出錯，你可能沒有讀到。`,
   permissionAnswered: (agree: boolean) => (agree ? "已經允許這一次，組員會接著做。" : "已經告訴組員不能做這一步。"),
   noSuchMessage: (about: number, last: number) => `沒有念：沒有第 ${about} 則，最新的是第 ${last} 則。用對的編號再說一次。`,
   /** 開新對話 came, so nobody wants it any more. */

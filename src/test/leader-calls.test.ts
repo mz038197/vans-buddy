@@ -467,7 +467,7 @@ test("掛斷時才送到「不要」或「停」：組長讀完以前，同意�
   }
 });
 
-test("掛斷時才送到的話和那件事無關：組長那一輪做完，或 Claude Code 出錯，那一步就做；組長自己的步驟不用等", async () => {
+test("掛斷時才送到的話和那件事無關：組長那一輪做完，那一步就做；Claude Code 出錯時，同意過的刪除不做，別的照做；組長自己的步驟不用等", async () => {
   for (const fails of [false, true]) {
     const w = await inCall(LATE_NO);
     await w.to(3500);
@@ -484,7 +484,7 @@ test("掛斷時才送到的話和那件事無關：組長那一輪做完，或 C
     assert.deepEqual([step, other], [{}, {}]);
     settle();
     await w.pass();
-    assert.deepEqual([step, other], [{ answer: null }, { answer: null }]);
+    assert.deepEqual([step, other], [{ answer: fails ? TEXT.needsConsent(["delete"]) : null }, { answer: null }]);
   }
 });
 
@@ -679,6 +679,160 @@ test("掛斷以前組長已經讀完，或還在讀的那一則沒有老師的�
     await w.pass();
     w.buddy.click();
     assert.deepEqual(await wants(w, "d1"), { answer: null });
+  }
+});
+
+// ---- 組長沒有讀到的話 ----
+
+/** The turn of the next prompt goes on until the returned function makes it fail. The one after it works again. */
+function failsLater({ agent }: Words) {
+  const { prompt } = agent;
+  let fail = () => {};
+  agent.prompt = () => {
+    agent.prompt = prompt;
+    return new Promise((_, reject) => (fail = () => reject(new Error("已結束"))));
+  };
+  return () => fail();
+}
+/** The 組長 wants to register the 同意 of m1. Returns why it cannot. */
+async function registers(w: Words, id: string) {
+  const { answer } = await wants(w, id, "", "mcp__vans__register_consent", { member: "m1", actions: ["delete"] });
+  if (answer === null) w.buddy.toolGate.registerConsent("m1", ["delete"]);
+  w.buddy.toolGate.ended(id, true);
+  w.buddy.toolGate.batchOver([id]);
+  return answer;
+}
+const NO_LOST = TEXT.wordsLost("但是不要寄給小明");
+
+test("Claude Code 出錯，組長沒有讀到「不要」，掛斷以後或通話中都一樣：同意過的刪除不做，別的照做；組長知道原因，老師再說話以後才能再登記", async () => {
+  for (const inCallStill of [false, true]) {
+    const w = await inCall([...LATE_NO, ...answer(9000, "可以刪")]);
+    await w.to(3500);
+    startMember(w, "m1", "刪除舊名單");
+    startMember(w, "m2", "查天氣");
+    assert.equal(await registers(w, "r1"), null);
+    const fail = failsLater(w);
+    await w.to(5000);
+    if (!inCallStill) w.buddy.click();
+    const waits = inCallStill ? null : await wants(w, "d1");
+    if (waits) assert.deepEqual(waits, {});
+    fail();
+    await w.pass();
+    assert.deepEqual(waits ?? (await wants(w, "d1")), { answer: TEXT.needsConsent(["delete"]) });
+    w.buddy.toolGate.batchOver(["d1"], "m1");
+    assert.deepEqual(await wants(w, "o1", "m1", OPEN), { answer: null });
+    w.buddy.toolGate.ended("o1", true);
+    assert.deepEqual(await wants(w, "o2", "m2", "Read"), { answer: null });
+    assert.deepEqual(w.agent.prompts.slice(1), [TEXT.agreedGone(NO_LOST)]);
+    for (const id of ["r2", "r3"]) assert.equal(await registers(w, id), TEXT.cannotRegister(NO_LOST));
+    if (inCallStill) await w.to(13_000);
+    else {
+      await w.callAgain(answer(500, "可以刪"));
+      await w.pass(4000);
+    }
+    assert.match(w.agent.prompts.at(-1)!, /^老師：可以刪\n/);
+    assert.equal(await registers(w, "r4"), null);
+    w.buddy.toolGate.batchOver(["o1"], "m1");
+    assert.deepEqual(await wants(w, "d2"), { answer: null });
+  }
+});
+
+test("沒有讀到「不要」，那時還沒有同意過什麼，或連通知也沒有送到：組長不能照以前的回答登記；Claude Code 好了以後，組長先收到通知，再收到老師的新話", async () => {
+  for (const agreed of [false, true]) {
+    const w = await inCall(LATE_NO);
+    await w.to(3500);
+    startMember(w, "m1", "刪除舊名單");
+    if (agreed) assert.equal(await registers(w, "r1"), null);
+    const { prompt } = w.agent;
+    w.agent.prompt = () => Promise.reject(new Error("已結束"));
+    w.buddy.click();
+    await w.pass();
+    assert.equal(await registers(w, "r2"), TEXT.cannotRegister(NO_LOST));
+    assert.deepEqual(await wants(w, "d1"), { answer: TEXT.needsConsent(["delete"]) });
+    w.agent.prompt = prompt;
+    await w.callAgain(answer(500, "幫我查天氣"));
+    await w.pass(4000);
+    assert.equal(w.agent.prompts.length, 3);
+    assert.equal(w.agent.prompts[1], TEXT.agreedGone(NO_LOST));
+    assert.match(w.agent.prompts[2], /^老師：幫我查天氣\n/);
+  }
+  // Nothing was agreed, so the 組長 gets no notice.
+  const w = await inCall(LATE_NO);
+  await w.to(3500);
+  startMember(w, "m1", "刪除舊名單");
+  const fail = failsLater(w);
+  w.buddy.click();
+  await w.pass();
+  fail();
+  await w.pass(100);
+  assert.equal(w.agent.prompts.length, 1);
+});
+
+test("組員在等權限，老師說過「可以」，後來的「不要」組長沒有讀到：不能用以前的回答允許；再問過、老師再回答才可以", async () => {
+  const w = await inCall([...ONE_THING, ...answer(5000, "可以"), ...teacherSays(9000, ["還是不要"], { lateMs: 200 }), ...delegation(10_500, "no")]);
+  await w.to(3500);
+  startMember(w, "m1", "寄成績單");
+  const options = [{ optionId: "no", kind: "reject_once" as const }, { optionId: "yes", kind: "allow_once" as const }];
+  const r: { result?: string | null } = {};
+  void w.buddy.permissionRequest({ tool: "Bash", title: "date", options }, "m1").then((result) => (r.result = result));
+  await w.pass();
+  assert.equal(question(w), TEXT.questionAsked);
+  await w.to(8900);
+  const fail = failsLater(w);
+  await w.to(12_000);
+  w.buddy.click();
+  fail();
+  await w.pass();
+  assert.equal(w.agent.prompts.at(-1), TEXT.agreedGone(TEXT.wordsLost("還是不要")));
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionNotAsked);
+  assert.deepEqual(r, {});
+  assert.equal(question(w, { read: 3 }), TEXT.questionKept);
+  await w.callAgain([...frontSays(300, ASKED), ...answer(6000, "可以")]);
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionNotAsked);
+  await w.pass(10_000);
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionAnswered(true));
+  await w.pass();
+  assert.deepEqual(r, { result: "yes" });
+});
+
+test("同意已經記下、要組員再做一次時，組長那一輪出錯：組員再做時要重新問老師", async () => {
+  const w = await inCall([...ONE_THING, ...answer(5000, "可以"), ...teacherSays(5900, ["但是不要寄給小明"], { lateMs: 800 })]);
+  await w.to(3500);
+  startMember(w, "m1", "寄成績單");
+  const options = [{ optionId: "no", kind: "reject_once" as const }, { optionId: "yes", kind: "allow_once" as const }];
+  const request = () => w.buddy.permissionRequest({ tool: "Bash", title: "date", options }, "m1");
+  void request();
+  await w.pass();
+  question(w);
+  await w.to(8000);
+  const fail = failsLater(w);
+  w.buddy.click();
+  await w.pass();
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionLater("m1"));
+  fail();
+  await w.pass();
+  assert.equal(w.agent.prompts.at(-1), TEXT.agreedGone(NO_LOST));
+  void request();
+  await w.pass();
+  assert.match(w.agent.prompts.at(-1)!, /權限請求 2/);
+});
+
+test("老師說「全部停」或開新對話，那一則才結束或出錯：不算沒有讀到，組長不會收到同意取消的通知，新的同意照樣能登記", async () => {
+  for (const renew of [false, true]) {
+    const w = await inCall(LATE_NO);
+    await w.to(3500);
+    startMember(w, "m1", "刪除舊名單");
+    assert.equal(await registers(w, "r1"), null);
+    const fail = failsLater(w);
+    w.buddy.click();
+    await w.pass();
+    if (renew) await w.buddy.newConversation();
+    else w.buddy.stopAll();
+    fail();
+    await w.pass(100);
+    assert.ok(!w.agent.prompts.some((text) => text.includes("同意都不算")), w.agent.prompts.join());
+    startMember(w, "n1", "新的事");
+    assert.equal(await registers(w, "r2"), null);
   }
 });
 

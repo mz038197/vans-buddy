@@ -281,6 +281,13 @@ export class TeamQuestions<Talk> {
     return again ? TEXT.permissionLater(permission.member) : TEXT.permissionAnswered(agree);
   }
 
+  /** What the teacher answered until now does not count for a permission request: the 組長 must ask again. Returns if there was such an answer. */
+  forgetAnswers(): boolean {
+    const answered = [...this.permissions.values()].filter(({ question }) => question?.replied);
+    for (const permission of answered) permission.question = null;
+    return answered.length > 0;
+  }
+
   /** This 組員 was stopped: nobody needs an answer for it any more. */
   stopped(member: string): void {
     for (const permission of [...this.permissions.values()]) {
