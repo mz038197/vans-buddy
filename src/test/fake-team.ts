@@ -69,6 +69,8 @@ export async function atWork(t: TestContext, lead: LeadScript, script: TimedEven
   /** What the fake work did: all of it, or only until its stop. */
   const work = { done: [] as string[], stopped: [] as string[] };
   const started: string[] = [];
+  /** What the connection wrote to buddy.log. */
+  const logged: string[] = [];
   const longTool = defineTool({
     name: "long_work",
     description: "Fake work that takes some time",
@@ -91,7 +93,7 @@ export async function atWork(t: TestContext, lead: LeadScript, script: TimedEven
     env: { ...process.env, FAKE_ACP_LOG: log, FAKE_ACP_LEAD: JSON.stringify(lead) },
     cwd: dir,
     mcpServers: () => [mcp.entry()],
-    ...teamAgentOptions(() => buddy, gate.agentOptions),
+    ...teamAgentOptions(() => buddy, gate.agentOptions, (line) => void logged.push(line)),
   });
   t.after(() => {
     agent.close();
@@ -124,7 +126,7 @@ export async function atWork(t: TestContext, lead: LeadScript, script: TimedEven
   const order = (): string[] => lines().flatMap((line) => line.ran ?? (line.promptOver ? "over" : []));
   /** The texts that the 組長 got as a prompt. */
   const prompts = (): string[] => lines().flatMap((line) => (line.method === "session/prompt" ? [line.params.prompt[0].text] : []));
-  return { f, buddy, calls, cues, bubble, work, started, prompts, lines, ran, told, said, until, order, pass, callAgain: callAgain(calls, buddy, pass) };
+  return { f, buddy, calls, cues, bubble, work, started, logged, prompts, lines, ran, told, said, until, order, pass, callAgain: callAgain(calls, buddy, pass) };
 }
 
 /** The teacher starts the next 通話, and `script` happens in it. It is connected when this resolves. */

@@ -100,9 +100,9 @@ interface Member {
 /**
  * A text that the 組長 did not finish yet. `kind`: words of a 通話, a notice, or the notice that everything stopped.
  * `tells`: what it says that was stopped. `stopped`: the teacher does not want it any more.
- * `said`: it has something that the teacher said.
+ * `said`: it has something that the teacher said. `message`: the one that it is. `given`: Claude Code has it.
  */
-interface Prompt { readonly kind: "message" | "notice" | "allStopped"; readonly tells: Stopped[]; readonly said?: Said; stopped: boolean }
+interface Prompt { readonly kind: "message" | "notice" | "allStopped"; readonly tells: Stopped[]; readonly said?: Said; readonly message?: Sent; stopped: boolean; given: boolean }
 /**
  * Something that the teacher said in `talk`. It can be 「不要」 or 「停」. `lost`: for the 組長 when it could not read it. Without it, there are no new words.
  * `tellsGone`: a 同意 was cancelled, and the 組長 gets to know it only from this text.
@@ -205,6 +205,10 @@ export class TeamBuddy implements BuddyCore {
   private ready: Promise<void> = Promise.resolve();
   /** Claude Code starts now. */
   private preparing = false;
+  /** Claude Code ended by itself. The next text for the 組長 starts it again. Not at once, so one that always ends does not start again and again. */
+  private ended = false;
+  /** For the new 組長 after that, with its first message. */
+  private leadIsNew: string | null = null;
   private readonly switches: PermissionSwitches = { ...DEFAULT_PERMISSION_SWITCHES };
   /** How many messages maybe had words that were not for the 夥伴. For buddy.log. */
   private extraMessages = 0;
@@ -304,13 +308,21 @@ export class TeamBuddy implements BuddyCore {
     return this.ready.catch(() => {});
   }
 
-  private async prepare() {
+  /** Claude Code ended by itself: start it again. When it does not start, the next text tries it one more time. */
+  private startAgain() {
+    this.ended = false;
+    this.ready = this.prepare(true);
+    this.ready.catch(() => (this.ended = true)); // Each message tells why.
+  }
+
+  /** `again`: only Claude Code. agent-desktop still has its session. */
+  private async prepare(again = false) {
     this.preparing = true;
     this.look.render();
     let problem: string | null = null;
     // agent-desktop first: its MCP server goes into the new session. Without it, Claude Code still starts.
     try {
-      await this.ports.desktop?.prepare();
+      if (!again) await this.ports.desktop?.prepare();
     } catch (err) {
       problem = TEXT.desktopUnavailable(reasonOf(err));
     }
@@ -416,6 +428,49 @@ export class TeamBuddy implements BuddyCore {
       this.block([id, member]);
       this.ports.agent.stopMember(id);
     }
+  }
+
+  /**
+   * The connection to Claude Code tells it: Claude Code ended by itself. The 組長 and all its 組員 are gone, and what the teacher agreed to.
+   * Nobody knows how far they were, so the teacher must look. Nothing is done again by itself.
+   */
+  claudeCodeEnded(): void {
+    this.ended = true;
+    // 開新對話 forgot everything already.
+    if (this.renewing) return;
+    const end: CommandEnd = { ok: false, interrupted: true, text: TEXT.interrupted };
+    // The 組長 did not tell these results yet, when its turn about them is maybe still on.
+    const untold = this.ends > this.endsRead ? [...this.members.values()].filter(({ state, record }) => state === "rests" && this.untold.has(record)) : [];
+    const work = [...this.busy.map(([, one]) => one), ...this.asking.map(([, one]) => one), ...untold, ...this.starting.filter((one) => !one.stopped)];
+    const lost = work.map(({ thing, record }) => ({ thing: thing || record.text, message: this.sent.find((one) => one.records.includes(record)) }));
+    for (const { record } of work) this.endRecord(record, end);
+    for (const [thing, message] of this.waitingThings) lost.push({ thing, message });
+    const question = this.questions.drop();
+    if (question && question.member === undefined) lost.push(this.lostWords(this.sent[question.about - 1], end));
+    for (const prompt of this.prompts) {
+      const { message } = prompt;
+      // The teacher waits for this one, and the 組長 did not come to its work or to an answer.
+      if (prompt.given && !prompt.stopped && message?.delegation !== undefined && !message.records.length && (!message.spoke || message.started)) lost.push(this.lostWords(message, end));
+      // What the 組長 did not get yet goes to the new one, but not a notice about the old work.
+      if (prompt.given || prompt.kind !== "message") prompt.stopped = true;
+    }
+    this.reading = [...this.prompts].flatMap(({ message, stopped }) => (message && !stopped ? [message] : []));
+    this.forgetWork();
+    this.oldSent = this.sent.length - this.reading.length;
+    this.toolGate.turnOver();
+    this.placeChanged();
+    // That something starts is old now.
+    this.unsaid = this.unsaid.filter(({ until }) => until !== "newer");
+    const things = [...new Set(lost.map(({ thing }) => thing).filter(Boolean))];
+    this.leadIsNew = TEXT.leadIsNew(things);
+    const about = lost.flatMap(({ message }) => message ?? []).at(-1) ?? this.sent.at(-1);
+    if (lost.length && about) this.tellEnd(about, things.join("、"), end);
+  }
+
+  /** No 組員 had this. */
+  private lostWords(message: Sent, end: CommandEnd): { thing: string; message: Sent } {
+    if (!message.records.length) this.endRecord(this.beginRecord(message, ""), end);
+    return { thing: message.words, message };
   }
 
   /** The connection to Claude Code tells it: 組員 `id` takes a step. */
@@ -605,6 +660,7 @@ export class TeamBuddy implements BuddyCore {
     const stopped = this.forget();
     // Nothing went to the session that comes, so it is still new.
     if (this.renewing) return this.renewing;
+    if (this.ended) this.startAgain();
     const { ready } = this;
     this.renewing = this.renew(ready, stopped);
     this.ready = this.renewing.then(() => ready);
@@ -625,9 +681,10 @@ export class TeamBuddy implements BuddyCore {
     this.renewing = null;
     // A step of the old 組長 must not hold back the first one of the new 組長.
     this.toolGate.turnOver();
-    if (problem === null) return this.look.show(fixed(TEXT.newConversationDone));
+    // When Claude Code ended during this, the next text starts a new 組長 anyway.
+    if (problem === null || (this.ended && !unused)) return this.look.show(fixed(TEXT.newConversationDone));
     this.look.show(failure(TEXT.newConversationFailed(problem)), true);
-    void this.notify(TEXT.stopNotice("all", stopped.map(tellMember), false, ""));
+    if (!this.ended) void this.notify(TEXT.stopNotice("all", stopped.map(tellMember), false, ""));
   }
 
   /** Stop everything, and forget it. Returns what was stopped. */
@@ -639,6 +696,21 @@ export class TeamBuddy implements BuddyCore {
     for (const [id] of busy) this.ports.agent.stopMember(id);
     for (const { record } of [...this.members.values(), ...this.starting]) this.cancelRecord(record);
     this.reading = [];
+    for (const prompt of this.prompts) prompt.stopped = true;
+    this.prompts.clear();
+    this.oldSent = this.sent.length;
+    this.leadIsNew = null;
+    this.forgetWork();
+    this.reports.clear();
+    this.talk?.connected?.messages.drop(Infinity);
+    this.endCall();
+    this.look.silence();
+    this.conversation = new Conversation();
+    return stopped;
+  }
+
+  /** The session of the 組長 is over: nothing of its work goes on, and nobody asks or agrees for it. */
+  private forgetWork() {
     this.startsFor = null;
     this.added.clear();
     for (const id of this.members.keys()) this.leaveBehind(id);
@@ -651,21 +723,12 @@ export class TeamBuddy implements BuddyCore {
     this.waitingThings.clear();
     this.holds.clear();
     this.asksWhich = false;
-    for (const prompt of this.prompts) prompt.stopped = true;
-    this.prompts.clear();
     this.stopRead = Promise.resolve();
     this.ends = this.endsRead = 0;
-    this.oldSent = this.sent.length;
     this.questions.clear();
-    this.reports.clear();
-    this.talk?.connected?.messages.drop(Infinity);
-    this.endCall();
-    this.look.silence();
-    this.conversation = new Conversation();
-    return stopped;
   }
 
-  /** This 組員 belongs to an earlier 對話. */
+  /** This 組員 belongs to an earlier 對話, or to a Claude Code that ended. */
   private leaveBehind(id: string) {
     this.oldMembers.add(id);
     this.toolGate.stop(id);
@@ -743,14 +806,20 @@ export class TeamBuddy implements BuddyCore {
   /** A thing is over. The teacher hears it now or in the next 通話. `name`: the thing. Returns what the 組長 must know. */
   private tellResult(message: Sent, name: string, end: CommandEnd, member?: string): string {
     if (this.members.get(member ?? "")?.state !== "stopped") this.endRecord(this.recordOf(message, member), end);
+    return this.tellEnd(message, name, end);
+  }
+
+  private tellEnd(message: Sent, name: string, end: CommandEnd): string {
     name ||= this.spoken === "en" ? TEXT.someThingEnglish : TEXT.someThing;
     this.reports.add(message, name, end, this.dictation, this.spoken);
     this.conversation.ended(name, end, this.ports.clock.now());
     message.spoke = true;
     const { talk } = this;
     if (talk?.connected) {
-      this.sayTo(talk, endForFront(end), message, "said");
-      this.look.show(ofEnd(end), !end.ok, true);
+      // It can be about several things.
+      const words = end.interrupted ? { ...end, text: TEXT.questionAbout(name, end.text, this.spoken) } : end;
+      this.sayTo(talk, endForFront(words), message, "said");
+      this.look.show(ofEnd(words), !end.ok, true);
       return TEXT.saidIt;
     }
     this.look.ring("result");
@@ -1135,15 +1204,18 @@ export class TeamBuddy implements BuddyCore {
     this.reading.push(message);
     const about = TEXT.messageAbout(n, reason, teacher !== undefined);
     const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), about].join("\n");
+    if (this.ended) this.startAgain();
     if (delegation !== undefined && this.preparing && this.talk === talk) this.sayTo(talk, fixed(TEXT.stillStarting), message, "newer");
     const lost = teacher && TEXT.wordsLost(lines.filter(isTeacher).map((line) => line.text).join(""));
     try {
       // At 掛斷, also a 派工 without new words: nothing comes after it.
-      const read = await this.prompt(text, "message", [], teacher || this.talk !== talk ? { talk, lost } : undefined);
+      const read = await this.prompt(text, "message", [], teacher || this.talk !== talk ? { talk, lost } : undefined, message);
       if (read !== "unsent") this.countExtra(n, message, reason, lines.filter(isTeacher).length, read === "stopped");
     } catch (err) {
       // Without a 派工, the teacher does not wait for anything.
       if (delegation !== undefined && n > this.oldSent) this.tellResult(message, words, { ok: false, text: reasonOf(err) });
+      // Claude Code ended, and the teacher heard of it with another 派工.
+      else if (delegation !== undefined && this.talk === talk && !message.spoke) talk.call.say("", delegation);
       return;
     } finally {
       if (this.reading.includes(message)) this.startsFor = null;
@@ -1176,8 +1248,8 @@ export class TeamBuddy implements BuddyCore {
   }
 
   /** "unsent": it was stopped before the 組長 got it. */
-  private async prompt(text: string, kind: Prompt["kind"], tells: Stopped[] = [], said?: Said): Promise<"read" | "stopped" | "unsent"> {
-    const prompt: Prompt = { kind, tells, said, stopped: false };
+  private async prompt(text: string, kind: Prompt["kind"], tells: Stopped[] = [], said?: Said, message?: Sent): Promise<"read" | "stopped" | "unsent"> {
+    const prompt: Prompt = { kind, tells, said, message, stopped: false, given: false };
     // Later, the next 通話 can have another one.
     const language = said?.talk?.language ?? this.spoken;
     this.prompts.add(prompt);
@@ -1185,8 +1257,14 @@ export class TeamBuddy implements BuddyCore {
     try {
       await this.ready;
       if (kind !== "allStopped") await stopRead;
+      // Claude Code can have ended while this text waited.
+      if (this.ended && !prompt.stopped) this.startAgain();
+      await this.ready;
       if (prompt.stopped) return "unsent";
-      const { ends } = this;
+      prompt.given = true;
+      const { ends, leadIsNew } = this;
+      if (leadIsNew !== null) text = `${leadIsNew}\n${text}`;
+      this.leadIsNew = null;
       this.ports.permissions?.apply(permissionRules(this.switches));
       await this.ports.agent.prompt(text, { onStep: () => {}, onNarration: () => {} }, language);
       // The 組長 does one turn after the other. A cancelled prompt can be over before the turns in front of it.

@@ -22,6 +22,8 @@ export const TEXT = {
   // ---- fixed sentences of the 夥伴核心 ----
   stillStarting: "我還在準備，請稍等一下。",
   stopped: "已經停下來了。",
+  /** Claude Code ended in the middle of a thing. Never say that it was not done: a part of it can be done. */
+  interrupted: "Claude Code 中斷了，不確定做到哪裡，請先看一下結果。",
   /** The 指令紀錄 error of a cancelled 指令. */
   cancelled: "已取消",
   newConversationDone: "好，開始新的對話。",
@@ -137,6 +139,9 @@ export const TEXT = {
   /** The 組長 wants to register a 同意 after that, and the teacher said nothing new. */
   cannotRegister: (why: string) => `夥伴擋住這一步，所以沒有登記：${why}以前的同意都不算了。先用 say（question）再問老師，老師回答以後才登記。`,
   wordsLost: (words: string) => `老師說了「${words}」，但是 Claude Code 出錯，你可能沒有讀到。`,
+  /** For the new 組長, before its first message. `things`: what the old one did not finish. */
+  leadIsNew: (things: string[]) =>
+    `【夥伴通知。Claude Code 剛才中斷了，已經重新啟動。你不記得以前的事，以前的組員和老師的同意也都沒有了。${things.length ? `中斷的事：${things.map((thing) => `「${thing}」`).join("、")}，不確定做到哪裡，夥伴已經告訴老師。不要自己重做。老師要你做時，先看現在做到哪裡；要付款、送出、刪除或關閉時，重新問老師。` : ""}】`,
   /** stopWhich did not reach the 組長. */
   stopLost: "老師說停，但是有好幾件事，夥伴不知道要停哪一件，所以一件都沒有停；Claude Code 又出錯，你可能沒有讀到通知。",
   /** After stopWhich, until the teacher says something new. */

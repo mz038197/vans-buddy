@@ -2,14 +2,16 @@
 // FAKE_ACP_MODE: "ok" (default) | "auth" (session/new needs login) | "crash" (exits at initialize).
 // FAKE_ACP_LEAD: JSON of a LeadScript. Then the fake is a 組長: each prompt does the next item of `prompts`, whatever its text is.
 // FAKE_ACP_LOG: a file that gets a start line, then every message the client sent, one JSON per line.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const mode = process.env.FAKE_ACP_MODE ?? "ok";
-const lead: LeadScript | null = JSON.parse(process.env.FAKE_ACP_LEAD ?? "null");
 /** The client declared the `subagents` capability: a turn ends while its background subagents still work (VC-650). */
 let subagents = false;
 const logFile = process.env.FAKE_ACP_LOG;
+const script: LeadScript | null = JSON.parse(process.env.FAKE_ACP_LEAD ?? "null");
+/** An earlier process of this test wrote to the log, so this one is the new start after it. */
+const lead = script?.again && logFile && existsSync(logFile) && readFileSync(logFile, "utf8").includes("fakeAgentStarted") ? script.again : script;
 const sessions = new Map<string, string[]>();
 interface HttpHook { url: string; headers?: Record<string, string>; timeout: number; onFailure?: string }
 /** The 夥伴 MCP of each session. */
@@ -49,8 +51,8 @@ export interface FakeStep {
   input?: Record<string, unknown>;
   /** What the tool gives back, as text. */
   response?: string;
-  /** "fails": it runs and gives an error. "refused": the permission is refused after the gate. "invalid": Claude Code refuses it before any hook. "lost": only ACP shows it. */
-  how?: "fails" | "refused" | "invalid" | "lost";
+  /** "fails": it runs and gives an error. "refused": the permission is refused after the gate. "invalid": Claude Code refuses it before any hook. "lost": only ACP shows it. "exit": the process of Claude Code ends while it runs. */
+  how?: "fails" | "refused" | "invalid" | "lost" | "exit";
   /** A 權限開關 for it is off: it asks for the permission after the gate, and runs only when it is allowed. A number: Claude Code takes the request back after so many ms. */
   permission?: true | number;
   /** How long the tool runs. */
@@ -72,6 +74,8 @@ export interface LeadScript {
   prompts: FakeStep[][][];
   /** For each end of a background 組員, in their order: Claude Code tells the 組長, and it goes on without a prompt. */
   ends?: FakeStep[][][];
+  /** What it does after its process ended and started again. */
+  again?: LeadScript;
 }
 
 /**
@@ -118,6 +122,7 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
       return over("failed");
     }
     if (logFile) appendFileSync(logFile, JSON.stringify({ ran: tool }) + "\n");
+    if (how === "exit") process.exit(4);
     if (inside && starts) {
       const busy = workers.get(starts);
       // It reads the message after the step that it does now.

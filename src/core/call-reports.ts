@@ -51,8 +51,8 @@ interface Report<Source> {
   readonly aloud: Output;
   /** The same without the name of the 指令. */
   readonly core: string;
-  /** What it says in 隱私模式. */
-  readonly hidden: Words[];
+  /** How the 前台 reads it in 隱私模式. */
+  readonly hidden: Reading;
   /** What the 前台 of this 通話 got, or null. */
   given: Given | null;
   /** The 前台 told a part of it, or told it in a short way, in an earlier 通話. It comes back only one time for this. */
@@ -100,7 +100,7 @@ export class WaitingReports<Source> {
     const named = (text: string): CommandEnd => ({ ...end, text: TEXT.questionAbout(about, text, language) });
     const letters = [...end.text];
     const core = letters.length > READ_LETTERS ? `${letters.slice(0, READ_LETTERS).join("")}…` : end.text;
-    const hidden = end.ok ? DONE : FAILED;
+    const hidden: Reading = end.interrupted ? { texts: [words(TEXT.interrupted)] } : { texts: end.ok ? DONE : FAILED, alone: ONLY_HIDDEN };
     this.waiting.push({ source, full: end.text, text: ofEnd(named(end.text)), aloud: endForFront(named(core)), core, hidden, given: null, partlyTold: false, said: this.call !== null });
     if (!later) this.told(source);
   }
@@ -177,7 +177,7 @@ export class WaitingReports<Source> {
 
   /** What the 前台 must read when it gets `report` now. `text` is for when 隱私模式 is off. */
   private reading(report: Report<Source>, text: Words): Reading {
-    return this.events.privacyMode() ? { texts: report.hidden, alone: ONLY_HIDDEN } : { texts: [text] };
+    return this.events.privacyMode() ? report.hidden : { texts: [text] };
   }
 
   /** Take out what the 前台 read to its end. It reads in their order, so each one needs words after the one before it. */

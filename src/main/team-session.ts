@@ -18,5 +18,9 @@ export function teamAgentOptions(buddy: () => TeamBuddy, gate: ToolGateHook["age
       log?.(`step ${title}`);
       buddy().memberStep(member, title);
     },
+    onExit: () => {
+      log?.("Claude Code ended by itself");
+      buddy().claudeCodeEnded();
+    },
   } satisfies Partial<AcpAgentOptions>;
 }

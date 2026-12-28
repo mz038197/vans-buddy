@@ -62,5 +62,5 @@ export const forFront = {
   failure: (reason: string) => `沒有做成：${reason}`,
 };
 
-/** How a 指令 ended, for the 前台. */
-export const endForFront = (end: CommandEnd): Output => around(ofEnd(end), end.ok ? forFront.result : end.stopped ? forFront.stopped : forFront.failure);
+/** How a 指令 ended, for the 前台. Without first words for one that was interrupted: 「沒有做成」 can be wrong. */
+export const endForFront = (end: CommandEnd): Output => end.interrupted ? ofEnd(end) : around(ofEnd(end), end.ok ? forFront.result : end.stopped ? forFront.stopped : forFront.failure);

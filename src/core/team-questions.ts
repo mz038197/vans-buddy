@@ -314,8 +314,8 @@ export class TeamQuestions<Talk> {
     if (this.open?.member === member) this.end();
   }
 
-  /** The teacher stopped what the open question is about. Returns it, or null. */
-  drop(): { member?: string } | null {
+  /** What the open question is about is over. Returns it, or null. */
+  drop(): { about: number; member?: string } | null {
     const { open } = this;
     this.end();
     return open;

@@ -50,6 +50,8 @@ export interface AcpAgentOptions {
   onToolCall?: (id: string, by?: string) => void;
   /** A tool call is over. `ok` false: it failed, or it did not run. */
   onToolEnd?: (id: string, ok: boolean) => void;
+  /** Claude Code ended by itself after start(), so its session is gone. It comes before the open prompt() rejects. start() starts it again. */
+  onExit?: () => void;
 }
 
 /** JSON-RPC error code of ACP authRequired. */
@@ -170,13 +172,19 @@ export class AcpAgent implements AgentPort {
     const child = spawn(this.opts.command, this.opts.args, { env, stdio: "pipe", windowsHide: true });
     this.child = child;
     this.exitError = null;
-    createInterface({ input: child.stdout }).on("line", (line) => this.onLine(line));
+    let over = false;
+    // Its last lines can come after its exit, and then they belong to no session.
+    createInterface({ input: child.stdout }).on("line", (line) => over || this.onLine(line));
     child.stdin.on("error", () => {}); // A write after exit: the exit handler reports it.
     child.stderr.resume(); // Logs only. Do not show them: they can hold account details.
     const fail = (err: Error) => {
+      over = true;
+      const lost = this.child === child && this.sessionId !== null;
       if (this.child === child) this.child = null;
       this.sessionId = null;
       this.exitError = err;
+      this.openPermissions.clear(); // Nobody reads the answers, and the next process has its own ids.
+      if (lost) this.opts.onExit?.();
       for (const p of this.pending.values()) p.reject(err);
       this.pending.clear();
     };

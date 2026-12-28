@@ -300,3 +300,19 @@ test("instructions 接在 Claude Code 原來的 system prompt 後面", async (t)
   await agent.start();
   assert.deepEqual(sent().find((m) => m.method === "session/new").params._meta.systemPrompt, { append: "你是組長。" });
 });
+
+test("Claude Code 自己結束時通知一次，再 start() 就有新的 session；夥伴自己關掉時不通知", async (t) => {
+  let exits = 0;
+  const { agent } = makeAgent("ok", { onExit: () => void exits++ });
+  t.after(() => agent.close());
+  await agent.start();
+  const first = agent.sessionId;
+  await assert.rejects(agent.prompt("結束程序", ignore), /Claude Code 已結束（代碼 4）/);
+  assert.equal(exits, 1);
+  await agent.start();
+  assert.notEqual(agent.sessionId, first);
+  assert.match(await agent.prompt("你好", ignore), /你說「你好」/);
+  agent.close();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(exits, 1);
+});
