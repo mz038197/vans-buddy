@@ -105,10 +105,10 @@ export class TeamBuddy {
   /** The teacher answered these while MAX_MEMBERS others worked. Their steps wait until one of the others is over, and no new 組員 goes before them. */
   private held: string[] = [];
   /**
-   * The teacher agreed to one step with each of these tools, by 組員. They did not run yet.
+   * The teacher agreed to one step with this tool, by 組員. It did not run yet.
    * `ends`: after so many ends of its work the 同意 is gone. null: the 組長 did not tell the 組員 yet.
    */
-  private readonly grants = new Map<string, { readonly tools: Set<string>; ends: number | null }>();
+  private readonly grants = new Map<string, { readonly tool: string; ends: number | null }>();
   /** 「停」 came, and the 組長 must ask which one. That question does not wait for another one. */
   private asksWhich = false;
   /** The teacher heard that these things wait, by the name that the 組長 gave. It can start one with another name, so an old name can stay here. */
@@ -235,8 +235,8 @@ export class TeamBuddy {
   say({ text, about, kind, thing, read, member }: LeadSays): string {
     const message = this.sent[about - 1];
     if (!message) return TEXT.noSuchMessage(about, this.sent.length);
-    // The teacher can say no now. So what the teacher agreed to before does not count any more.
-    const gone = kind === "question" && this.dropAgreed(member, true) ? TEXT.consentsGone : "";
+    // The teacher can say no now. So nothing that the teacher agreed to before counts any more.
+    const gone = kind === "question" && this.dropAgreed(member) ? TEXT.consentsGone : "";
     if (kind !== "question") {
       this.questions.toldAbout(about, member, this.members.get(member ?? "")?.since);
       if (kind === "done" && member !== undefined && !this.questions.isOpenFor(member)) this.asksNoMore({ member });
@@ -283,10 +283,14 @@ export class TeamBuddy {
 
   /** A 權限開關 is off, and a 組員 needs it. The 組長 asks the teacher. `member`: its agentId. Resolves with the optionId of the answer. */
   async permissionRequest(ask: PermissionAsk, member: string): Promise<string | null> {
-    const allow = ask.options.find((o) => o.kind === "allow_once")?.optionId ?? null;
+    const grant = this.grants.get(member);
     // The teacher agreed to this step before. To read the window again belongs to it.
-    if (ask.tool !== undefined && (this.useGrant(member, ask.tool) || (this.grants.has(member) && readsWindow(ask.tool)))) return allow;
-    // A step with another tool, for example to focus the window, does not change what the teacher agreed to before. A "no" to it does.
+    if (grant && (grant.tool === ask.tool || readsWindow(ask.tool ?? ""))) {
+      if (grant.tool === ask.tool) this.grants.delete(member);
+      return ask.options.find((o) => o.kind === "allow_once")?.optionId ?? null;
+    }
+    // The teacher is asked again.
+    this.grants.delete(member);
     const answer = this.questions.permission(ask, member, () => {
       this.placeChanged();
       return this.placeFree();
@@ -294,31 +298,17 @@ export class TeamBuddy {
     this.screen.waitsForTeacher(member);
     const optionId = await answer;
     this.worksAgain(member);
-    // The teacher agreed, but the step must come again.
-    if (this.grants.get(member)?.tools.has(ask.tool ?? "")) return optionId;
-    // The "no" can be about all that this 組員 wants to do.
-    if (optionId === null || optionId !== allow) this.dropAgreed(member);
-    if (!this.grants.has(member)) this.asksNoMore({ member });
+    if (this.grants.has(member)) return optionId;
+    this.asksNoMore({ member });
+    if (optionId !== ask.options.find((o) => o.kind === "allow_once")?.optionId) this.dropAgreed(member);
     return optionId;
   }
 
-  /** Was there a grant for a step with this tool? It counts one time. */
-  private useGrant(member: string, tool: string): boolean {
-    const tools = this.grants.get(member)?.tools;
-    if (!tools?.delete(tool)) return false;
-    if (!tools.size) this.grants.delete(member);
-    return true;
-  }
-
-  /**
-   * Forget what the teacher agreed to for this 組員. Without `member`, nobody knows whom it is about, so for all of them.
-   * `question`: for a new question, which can be only about the permission request that waits now. Then the grants stay. Returns if a registered 同意 was there.
-   */
-  private dropAgreed(member?: string, question = false): boolean {
+  /** Forget what the teacher agreed to for this 組員. Without `member`, nobody knows whom it is about, so for all of them. Returns if a registered 同意 was there. */
+  private dropAgreed(member?: string): boolean {
     let dropped = false;
-    const keeps = question && member !== undefined && this.questions.asksPermission(member);
     for (const id of member === undefined ? [...this.members.keys()] : [member]) {
-      if (!keeps) this.grants.delete(id);
+      this.grants.delete(id);
       if (this.toolGate.dropConsent(id)) dropped = true;
     }
     return dropped;
@@ -335,7 +325,7 @@ export class TeamBuddy {
   private mustComeAgain(id: string, tool = ""): boolean {
     this.worksAgain(id);
     if (!this.held.includes(id) && (!usesScreen(tool) || (!needsRead(tool) && !this.dictation && this.screen.takeFree(id)))) return false;
-    this.grants.set(id, { tools: new Set(this.grants.get(id)?.tools).add(tool), ends: null });
+    this.grants.set(id, { tool, ends: null });
     const member = this.members.get(id);
     if (member) member.asks = true;
     return true;

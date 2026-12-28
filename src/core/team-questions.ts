@@ -114,12 +114,6 @@ export class TeamQuestions<Talk> {
     return [...this.permissions.values()].some((permission) => permission.member === member);
   }
 
-  /** The next question for this 組員 asks for its permission request: one waits, and nobody asked for it yet. */
-  asksPermission(member: string): boolean {
-    const own = [...this.permissions.values()].filter((permission) => permission.member === member);
-    return own.length > 0 && own.every(({ question }) => question === null);
-  }
-
   /**
    * The 組長 must ask the teacher. Without an answer in ANSWER_LIMIT_MS, also when nobody asked, this is 不同意. Resolves with the optionId.
    * `note`: more for the 組長, now that this 組員 waits.
