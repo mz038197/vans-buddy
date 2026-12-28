@@ -50,12 +50,26 @@ export interface AcpAgentOptions {
   onToolCall?: (id: string, by?: string) => void;
   /** A tool call is over. `ok` false: it failed, or it did not run. */
   onToolEnd?: (id: string, ok: boolean) => void;
-  /** Claude Code ended by itself after start(), so its session is gone. It comes before the open prompt() rejects. start() starts it again. */
+  /**
+   * Claude Code ended by itself after start(), with the adapter or alone, so its session is gone. It comes before the open prompt() rejects
+   * and before a 組員 is over by that. start() starts it again. When it ended alone and nothing was open, only the next prompt() shows it.
+   */
   onExit?: () => void;
 }
 
 /** JSON-RPC error code of ACP authRequired. */
 const AUTH_REQUIRED = -32000;
+/** JSON-RPC error code of the adapter for a session that it does not have. */
+const SESSION_NOT_FOUND = -32002;
+/** What the adapter (0.113.0) says when Claude Code ended during a prompt, and when it ended before the prompt. */
+const CLAUDE_CODE_DIED = "process exited unexpectedly";
+const SESSION_ENDED = "session has ended";
+/** An error that the adapter answered. */
+class AdapterError extends Error {
+  constructor(readonly code: number, message: string) {
+    super(message);
+  }
+}
 /** Tool calls that are not real steps of a 指令. */
 const HIDDEN_TOOLS = new Set(["ToolSearch"]);
 
@@ -92,7 +106,7 @@ export class AcpAgent implements AgentPort {
 
   constructor(private readonly opts: AcpAgentOptions) {}
 
-  /** Start the adapter and open a new session. Each start of the 夥伴 is a new 對話. */
+  /** Start the adapter, when it does not run, and open a new session. Each start of the 夥伴 is a new 對話. */
   async start(): Promise<void> {
     if (!this.child) this.spawnAdapter();
     await this.request("initialize", {
@@ -100,7 +114,7 @@ export class AcpAgent implements AgentPort {
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, ...(this.opts.onMember && { subagents: {} }) },
       clientInfo: { name: "vans-buddy", version: "0.1.0" },
     });
-    await this.newSession();
+    await this.newConversation();
   }
 
   /** 開新對話: open a new session, then close the old one so its query ends. */
@@ -129,17 +143,38 @@ export class AcpAgent implements AgentPort {
    * Resolves with the result: the last line in that language after the last tool call, or "" when there is none.
    */
   async prompt(text: string, progress: AgentProgress, language: BuddyLanguage = DEFAULT_LANGUAGE): Promise<string> {
-    if (!this.sessionId) throw new Error(TEXT.claudeCodeNotReady);
+    const { sessionId } = this;
+    if (!sessionId) throw new Error(TEXT.claudeCodeNotReady);
     const turn: Turn = { text: "", progress, language };
     this.turn = turn;
     try {
       const note = this.opts.promptContext?.(text, language);
       const prompt = [{ type: "text", text }, ...(note ? [{ type: "text", text: note }] : [])];
-      await this.request("session/prompt", { sessionId: this.sessionId, prompt });
+      await this.request("session/prompt", { sessionId, prompt }).catch((err) => this.promptFailed(sessionId, err, progress));
       return lastLineIn(turn.text, language);
     } finally {
       if (this.turn === turn) this.turn = null;
     }
+  }
+
+  /** Maybe Claude Code is gone and the adapter, another process, works on. Without onExit (the old version), it is an error as any other. */
+  private promptFailed(sessionId: string, err: Error, progress: AgentProgress): never {
+    if (!this.opts.onExit || !(err instanceof AdapterError)) throw err;
+    const notSent = err.code === SESSION_NOT_FOUND || err.message.includes(SESSION_ENDED);
+    if (notSent) progress.onNotSent?.();
+    if (notSent || err.message.includes(CLAUDE_CODE_DIED)) this.sessionLost(sessionId);
+    throw notSent ? new Error(TEXT.claudeCodeNotRunning) : err;
+  }
+
+  /** The adapter still runs, but Claude Code of this session is gone. */
+  private sessionLost(sessionId: string) {
+    if (this.sessionId !== sessionId) return;
+    this.sessionId = null;
+    this.members.clear();
+    this.opts.onExit?.();
+    for (const id of [...this.openPermissions.keys()]) this.answerPermission(id, null);
+    // In case that something of it is still there.
+    void this.request("session/close", { sessionId }).catch(() => {});
   }
 
   /**
@@ -212,7 +247,7 @@ export class AcpAgent implements AgentPort {
     this.pending.delete(msg.id);
     if (!msg.error) return p.resolve(msg.result);
     if (msg.error.code === AUTH_REQUIRED) p.reject(new Error(TEXT.notLoggedIn));
-    else p.reject(new Error(msg.error.message));
+    else p.reject(new AdapterError(msg.error.code, msg.error.message));
   }
 
   private onUpdate(params: { sessionId: string; update: any }) {
@@ -220,6 +255,8 @@ export class AcpAgent implements AgentPort {
     const u = params.update;
     const own = params.sessionId === this.sessionId;
     if (own && this.opts.onMember && u.sessionUpdate === "subagent_update" && u.state) {
+      // The adapter gives no reason only when Claude Code is gone: its work is not done, so do not report it as over.
+      if (this.opts.onExit && u.state.state === "idle" && u.state.stopReason === undefined) return this.sessionLost(params.sessionId);
       this.members.add(u.sessionId);
       // "unknown": nobody can see it any more. "requires_action" is still at work.
       this.opts.onMember(u.sessionId, u.state.state !== "idle" && u.state.state !== "unknown", u.state.stopReason === "cancelled");

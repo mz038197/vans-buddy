@@ -36,6 +36,8 @@ export interface AgentStep { title: string }
 export interface AgentProgress {
   onStep(step: AgentStep): void;
   onNarration(text: string): void;
+  /** Claude Code did not get the text, because it had ended before. It comes before the prompt() rejects. Only in the 新版. */
+  onNotSent?(): void;
 }
 /** The connection to Claude Code (the agent connection). One 對話 lives inside it. */
 export interface AgentPort {

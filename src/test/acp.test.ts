@@ -301,6 +301,38 @@ test("instructions 接在 Claude Code 原來的 system prompt 後面", async (t)
   assert.deepEqual(sent().find((m) => m.method === "session/new").params._meta.systemPrompt, { append: "你是組長。" });
 });
 
+test("只有 Claude Code 不見了、連線程式還在：組員變成 idle 以前通知一次；再 start() 有新的 session，用同一個連線程式", async (t) => {
+  const seen: string[] = [];
+  const { agent, sent } = makeAgent("ok", { onExit: () => void seen.push("不見了"), onMember: (id, working) => void seen.push(`${id} ${working}`) }, oneMember([[{ tool: "Bash", ms: 100 }], [{ tool: "Bash", how: "gone" }]]));
+  t.after(() => agent.close());
+  await agent.start();
+  const first = agent.sessionId;
+  await agent.prompt("你好", ignore);
+  await until(() => seen.includes("不見了"));
+  await agent.start();
+  assert.notEqual(agent.sessionId, first);
+  await agent.prompt("你好", ignore);
+  assert.deepEqual(seen, ["m1 true", "不見了"]);
+  assert.equal(sent().filter((m) => m.fakeAgentStarted).length, 1);
+});
+
+test("只有 Claude Code 不見了：開著的話失敗；之後的話說沒有送到。兩種都先通知", async (t) => {
+  for (const [ms, notSent] of [[0, false], [50, true]] as const) {
+    const seen: string[] = [];
+    const { agent } = makeAgent("ok", { onExit: () => void seen.push("不見了") }, { prompts: [[[{ tool: "ToolSearch", how: "gone", ms }, ...(ms ? [] : [{ tool: "ToolSearch", ms: 5000 }])]]] });
+    t.after(() => agent.close());
+    await agent.start();
+    const prompt = () => agent.prompt("你好", { ...ignore, onNotSent: () => void seen.push("沒有送到") });
+    if (notSent) {
+      await prompt();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.deepEqual(seen, []);
+    }
+    await assert.rejects(prompt(), notSent ? /Claude Code 沒有在執行/ : /exited unexpectedly/);
+    assert.deepEqual(seen, notSent ? ["沒有送到", "不見了"] : ["不見了"]);
+  }
+});
+
 test("Claude Code 自己結束時通知一次，再 start() 就有新的 session；夥伴自己關掉時不通知", async (t) => {
   let exits = 0;
   const { agent } = makeAgent("ok", { onExit: () => void exits++ });

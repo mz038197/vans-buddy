@@ -11,7 +11,7 @@ let subagents = false;
 const logFile = process.env.FAKE_ACP_LOG;
 const script: LeadScript | null = JSON.parse(process.env.FAKE_ACP_LEAD ?? "null");
 /** An earlier process of this test wrote to the log, so this one is the new start after it. */
-const lead = script?.again && logFile && existsSync(logFile) && readFileSync(logFile, "utf8").includes("fakeAgentStarted") ? script.again : script;
+let lead = script?.again && logFile && existsSync(logFile) && readFileSync(logFile, "utf8").includes("fakeAgentStarted") ? script.again : script;
 const sessions = new Map<string, string[]>();
 interface HttpHook { url: string; headers?: Record<string, string>; timeout: number; onFailure?: string }
 /** The 夥伴 MCP of each session. */
@@ -22,6 +22,8 @@ let nextSession = 1;
 let nextOwnId = 1000;
 const waiting = new Map<number, (result: unknown) => void>();
 const cancelWaiters = new Map<string, () => void>();
+/** For each session: aborted when its Claude Code is gone and the adapter, which this process is, works on. */
+const gone = new Map<string, AbortController>();
 if (logFile) appendFileSync(logFile, JSON.stringify({ fakeAgentStarted: true, hasVcrKey: "VCR_API_KEY" in process.env }) + "\n");
 
 const send = (msg: object) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
@@ -51,8 +53,8 @@ export interface FakeStep {
   input?: Record<string, unknown>;
   /** What the tool gives back, as text. */
   response?: string;
-  /** "fails": it runs and gives an error. "refused": the permission is refused after the gate. "invalid": Claude Code refuses it before any hook. "lost": only ACP shows it. "exit": the process of Claude Code ends while it runs. */
-  how?: "fails" | "refused" | "invalid" | "lost" | "exit";
+  /** "fails": it runs and gives an error. "refused": the permission is refused after the gate. "invalid": Claude Code refuses it before any hook. "lost": only ACP shows it. "exit": the adapter ends while it runs, and Claude Code with it. "gone": only Claude Code ends, while it runs or `ms` after it. */
+  how?: "fails" | "refused" | "invalid" | "lost" | "exit" | "gone";
   /** A 權限開關 for it is off: it asks for the permission after the gate, and runs only when it is allowed. A number: Claude Code takes the request back after so many ms. */
   permission?: true | number;
   /** How long the tool runs. */
@@ -74,9 +76,24 @@ export interface LeadScript {
   prompts: FakeStep[][][];
   /** For each end of a background 組員, in their order: Claude Code tells the 組長, and it goes on without a prompt. */
   ends?: FakeStep[][][];
-  /** What it does after its process ended and started again. */
+  /** What it does after the adapter or Claude Code ended and started again. */
   again?: LeadScript;
 }
+
+/**
+ * Claude Code ends, and the adapter works on, as with claude-agent-acp 0.113.0 (tried with the real one, VC-658): each 組員 at work is idle
+ * without a stopReason, the open prompt fails, and the session is not there any more. Nothing else tells it.
+ */
+function claudeCodeGone(sessionId: string) {
+  for (const member of [...workers.keys()].reverse()) update(sessionId, { sessionUpdate: "subagent_update", sessionId: member, state: { state: "idle" } });
+  workers.clear();
+  sessions.delete(sessionId);
+  leadTurns = Promise.resolve();
+  if (lead?.again) lead = lead.again;
+  gone.get(sessionId)!.abort();
+}
+/** Nothing more happens in a session that is gone. */
+const alive = (sessionId: string) => (gone.get(sessionId)!.signal.aborted ? new Promise<never>(() => {}) : undefined);
 
 /**
  * Like Claude Code in VC-337: ACP shows all the tool calls of a batch first. Each one then asks the PreToolUse hook. A refused
@@ -123,6 +140,9 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
     }
     if (logFile) appendFileSync(logFile, JSON.stringify({ ran: tool }) + "\n");
     if (how === "exit") process.exit(4);
+    if (how === "gone" && ms) return void setTimeout(() => claudeCodeGone(sessionId), ms);
+    if (how === "gone") claudeCodeGone(sessionId);
+    await alive(sessionId);
     if (inside && starts) {
       const busy = workers.get(starts);
       // It reads the message after the step that it does now.
@@ -133,10 +153,12 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
       }
     } else if (inside) await runBatches(sessionId, inside, id);
     await new Promise((resolve) => setTimeout(resolve, ms));
+    await alive(sessionId);
     let failed = how === "fails";
     const own = /^mcp__vans__(ask_teacher|register_consent|say|answer_permission|stop_member|long_work)$/.exec(tool)?.[1];
     if (own && vans.has(sessionId)) {
-      const answer = await callVans(sessionId, own, step.tool_input, id);
+      const answer = await callVans(sessionId, own, step.tool_input, id).catch(async (err) => (await alive(sessionId), Promise.reject(err)));
+      await alive(sessionId);
       if (worker?.stopped) return; // Claude Code did not wait for it.
       told((response = answer.text));
       failed = answer.isError;
@@ -146,6 +168,7 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
   };
   // A message for a 組員 at work adds to `batches`.
   for (const batch of batches) {
+    await alive(sessionId);
     if (worker?.stopped) return;
     const steps = batch.map((step) => ({ ...step, id: `toolu_${nextOwnId++}` }));
     for (const { id, tool, writes, member: starts } of steps) {
@@ -210,6 +233,7 @@ async function callVans(sessionId: string, name: string, args: object, id: strin
   const res = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...Object.fromEntries(headers.map((h) => [h.name, h.value])) },
+    signal: gone.get(sessionId)!.signal,
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "claudecode/toolUseId": id } } }),
   });
   const { result, error } = JSON.parse(/^data: (.*)$/m.exec(await res.text())![1]);
@@ -231,6 +255,7 @@ async function handle(msg: { id?: number; method: string; params: any }) {
       if (mode === "auth") return send({ id, error: { code: -32000, message: "Authentication required" } });
       const sessionId = `sess-${process.pid}-${nextSession++}`;
       sessions.set(sessionId, []);
+      gone.set(sessionId, new AbortController());
       const server = params.mcpServers?.find((s: { name: string }) => s.name === "vans");
       if (server) vans.set(sessionId, server);
       hooks.set(sessionId, params._meta?.claudeCode?.options?.settings?.hooks ?? {});
@@ -249,11 +274,12 @@ async function handle(msg: { id?: number; method: string; params: any }) {
     case "session/prompt": {
       const sid: string = params.sessionId;
       const past = sessions.get(sid);
-      if (!past) return send({ id, error: { code: -32602, message: "unknown session" } });
+      if (!past) return send({ id, error: { code: -32002, message: "Resource not found", data: { sessionId: sid } } });
       const text: string = params.prompt.map((b: { text?: string }) => b.text ?? "").join("");
       if (lead) {
         const batches = lead.prompts.shift() ?? [];
-        await leadTurn(() => runBatches(sid, batches));
+        const ended = new Promise<never>((_, reject) => gone.get(sid)!.signal.addEventListener("abort", () => reject(new Error("The Claude Agent process exited unexpectedly. Please start a new session."))));
+        await Promise.race([leadTurn(() => runBatches(sid, batches)), ended]);
         if (logFile) appendFileSync(logFile, JSON.stringify({ promptOver: true }) + "\n");
         return send({ id, result: { stopReason: "end_turn" } });
       }

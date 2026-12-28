@@ -1262,16 +1262,10 @@ export class TeamBuddy implements BuddyCore {
     try {
       await this.ready;
       if (kind !== "allStopped") await stopRead;
-      // Claude Code can have ended while this text waited.
-      if (this.ended && !prompt.stopped) this.startAgain();
-      await this.ready;
-      if (prompt.stopped) return "unsent";
-      prompt.given = true;
-      const { ends, leadIsNew } = this;
-      if (leadIsNew !== null) text = `${leadIsNew}\n${text}`;
-      this.leadIsNew = null;
-      this.ports.permissions?.apply(permissionRules(this.switches));
-      await this.ports.agent.prompt(text, { onStep: () => {}, onNarration: () => {} }, language);
+      let ends = await this.give(prompt, text, language);
+      // Claude Code was gone already, and only this text showed it. The new one gets it, but only one more time.
+      if (ends === "unsent" && !prompt.stopped) ends = await this.give(prompt, text, language, true);
+      if (ends === "unsent") return "unsent";
       // The 組長 does one turn after the other. A cancelled prompt can be over before the turns in front of it.
       if (prompt.stopped) return "stopped";
       this.endsRead = ends;
@@ -1283,6 +1277,26 @@ export class TeamBuddy implements BuddyCore {
     } finally {
       this.prompts.delete(prompt);
       if (said) this.toolGate.check();
+    }
+  }
+
+  /** One try of prompt(). Returns how many 組員 had ended before the 組長 got it. "unsent": it did not get it. `last`: then it is an error. */
+  private async give(prompt: Prompt, text: string, language: BuddyLanguage, last = false): Promise<number | "unsent"> {
+    // Claude Code can have ended while this text waited.
+    if (this.ended && !prompt.stopped) this.startAgain();
+    await this.ready;
+    if (prompt.stopped) return "unsent";
+    prompt.given = true;
+    const { ends, leadIsNew } = this;
+    if (leadIsNew !== null) text = `${leadIsNew}\n${text}`;
+    this.leadIsNew = null;
+    this.ports.permissions?.apply(permissionRules(this.switches));
+    try {
+      await this.ports.agent.prompt(text, { onStep: () => {}, onNarration: () => {}, onNotSent: () => void (prompt.given = false) }, language);
+      return ends;
+    } catch (err) {
+      if (prompt.given || last) throw err;
+      return "unsent";
     }
   }
 
