@@ -3,8 +3,9 @@ import type { QuestionCall } from "./call-questions";
 import { FIRST_WORDS_MS } from "./call-reports";
 import { permissionQuestion, type PermissionAsk } from "./permissions";
 import type { Clock } from "./ports";
-import { isLongEnough, isReading } from "./read-aloud";
+import { hasWordsOf, isLongEnough, isReading } from "./read-aloud";
 import { TEXT } from "./text";
+import { wordsOf } from "./transcript";
 
 /** No answer in this time means 不同意 (ADR 0012). */
 const ANSWER_LIMIT_MS = 10 * 60_000;
@@ -24,6 +25,8 @@ interface OpenQuestion<Talk> {
   askedMs: number;
   /** The start of a 通話 had it, so maybe the 前台 does not read it. */
   opening: boolean;
+  /** The start of this 通話 had it. So words of the teacher can come before the 前台 reads it, and those are no answer. */
+  fromStart: boolean;
   /** When the 夥伴 gave it to the 前台 one more time, because of that. */
   againMs: number | null;
   /** When the 組長 asked it, in the time of the clock. */
@@ -84,7 +87,7 @@ export class TeamQuestions<Talk> {
     this.call = call;
     const { open } = this;
     if (!open) return;
-    Object.assign(open, { talk, askedMs: 0, opening: open === this.opened, againMs: null });
+    Object.assign(open, { talk, askedMs: 0, opening: open === this.opened, fromStart: open === this.opened, againMs: null });
     if (open.opening) this.frontSpoke();
     else this.events.onAsk(open.named);
   }
@@ -157,7 +160,7 @@ export class TeamQuestions<Talk> {
       this.end();
       this.events.tell(TEXT.questionTimeout(text, about), { member });
     }, ANSWER_LIMIT_MS);
-    this.open = { talk: given?.talk ?? null, about, text, named, member, askedMs: given?.askedMs ?? 0, opening: false, againMs: null, at: this.clock.now(), replied: false, timer };
+    this.open = { talk: given?.talk ?? null, about, text, named, member, askedMs: given?.askedMs ?? 0, opening: false, fromStart: false, againMs: null, at: this.clock.now(), replied: false, timer };
     for (const permission of this.permissions.values()) {
       if (isFor(this.open, permission.member)) permission.question = this.open;
       permission.restart();
@@ -173,7 +176,14 @@ export class TeamQuestions<Talk> {
 
   /** The 組長 gets words that the teacher started to say at `startMs`. */
   told(talk: Talk, startMs: number): void {
-    if (this.open?.talk === talk && startMs >= this.open.askedMs) this.open.replied = true;
+    if (this.open?.talk === talk && startMs >= this.canAnswerMs(this.open)) this.open.replied = true;
+  }
+
+  /** From when on the teacher can answer it in this 通話. One from the start needs the first words of it, or after askAgain() any words of the 前台. */
+  private canAnswerMs({ text, askedMs, fromStart, againMs }: OpenQuestion<Talk>): number {
+    if (!fromStart) return askedMs;
+    const begins = this.call?.transcript.front(askedMs).find((f) => (againMs !== null && f.startMs >= againMs) || hasWordsOf(text, wordsOf(f.text)));
+    return begins?.startMs ?? Infinity;
   }
 
   /** The teacher said something after the open question, and the 組長 did not say which 組員 it is for. */

@@ -255,7 +255,7 @@ test("老師又說了話，所以問題先不念，這時掛斷：組長收到�
   }
 });
 
-test("前台接通以後沒有念問題：夥伴請它念一次，念過才輪到結果；有念或老師已經回答時，夥伴不重念", async () => {
+test("前台接通以後沒有念問題：夥伴請它念一次，念過才輪到結果；有念，或老師聽到一半就回答時，夥伴不重念", async () => {
   const w = await hungUp();
   question(w);
   done(w, "今天晴天。", "m2");
@@ -265,12 +265,39 @@ test("前台接通以後沒有念問題：夥伴請它念一次，念過才輪�
   await w.pass(9000);
   assert.deepEqual(silent.said.slice(1), [{ text: "結果：關於「幫我打開講義」：今天晴天。" }]);
   w.buddy.click();
-  for (const script of [frontSays(500, ASKED), answer(200, "可以寄")]) {
+  for (const script of [frontSays(500, ASKED), [...frontSays(500, "關於「寄成績單」：要寄給 30"), ...answer(2600, "可以寄")]]) {
     const next = await w.callAgain(script);
     await w.pass(12_000);
     assert.deepEqual(questionsIn(next), []);
     w.buddy.click();
   }
+});
+
+test("新的通話一開始老師先說別的事，前台只回應那件事：不算回答過問題，也不能用它允許；問題再念一次，沒有念完就掛斷時照樣響問題的提示音", async () => {
+  const w = await hungUp();
+  const options = [{ optionId: "no", kind: "reject_once" as const }, { optionId: "yes", kind: "allow_once" as const }];
+  void w.buddy.permissionRequest({ tool: "Bash", title: "date", options }, "m1");
+  await w.pass();
+  question(w);
+  const next = await w.callAgain([...answer(200, "幫我查天氣"), ...frontSays(2500, "好，我來查天氣。"), ...answer(7000, "查台北的")]);
+  await w.pass(5000);
+  assert.ok(w.agent.prompts.at(-1)!.startsWith("老師：幫我查天氣\n"));
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionNotAsked);
+  assert.deepEqual(questionsIn(next), []);
+  await w.pass(5000);
+  assert.deepEqual(questionsIn(next), [`問題：${ASKED}`]);
+  // The 前台 got it, but it did not start to read it.
+  assert.ok(w.agent.prompts.at(-1)!.startsWith("老師：查台北的\n"));
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionNotAsked);
+  w.buddy.click();
+  assert.deepEqual(w.cues, ["question", "question"]);
+  // Now the 前台 gets it one more time, and then the teacher answers.
+  const last = await w.callAgain([...answer(200, "幫我查天氣"), ...frontSays(2500, "好，我來查天氣。"), ...frontSays(8000, ASKED), ...answer(15_000, "可以寄")]);
+  await w.pass(19_000);
+  assert.equal(questionsIn(last).length, 1);
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionAnswered(true));
+  w.buddy.click();
+  assert.deepEqual(w.cues, ["question", "question"]);
 });
 
 test("正在接通時來的問題：不響，接通以後請前台念，老師可以回答", async () => {
