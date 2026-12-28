@@ -196,6 +196,7 @@ async function handle(msg: { id?: number; method: string; params: any }) {
       const text: string = params.prompt.map((b: { text?: string }) => b.text ?? "").join("");
       if (lead) {
         await runBatches(sid, lead.prompts.shift() ?? []);
+        if (logFile) appendFileSync(logFile, JSON.stringify({ promptOver: true }) + "\n");
         return send({ id, result: { stopReason: "end_turn" } });
       }
       if (text.startsWith("[[")) {

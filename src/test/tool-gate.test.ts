@@ -6,7 +6,9 @@ import { ToolGateHook } from "../main/tool-gate-hook";
 import { makeCallFakes } from "./fake-call";
 import type { FakeStep } from "./fake-acp-agent";
 import { aMoment, atWork } from "./fake-gate";
-import { audio } from "./fakes";
+import { ToolGate, type ToolGateState } from "../core/tool-gate";
+import { TEXT } from "../core/text";
+import { audio, FakeClock } from "./fakes";
 
 const FILL = "mcp__claude-in-chrome__form_input";
 const SUBMIT = "mcp__claude-in-chrome__computer";
@@ -173,4 +175,38 @@ test("新版停用 browser_batch 和 desktop_batch，每一個 hook 失敗時都
 
 test("舊版沒有工具關卡", () => {
   assert.equal(createBuddy(false, makeCallFakes().ports).toolGate, undefined);
+});
+
+const plainGate = (state: Partial<ToolGateState> = {}) => new ToolGate(new FakeClock(), { working: () => true, dictating: () => false, ...state });
+
+test("夥伴核心可以再擋一種步驟：說出原因，只擋那一個", async () => {
+  const gate = plainGate({ refuse: (tool, by) => (tool === "Bash" && by === "" ? "組長不做" : null) });
+  assert.equal(await gate.mayRun("1", "Bash"), "組長不做");
+  assert.equal(await gate.mayRun("2", "Bash", "m1"), null);
+});
+
+test("放行過的步驟做完或失敗時，告訴夥伴核心一次；被擋的不說", async () => {
+  const over: string[] = [];
+  const gate = plainGate({ refuse: (tool) => (tool === "Bash" ? "不行" : null), over: (tool, by, ok) => over.push(`${tool} ${by} ${ok}`) });
+  await gate.mayRun("1", "Agent");
+  gate.ended("1", false);
+  gate.ended("1", false);
+  await gate.mayRun("2", "Read", "m1");
+  gate.ended("2", true);
+  await gate.mayRun("3", "Bash", "m2");
+  gate.ended("3", false);
+  assert.deepEqual(over, ["Agent  false", "Read m1 true"]);
+});
+
+test("登記只給那個組員、那一類；dropConsent 以後就擋", async () => {
+  const gate = plainGate();
+  const remove = (id: string, by: string) => gate.mayRun(id, "Bash", by, { command: "rm 舊名單.txt" });
+  assert.equal(await remove("1", "m1"), TEXT.needsConsent(["delete"]));
+  gate.batchOver(["1"], "m1");
+  gate.registerConsent("m1", ["delete"]);
+  assert.equal(await remove("2", "m1"), null);
+  assert.equal(await remove("3", "m2"), TEXT.needsConsent(["delete"]));
+  gate.ended("2", true);
+  gate.dropConsent("m1");
+  assert.equal(await remove("4", "m1"), TEXT.needsConsent(["delete"]));
 });

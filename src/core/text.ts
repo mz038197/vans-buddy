@@ -80,6 +80,18 @@ export const TEXT = {
   onlyLeaderRegisters: "夥伴擋住這一步：組員不能登記同意。停下來告訴組長要做什麼，請組長先問老師。",
   /** What the 組長 reads after it registered a 同意. */
   consentRegistered: (actions: readonly ConfirmedAction[]) => `已經登記：這個組員可以${actionNames(actions)}。`,
+  // For the 組長 and its 組員 (ADR 0012).
+  /** The last line of each message for the 組長. `words`: the teacher said something new in it. */
+  messageAbout: (n: number, reason: "dispatch" | "answered" | "rest", words: boolean) =>
+    `【第 ${n} 則。${{ dispatch: `派工：前台認為現在有事要做${words ? "" : "，但是老師沒有新的字"}`, answered: "沒有派工：前台回應了老師", rest: "上一句晚到的後半" }[reason]}】`,
+  saidIt: "已經交給前台念。",
+  noSuchMessage: (about: number, last: number) => `沒有念：沒有第 ${about} 則，最新的是第 ${last} 則。用對的編號再說一次。`,
+  startSaidBefore: "沒有念：這一則已經說過開始了。不要重說，等做完再說結果。",
+  callIsOver: "沒有念：現在沒有通話。不用重說。",
+  frontAnswered: (words: string) => `沒有念：前台已經回答了「${words}」。意思對就不要再說。它說錯了，或沒有回答到老師，才再說一次。`,
+  onlyMembersWork: "夥伴擋住這一步：組長不自己做事。用 Agent 派一個組員去做。",
+  oneMemberOnly: "夥伴擋住這一步：還有組員在做事，一次只做一件。這件事先排隊，等那個組員做完再派。",
+  memberCannotSpeak: "夥伴擋住這一步：組員不能對老師說話。做完或要問老師時，停下來告訴組長。",
   questionNotAsked: "沒有問老師：確認點要填 action。填好再問一次。不是付款、送出、刪除或關閉時，用 kind: \"ask_back\" 問。",
   stepTooLate: "夥伴擋住這一步：它等太久，或這一批已經結束。",
   /** A 補充 in the same session. Other 指令 can be between it and its own 指令, so it names that one. */

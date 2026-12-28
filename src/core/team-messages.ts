@@ -1,0 +1,90 @@
+// What the 組長 gets to read of a 通話, and when (ADR 0012 「送多少話給組長」). A lecture goes nowhere: only a 派工, an answer of the
+// 前台, or the late rest of a sentence sends words.
+import type { Clock } from "./ports";
+import { NEW_SENTENCE_MS, type Line, type Transcript } from "./transcript";
+
+/** `dispatch`: the 前台 gave a 派工. `answered`: it answered the teacher without one. `rest`: the late rest of a sentence that the 組長 has already. */
+export type MessageReason = "dispatch" | "answered" | "rest";
+export interface TeamMessage {
+  reason: MessageReason;
+  /** The words that no message had yet, oldest first. */
+  lines: Line[];
+  /** The 派工. Only with "dispatch". */
+  delegation?: string;
+}
+
+/** Words that are older than this are never sent. */
+const WINDOW_MS = 120_000;
+/** After a 派工, or after the last word of a rest: send when no new words came for this time. */
+const SETTLE_MS = 600;
+/** But a 派工 waits at most this long. */
+const LIMIT_MS = 2000;
+/** The 前台 answered, and still there is no 派工. */
+const NO_DISPATCH_MS = 2500;
+
+export class TeamMessages {
+  private dispatch: { id: string; at: number } | null = null;
+  private timer: unknown = null;
+  /** When the last words of anybody arrived. */
+  private wordsAt = -Infinity;
+  /** The messages have all pieces of the 逐字稿 until this one. */
+  private sentPieces = 0;
+  /** The end of the last sentence of the teacher that was sent. */
+  private sentEndMs = -Infinity;
+
+  /**
+   * `now`: the time in the 通話. `onMessage` gets each message at the time to send it.
+   * `onReplaced`: a newer 派工 came before the message of this one, so one message is for both.
+   */
+  constructor(
+    private readonly clock: Clock,
+    private readonly transcript: Transcript,
+    private readonly now: () => number,
+    private readonly events: { onMessage(message: TeamMessage): void; onReplaced(delegation: string): void },
+  ) {}
+
+  /** New words are in the 逐字稿. */
+  heard(): void {
+    this.wordsAt = this.now();
+    this.check();
+  }
+
+  dispatched(id: string): void {
+    if (this.dispatch) this.events.onReplaced(this.dispatch.id);
+    this.dispatch = { id, at: this.now() };
+    this.check();
+  }
+
+  close(): void {
+    this.clock.clearTimeout(this.timer);
+  }
+
+  private check() {
+    this.clock.clearTimeout(this.timer);
+    const lines = this.transcript.linesAfter(this.sentPieces, this.now() - WINDOW_MS);
+    const next = this.next(lines);
+    if (!next) return;
+    const wait = next.at - this.now();
+    if (wait > 0) return void (this.timer = this.clock.setTimeout(() => this.check(), wait));
+    this.sentPieces = this.transcript.pieceCount;
+    this.sentEndMs = Math.max(this.sentEndMs, ...lines.filter(isTeacher).map((line) => line.endMs));
+    const delegation = this.dispatch?.id;
+    this.dispatch = null;
+    this.events.onMessage({ reason: next.reason, lines, ...(delegation !== undefined && { delegation }) });
+  }
+
+  /** Why and when these lines go to the 組長, or null while there is no reason. */
+  private next(lines: Line[]): { reason: MessageReason; at: number } | null {
+    const first = lines.find(isTeacher);
+    if (this.dispatch) {
+      const limit = this.dispatch.at + LIMIT_MS;
+      return { reason: "dispatch", at: first ? Math.min(limit, Math.max(this.dispatch.at, this.wordsAt) + SETTLE_MS) : limit };
+    }
+    if (!first) return null;
+    if (first.startMs - this.sentEndMs < NEW_SENTENCE_MS) return { reason: "rest", at: this.wordsAt + SETTLE_MS };
+    const answered = lines.some((line) => line.who === "front" && line.startMs >= first.startMs);
+    return answered ? { reason: "answered", at: this.wordsAt + NO_DISPATCH_MS } : null;
+  }
+}
+
+export const isTeacher = (line: Line) => line.who === "teacher";
