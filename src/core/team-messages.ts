@@ -73,8 +73,10 @@ export class TeamMessages {
     return waiting;
   }
 
-  close(): void {
+  /** The 通話 is over. Returns if the words of a 派工 did not go out: nobody does them now. */
+  close(): boolean {
     this.clock.clearTimeout(this.timer);
+    return this.dispatch !== null && this.unsent().some(isTeacher);
   }
 
   private check() {

@@ -1,5 +1,6 @@
 // How the teacher learns, without a 通話, that something waits (ADR 0008): one sound and a text in the bubble.
-import type { CallBuddyPorts, Cue } from "./ports";
+import { BUBBLE_MS, ERROR_MS } from "./buddy";
+import type { CallBuddyPorts, Clock, Cue } from "./ports";
 import { TEXT } from "./text";
 
 /** What waits for the teacher now. */
@@ -17,8 +18,10 @@ export class TeamLook {
   /** A sound that the teacher did not hear yet, because a 通話 started. */
   private cue: Cue | null = null;
   private bubble: string | null = null;
+  /** A text for some seconds. It covers what waits. */
+  private notice: { text: string; timer: unknown } | null = null;
 
-  constructor(private readonly view: View, private readonly waits: TeamWaits) {}
+  constructor(private readonly clock: Clock, private readonly view: View, private readonly waits: TeamWaits) {}
 
   /** Something waits for the teacher. One sound is enough for all of it, and a question goes first. While a 通話 starts, the sound waits. */
   ring(cue?: "question" | "result"): void {
@@ -35,8 +38,18 @@ export class TeamLook {
     this.cue = null;
   }
 
+  show(text: string, error = false): void {
+    this.clock.clearTimeout(this.notice?.timer);
+    const timer = this.clock.setTimeout(() => {
+      this.notice = null;
+      this.render();
+    }, error ? ERROR_MS : BUBBLE_MS);
+    this.notice = { text, timer };
+    this.render();
+  }
+
   render(): void {
-    const bubble = this.waits.inCall() ? null : this.waiting();
+    const bubble = this.waits.inCall() ? null : (this.notice?.text ?? this.waiting());
     if (bubble === this.bubble) return;
     this.bubble = bubble;
     if (bubble === null) this.view.hideBubble();

@@ -3,6 +3,7 @@
 // VC-653 adds the questions of the 組長, VC-654 「停」, and VC-655 three things at a time with one 畫面. 掛斷 and the other things of CallBuddy come with VC-656 and VC-657.
 import { reasonOf, type CommandEnd } from "./call-commands";
 import { WaitingReports } from "./call-reports";
+import { CALL_LIMITS, Conversation } from "./conversation";
 import { STOP, STOP_ALL } from "./fixed-phrases";
 import { endForFront, forFront, teamFrontInstructions } from "./front";
 import { DEFAULT_LANGUAGE } from "./language";
@@ -50,8 +51,8 @@ const MAX_MEMBERS = 3;
 interface Talk {
   readonly call: Call;
   readonly transcript: Transcript;
-  /** null: not connected yet. */
-  connected: { messages: TeamMessages; now(): number } | null;
+  /** null: not connected yet. `at`: when it connected. */
+  connected: { messages: TeamMessages; now(): number; at: number } | null;
   /** The 前台 speaks now. */
   frontSpeaks: boolean;
   /** When the 前台 got words to say: from the 組長, or why Claude Code failed. */
@@ -131,6 +132,8 @@ export class TeamBuddy {
   /** The results that the teacher did not hear yet. */
   private readonly reports: WaitingReports<Sent>;
   private readonly look: TeamLook;
+  /** What the 前台 of the next 通話 gets to know. The 組長 has its own session for this. */
+  private conversation = new Conversation();
   /** How many times in a row a question waited, by its matter. */
   private readonly holds = new Map<number, number>();
   private ready: Promise<void> = Promise.resolve();
@@ -157,7 +160,7 @@ export class TeamBuddy {
       mustWait: () => this.questions.unread,
       privacyMode: () => false,
     });
-    this.look = new TeamLook(ports.view, {
+    this.look = new TeamLook(ports.clock, ports.view, {
       inCall: () => this.talk !== null,
       question: () => this.questions.waiting,
       results: () => ({ count: this.reports.count, newest: this.reports.newest?.full ?? null }),
@@ -196,9 +199,11 @@ export class TeamBuddy {
     if (this.talk) return this.endCall();
     // The 前台 reads the 待回報 first.
     const opening = this.reports.opening(this.questions.opening());
+    const open = [...[...this.busy, ...this.asking].map(([, one]) => one), ...this.starting.filter((one) => !one.stopped)].flatMap(({ thing }) => (thing ? [{ goal: thing, running: true }] : []));
+    const history = this.conversation.forCall(open, opening, false);
     const call = this.ports.call.start((event) => {
       if (this.talk === talk) this.callEvent(talk, event);
-    }, { instructions: teamFrontInstructions(DEFAULT_LANGUAGE), ...(opening !== undefined && { opening }) });
+    }, { instructions: teamFrontInstructions(DEFAULT_LANGUAGE), ...(history.length && { history }), ...(opening !== undefined && { opening }) });
     const talk: Talk = { call, transcript: new Transcript(this.ports.clock, (sentence) => this.stopWhenSaid(talk, sentence)), connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false } };
     this.talk = talk;
     this.look.render();
@@ -319,7 +324,9 @@ export class TeamBuddy {
 
   /** A thing is over. The teacher hears it now or in the next 通話. `name`: the thing. Returns what the 組長 must know. */
   private tellResult(message: Sent, name: string, end: CommandEnd): string {
-    this.reports.add(message, name || TEXT.someThing, end);
+    name ||= TEXT.someThing;
+    this.reports.add(message, name, end);
+    this.conversation.ended(name, end, this.ports.clock.now());
     message.spoke = true;
     const { talk } = this;
     if (talk?.connected) {
@@ -405,7 +412,7 @@ export class TeamBuddy {
         onMessage: (message) => void this.send(talk, message, now()),
         onReplaced: (delegation) => talk.call.say("", delegation),
       });
-      talk.connected = { messages, now };
+      talk.connected = { messages, now, at: connectedAt };
       this.look.silence();
       const connected = { transcript: talk.transcript, now, frontSpeaks: () => talk.frontSpeaks };
       this.questions.connected(talk, connected);
@@ -528,6 +535,7 @@ export class TeamBuddy {
   }
 
   private sayStopped(stopped: Stopped[], noMember = "") {
+    for (const one of stopped) if (one.thing) this.conversation.ended(one.thing, { ok: false, stopped: true, text: TEXT.stopped + howFar(one) }, this.ports.clock.now());
     const { talk } = this;
     if (!talk?.connected) return;
     const goOn = [...this.busy.map(([, one]) => one), ...this.starting.filter((one) => !one.stopped)].map(({ thing }) => thing).filter(Boolean);
@@ -546,12 +554,17 @@ export class TeamBuddy {
     const waits = this.questions.unheard ? "question" : this.reports.count ? "result" : undefined;
     this.questions.disconnected();
     this.talk = null;
-    talk.connected?.messages.close();
+    const wordsLost = talk.connected?.messages.close();
+    if (talk.connected) {
+      const { at } = talk.connected;
+      this.conversation.add(talk.transcript.dialogue(CALL_LIMITS.lines).map(({ who, text, startMs }) => ({ who, text, at: at + startMs })));
+    }
     talk.transcript.close();
     void talk.call.end();
     // What the teacher did not hear to its end waits now. Without a connected 通話, its sound came already.
     this.look.ring(talk.connected ? waits : undefined);
-    this.look.render();
+    if (wordsLost) this.look.show(TEXT.lastWordsLost);
+    else this.look.render();
   }
 
   /** What the 組長 writes in its turn goes nowhere: it speaks only with say(). */

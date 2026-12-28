@@ -306,3 +306,40 @@ test("掛斷後的權限請求：響一聲，組員在原地等；下次通話�
   await w.pass();
   assert.deepEqual(r, { result: "yes" });
 });
+
+// ---- 「剛剛那個」 ----
+
+const linesOf = ({ setup }: FakeCall) => (setup.history ?? []).map(({ who, text }) => `${who}: ${text}`);
+
+test("新的通話可以說「剛剛那個」：組長還是同一個，前台知道之前說的話、做完的、停掉的和還在做的事", async () => {
+  const w = await hungUp([...ONE_THING, ...frontSays(3200, "好。")]);
+  startMember(w, "m2", "查天氣");
+  startMember(w, "m3", "寄成績單");
+  w.buddy.memberChanged("m1", false);
+  done(w);
+  w.buddy.stopMember("m3");
+  const next = await w.callAgain([...teacherSays(500, ["把剛剛那個關掉"]), ...delegation(2500, "b")]);
+  assert.deepEqual(linesOf(next), [
+    "teacher: 幫我打開講義", "front: 好。",
+    "front: 指令紀錄：「打開講義」。結果：講義打開了。",
+    "front: 指令紀錄：「寄成績單」。停掉了：已經停下來了。還沒有做任何一步。",
+    "front: 指令紀錄：「查天氣」。還在做。",
+  ]);
+  await w.pass(5000);
+  assert.equal(w.agent.newConversationCalls, 0);
+  assert.match(w.agent.prompts[1], /^老師：把剛剛那個關掉\n【第 2 則。派工/);
+  w.buddy.click();
+  assert.equal(linesOf(await w.callAgain())[0], "teacher: 幫我打開講義");
+});
+
+test("派工的話還沒有送給組長就掛斷：不做，老師看得到；已經送出的不顯示", async () => {
+  const w = await inCall(ONE_THING);
+  await w.to(2700);
+  w.buddy.click();
+  assert.equal(w.bubble(), TEXT.lastWordsLost);
+  await w.pass(6000);
+  assert.equal(w.bubble(), null);
+  assert.deepEqual(w.agent.prompts, []);
+  const sent = await hungUp();
+  assert.equal(sent.bubble(), null);
+});
