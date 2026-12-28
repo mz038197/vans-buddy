@@ -18,7 +18,7 @@ export interface ToolGateState {
   working(): boolean;
   dictating(): boolean;
   /** One more rule: why this step must not run, or null. The gate asks it one time for each step, when its turn came. `by`: the subagent, or "". */
-  refuse?(tool: string, by: string): string | null;
+  refuse?(tool: string, by: string, input: StepInput): string | null;
   /** A step that could run is over. */
   over?(tool: string, by: string, ok: boolean): void;
 }
@@ -33,6 +33,8 @@ interface Step {
   tool: string | null;
   /** The subagent that asked, once the gate let the step run. */
   runs: { by: string } | null;
+  /** Aborts when stop() came while the step could run. */
+  readonly stop: AbortController;
   /** Claude Code waits for the answer. */
   asked: (StepRequest & { answer(blocked: string | null): void }) | null;
 }
@@ -67,6 +69,8 @@ export class ToolGate {
 
   private readonly names = new ElementNames();
   private readonly consents = new Consents();
+  /** The subagents that were stopped. They stay so. */
+  private readonly stopped = new Set<string>();
 
   /** `log` gets only the names of the tools and what the gate decided. */
   constructor(private readonly clock: Clock, private readonly state: ToolGateState, private readonly log?: (line: string) => void) {}
@@ -103,6 +107,29 @@ export class ToolGate {
   /** The work of `agent` is done, or it was stopped. */
   dropConsent(agent: string): void {
     this.consents.drop(agent);
+  }
+
+  /**
+   * `agent` was stopped: no later step of it runs, its 同意 is gone, and the 夥伴 tool that it uses now gets the cancellation.
+   * Claude Code does not tell that tool (VC-648). Returns the tools of the steps that were at work.
+   */
+  stop(agent: string): string[] {
+    this.stopped.add(agent);
+    this.dropConsent(agent);
+    const tools: string[] = [];
+    for (const step of this.steps.values()) {
+      if (step?.asked?.by === agent) this.answer(step, TEXT.stepsStopped);
+      else if (step?.state === "open" && step.runs?.by === agent && step.tool) {
+        tools.push(step.tool);
+        step.stop.abort();
+      }
+    }
+    return tools;
+  }
+
+  /** For the tool of step `id`: aborts when its subagent is stopped. */
+  stopSignal(id: string): AbortSignal | undefined {
+    return this.steps.get(id)?.stop.signal;
   }
 
   /** A step is over. `ok` false: it did not work, or it did not run at all. */
@@ -144,7 +171,7 @@ export class ToolGate {
   }
 
   private decide(step: Step, request: StepRequest): "wait" | string | null {
-    if (!this.state.working()) return TEXT.stepsStopped;
+    if (!this.state.working() || this.stopped.has(request.by)) return TEXT.stepsStopped;
     const before = step.lane.slice(0, step.lane.indexOf(step));
     if (before.some(({ state }) => state === "failed")) return TEXT.earlierStepFailed;
     // At once, also while the teacher did not answer yet.
@@ -158,7 +185,7 @@ export class ToolGate {
   /** null: the step may run. Else the reason for Claude Code. */
   private permit({ tool, by, input }: StepRequest): string | null {
     const log = (result: string) => this.log?.(`gate ${tool}: ${result}`);
-    const refused = this.state.refuse?.(tool, by) ?? null;
+    const refused = this.state.refuse?.(tool, by, input) ?? null;
     if (refused !== null) {
       log("refused");
       return refused;
@@ -187,7 +214,7 @@ export class ToolGate {
     if (known !== undefined) return known;
     const lane = this.lanes.get(by) ?? [];
     this.lanes.set(by, lane);
-    const step: Step = { id, lane, state: "open", known: false, tool: null, runs: null, asked: null };
+    const step: Step = { id, lane, state: "open", known: false, tool: null, runs: null, stop: new AbortController(), asked: null };
     lane.push(step);
     this.steps.set(id, step);
     return step;
