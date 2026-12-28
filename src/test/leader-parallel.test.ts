@@ -481,7 +481,8 @@ for (const how of ["有填組員", "沒有填組員", "新的權限請求"]) {
 }
 
 const CLOSE = "mcp__agent-desktop__desktop_close_app";
-for (const how of ["有填組員", "沒有填組員", "權限請求"]) {
+const ASKED_FOR: Record<string, string | undefined> = { 有填組員: "m1", 沒有填組員: undefined, 組員空白: "", 組員打錯: "m9" };
+for (const how of [...Object.keys(ASKED_FOR), "權限請求"]) {
   test(`登記過同意以後又問老師（${how}），老師說不要：舊的登記不算，正在等畫面的那一步也不做`, async () => {
     const w = await working(2, [...ONE_THING, ...answer(9000, "不要關")]);
     await w.does("m2", FOCUS);
@@ -493,7 +494,7 @@ for (const how of ["有填組員", "沒有填組員", "權限請求"]) {
       const request = w.buddy.permissionRequest(permission("Bash"), "m1");
       w.buddy.answerPermission(1, false);
       assert.equal(await request, "no");
-    } else assert.equal(w.buddy.say(question("要關掉嗎？", how === "有填組員" ? "m1" : undefined)), TEXT.questionAsked + TEXT.consentsGone);
+    } else assert.equal(w.buddy.say(question("要關掉嗎？", ASKED_FOR[how])), TEXT.questionAsked + TEXT.consentsGone);
     w.buddy.memberChanged("m2", false);
     await w.pass();
     assert.equal(waits.result, TEXT.needsConsent(["close"]));

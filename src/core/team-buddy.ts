@@ -889,10 +889,10 @@ export class TeamBuddy implements BuddyCore {
     return optionId;
   }
 
-  /** Forget what the teacher agreed to for this 組員. Without `member`, nobody knows whom it is about, so for all of them. Returns if a registered 同意 was there. */
+  /** Forget what the teacher agreed to for this 組員. Without a `member` that the 夥伴 knows, nobody knows whom it is about, so for all of them. Returns if a registered 同意 was there. */
   private dropAgreed(member?: string): boolean {
     let dropped = false;
-    for (const id of member === undefined ? [...this.members.keys()] : [member]) {
+    for (const id of new Set([...(this.members.has(member ?? "") ? [] : this.members.keys()), ...(member === undefined ? [] : [member])])) {
       this.grants.delete(id);
       if (this.toolGate.dropConsent(id)) dropped = true;
     }
