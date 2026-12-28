@@ -51,6 +51,8 @@ export interface FakeStep {
   response?: string;
   /** "fails": it runs and gives an error. "refused": the permission is refused after the gate. "invalid": Claude Code refuses it before any hook. "lost": only ACP shows it. */
   how?: "fails" | "refused" | "invalid" | "lost";
+  /** A 權限開關 for it is off: it asks for the permission after the gate, and runs only when it is allowed. A number: Claude Code takes the request back after so many ms. */
+  permission?: true | number;
   /** How long the tool runs. */
   ms?: number;
   /** It starts together with the one before it, as the read-only tools do. */
@@ -98,7 +100,7 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
     }
     return false;
   };
-  const run = async ({ id, tool, input = {}, response = "ok", how, ms = 0, inside, member: starts }: FakeStep & { id: string }) => {
+  const run = async ({ id, tool, input = {}, response = "ok", how, permission, ms = 0, inside, member: starts }: FakeStep & { id: string }) => {
     const step = { tool_use_id: id, tool_name: tool, tool_input: input };
     if (how === "lost") return;
     // The adapter does not send the call that starts a 組員, only one that failed.
@@ -106,6 +108,10 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
       if (!(subagents && starts && status === "completed")) update(updates, { sessionUpdate: "tool_call_update", toolCallId: id, status });
     };
     if (how === "invalid" || (await hook("PreToolUse", step)) || how === "refused") return over("failed");
+    if (permission && !(await allowed(updates, id, tool, permission))) {
+      told("no permission");
+      return over("failed");
+    }
     if (logFile) appendFileSync(logFile, JSON.stringify({ ran: tool }) + "\n");
     if (inside && starts) {
       const work = background(sessionId, inside, id, starts);
@@ -113,7 +119,7 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
     } else if (inside) await runBatches(sessionId, inside, id);
     await new Promise((resolve) => setTimeout(resolve, ms));
     let failed = how === "fails";
-    const own = /^mcp__vans__(ask_teacher|register_consent|say)$/.exec(tool)?.[1];
+    const own = /^mcp__vans__(ask_teacher|register_consent|say|answer_permission)$/.exec(tool)?.[1];
     if (own && vans.has(sessionId)) {
       const answer = await callVans(sessionId, own, step.tool_input);
       told((response = answer.text));
@@ -138,6 +144,27 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
   }
 }
 
+/** Ask the client for the permission of one tool call. */
+async function allowed(sessionId: string, toolCallId: string, tool: string, permission: true | number): Promise<boolean> {
+  const requestId = nextOwnId;
+  const answer = ask("session/request_permission", {
+    sessionId,
+    toolCall: { toolCallId, title: tool, _meta: { claudeCode: { toolName: tool } } },
+    options: [
+      { optionId: "reject", name: "No", kind: "reject_once" },
+      { optionId: "allow-once", name: "Yes", kind: "allow_once" },
+    ],
+  }) as Promise<{ outcome: { optionId?: string } }>;
+  if (permission === true) return (await answer).outcome.optionId === "allow-once";
+  await new Promise((resolve) => setTimeout(resolve, permission));
+  send({ method: "$/cancel_request", params: { requestId } });
+  return false;
+}
+
+/** The 組長 does one turn at a time: a prompt, or the end of a 組員. */
+let leadTurns: Promise<void> = Promise.resolve();
+const leadTurn = (turn: () => Promise<void>): Promise<void> => (leadTurns = leadTurns.then(turn));
+
 /** A background 組員 works. Its end starts the next turn of the 組長, which has no prompt. */
 async function background(sessionId: string, batches: FakeStep[][], call: string, member: string) {
   const state = (now: object) => subagents && update(sessionId, { sessionUpdate: "subagent_update", sessionId: member, state: now });
@@ -145,7 +172,7 @@ async function background(sessionId: string, batches: FakeStep[][], call: string
   await runBatches(sessionId, batches, call, member);
   state({ state: "idle", stopReason: "end_turn" });
   const next = lead?.ends?.shift();
-  if (next) await runBatches(sessionId, next);
+  if (next) await (subagents ? leadTurn(() => runBatches(sessionId, next)) : runBatches(sessionId, next));
 }
 
 /** Call a tool of the 夥伴 MCP, over its real HTTP. */
@@ -195,7 +222,8 @@ async function handle(msg: { id?: number; method: string; params: any }) {
       if (!past) return send({ id, error: { code: -32602, message: "unknown session" } });
       const text: string = params.prompt.map((b: { text?: string }) => b.text ?? "").join("");
       if (lead) {
-        await runBatches(sid, lead.prompts.shift() ?? []);
+        const batches = lead.prompts.shift() ?? [];
+        await leadTurn(() => runBatches(sid, batches));
         if (logFile) appendFileSync(logFile, JSON.stringify({ promptOver: true }) + "\n");
         return send({ id, result: { stopReason: "end_turn" } });
       }

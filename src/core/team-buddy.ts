@@ -1,24 +1,34 @@
 // The 夥伴核心 with a 組長 and its 組員 (ADR 0012). It stands beside CallBuddy, and no setting starts it yet.
 // VC-652 has the way of one thing: the teacher says it, the 組長 gives it to one 組員, and the teacher hears the result.
-// Questions, 「停」, 掛斷 and the other things of CallBuddy come with VC-653 to VC-657.
+// VC-653 adds the questions of the 組長. 「停」, 掛斷 and the other things of CallBuddy come with VC-654 to VC-657.
 import { reasonOf } from "./call-commands";
 import { forFront, teamFrontInstructions } from "./front";
 import { DEFAULT_LANGUAGE } from "./language";
+import type { PermissionAsk } from "./permissions";
 import type { Call, CallBuddyPorts, CallEvent } from "./ports";
 import { isTeacher, TeamMessages, type TeamMessage } from "./team-messages";
+import { TeamQuestions } from "./team-questions";
 import { TEXT } from "./text";
 import { ToolGate } from "./tool-gate";
-import { isShortAnswer, Transcript } from "./transcript";
+import { isShortAnswer, Transcript, type Line } from "./transcript";
 
 export type TeamPorts = Pick<CallBuddyPorts, "clock" | "call" | "agent" | "log">;
 export const SAY_KINDS = ["start", "question", "done", "other"] as const;
-/** One sentence of the 組長 for the teacher. `about`: the number of the message in which the teacher asked for this thing. */
-export interface LeadSays { text: string; about: number; kind: (typeof SAY_KINDS)[number] }
+/**
+ * One sentence of the 組長 for the teacher. `about`: the number of the message in which the teacher asked for this thing.
+ * `thing`: a short name for it. A question must have it, because one message can have two things.
+ * `read`: the number of the newest message that the 組長 read. For a question.
+ */
+export interface LeadSays { text: string; about: number; kind: (typeof SAY_KINDS)[number]; thing?: string; read?: number }
 
+const ANSWER_PERMISSION = "mcp__vans__answer_permission";
 /** The only tools of the 組長: it does not work on the computer itself. */
-const LEAD_TOOLS = new Set(["Agent", "SendMessage", "TaskStop", "ToolSearch", "mcp__vans__say", "mcp__vans__register_consent"]);
+const LEAD_TOOLS = new Set(["Agent", "SendMessage", "TaskStop", "ToolSearch", "mcp__vans__say", "mcp__vans__register_consent", ANSWER_PERMISSION]);
 const START_MEMBER = "Agent";
 const SAY = "mcp__vans__say";
+
+/** So many times in a row, a question about one matter waits because the teacher said something new. */
+const MAX_HOLDS = 2;
 
 /** One 通話. */
 interface Talk {
@@ -35,6 +45,8 @@ interface Sent {
   readonly delegation?: string;
   /** When the teacher said its last sentence, in `talk`. */
   readonly teacherMs: number;
+  /** The number of the message that started this matter. The late rest of a sentence belongs to the matter of the message before it. */
+  readonly matter: number;
   /** The 組長 said something about it. */
   spoke: boolean;
   started: boolean;
@@ -50,10 +62,16 @@ export class TeamBuddy {
   private readonly working = new Set<string>();
   /** The 組長 starts a 組員, and nothing told of that 組員 yet. */
   private starting = false;
+  private readonly questions: TeamQuestions<Talk>;
+  /** How many times in a row a question waited, by its matter. */
+  private readonly holds = new Map<number, number>();
   private ready: Promise<void> = Promise.resolve();
   readonly toolGate: ToolGate;
 
   constructor(private readonly ports: TeamPorts) {
+    this.questions = new TeamQuestions(ports.clock, (text) => {
+      this.prompt(text).catch((err) => ports.log?.(`the 組長 did not get a notice: ${reasonOf(err)}`));
+    });
     // The 組員 work on after the turn of the 組長, so the gate never hears of the end of a turn here.
     this.toolGate = new ToolGate(ports.clock, {
       working: () => true,
@@ -61,6 +79,8 @@ export class TeamBuddy {
       refuse: (tool, by) => this.refuse(tool, by),
       over: (tool, by, ok) => {
         if (tool === START_MEMBER && by === "" && !ok) this.starting = false;
+        // It gave the answer to a 組員, or it registered the 同意.
+        if ((tool === "SendMessage" || tool === "mcp__vans__register_consent") && by === "" && ok) this.questions.goesOn();
       },
     }, ports.log);
   }
@@ -92,9 +112,13 @@ export class TeamBuddy {
   }
 
   /** The 組長 speaks to the teacher. Only these words go to the 前台. Returns what the 組長 must know. */
-  say({ text, about, kind }: LeadSays): string {
+  say({ text, about, kind, thing, read }: LeadSays): string {
     const message = this.sent[about - 1];
     if (!message) return TEXT.noSuchMessage(about, this.sent.length);
+    if (kind !== "question") {
+      this.questions.goesOn(about);
+      this.holds.delete(message.matter);
+    }
     if (kind === "start" && message.started) return TEXT.startSaidBefore;
     const { talk } = this;
     if (!talk?.connected) return TEXT.callIsOver;
@@ -104,12 +128,38 @@ export class TeamBuddy {
       message.frontAnswered = true;
       return TEXT.frontAnswered(own);
     }
+    const now = talk.connected.now();
+    if (kind === "question") {
+      if (!thing) return TEXT.questionNeedsThing;
+      const wait = this.questions.refuse(talk, about);
+      if (wait !== null) return wait;
+      const newest = this.sent.length;
+      const unread = talk.connected.messages.waiting ? TEXT.questionHeld : read !== newest ? TEXT.questionUnread(newest) : null;
+      const holds = this.holds.get(message.matter) ?? 0;
+      if (unread !== null && holds < MAX_HOLDS) {
+        this.holds.set(message.matter, holds + 1);
+        return unread;
+      }
+      this.holds.clear();
+      this.questions.asked(talk, about, text, now);
+    }
     message.spoke = true;
     if (kind === "start") message.started = true;
-    talk.saidAt.push(talk.connected.now());
-    const words = { start: forFront.narration, question: forFront.question, done: forFront.result, other: (other: string) => other }[kind](text);
+    talk.saidAt.push(now);
+    const ask = (question: string) => forFront.question(thing ? TEXT.questionAbout(thing, question) : question);
+    const words = { start: forFront.narration, question: ask, done: forFront.result, other: (other: string) => other }[kind](text);
     talk.call.say(words, talk === message.talk ? message.delegation : undefined);
-    return TEXT.saidIt;
+    return kind === "question" ? TEXT.questionAsked : TEXT.saidIt;
+  }
+
+  /** A 權限開關 is off, and a 組員 needs it. The 組長 asks the teacher. `member`: its agentId. Resolves with the optionId of the answer. */
+  permissionRequest(ask: PermissionAsk, member: string): Promise<string | null> {
+    return this.questions.permission(ask, member);
+  }
+
+  /** The 組長 read the answer of the teacher to permission request number `request`. Returns what the 組長 must know. */
+  answerPermission(request: number, agree: boolean): string {
+    return this.questions.answerPermission(request, agree);
   }
 
   private callEvent(talk: Talk, event: CallEvent) {
@@ -141,14 +191,20 @@ export class TeamBuddy {
   private async send(talk: Talk, { reason, lines, delegation }: TeamMessage, nowMs: number) {
     const teacher = lines.filter(isTeacher).at(-1);
     // Without new words, the 派工 is about the sentence before it.
-    const teacherMs = teacher?.startMs ?? this.sent.filter((m) => m.talk === talk).at(-1)?.teacherMs ?? nowMs;
-    const message: Sent = { talk, delegation, teacherMs, spoke: false, started: false, frontAnswered: false };
+    const before = this.sent.filter((m) => m.talk === talk).at(-1);
+    const teacherMs = teacher?.startMs ?? before?.teacherMs ?? nowMs;
+    // The order of the lines does not show it: a line stands where it starts.
+    const askedMs = this.questions.askedMs(talk);
+    const front = askedMs === null ? [] : talk.transcript.front(askedMs);
+    const early = (line: Line) => front.some((f) => f.startMs <= line.startMs && line.startMs < f.endMs);
+    if (teacher) this.questions.told(talk, teacher.startMs);
+    const matter = reason === "rest" && before ? before.matter : this.sent.length + 1;
+    const message: Sent = { talk, delegation, teacherMs, matter, spoke: false, started: false, frontAnswered: false };
     const about = TEXT.messageAbout(this.sent.push(message), reason, teacher !== undefined);
-    const text = [...lines.map((line) => `${isTeacher(line) ? "老師" : "前台"}：${line.text}`), about].join("\n");
+    const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), about].join("\n");
     let answer = "";
     try {
-      await this.ready;
-      await this.ports.agent.prompt(text, { onStep: () => {}, onNarration: () => {} }, DEFAULT_LANGUAGE);
+      await this.prompt(text);
     } catch (err) {
       answer = forFront.failure(reasonOf(err));
     }
@@ -158,9 +214,14 @@ export class TeamBuddy {
     talk.call.say(answer, delegation);
   }
 
+  private async prompt(text: string) {
+    await this.ready;
+    await this.ports.agent.prompt(text, { onStep: () => {}, onNarration: () => {} }, DEFAULT_LANGUAGE);
+  }
+
   /** The rules for the steps of the 組長 and of the 組員 that the gate alone does not know. */
   private refuse(tool: string, by: string): string | null {
-    if (by !== "") return tool === SAY ? TEXT.memberCannotSpeak : null;
+    if (by !== "") return tool === SAY ? TEXT.memberCannotSpeak : tool === ANSWER_PERMISSION ? TEXT.memberCannotPermit : null;
     if (!LEAD_TOOLS.has(tool)) return TEXT.onlyMembersWork;
     if (tool !== START_MEMBER) return null;
     if (this.starting || this.working.size) return TEXT.oneMemberOnly;

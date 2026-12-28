@@ -80,9 +80,26 @@ export function sayTool(buddy: () => { say(words: LeadSays): string }): BuddyToo
     inputSchema: {
       text: z.string().trim().min(1).describe("One short sentence, for example 「正在打開講義」"),
       about: z.number().int().describe("The number N of the message (第 N 則) in which the teacher asked for this thing"),
+      thing: z.string().trim().optional().describe("Only for a question, and a question must have it: a short name for the thing that it is about, for example 「寄成績單」. The teacher hears it before the question"),
+      read: z.number().int().optional().describe("Only for a question, and a question must have it: the number N of the newest message (第 N 則) that you read. A 夥伴通知 has no number and does not count"),
       kind: z.enum(SAY_KINDS).describe("start = the work starts, question = ask the teacher, done = the work is done or cannot be done, other = anything else"),
     },
     run: (words) => buddy().say(words),
+  });
+}
+
+/** For the 組長 only: its answer to a permission request of a 組員, after it asked the teacher (ADR 0012). `buddy`: the 夥伴核心, a TeamBuddy. */
+export function answerPermissionTool(buddy: () => { answerPermission(request: number, agree: boolean): string }): BuddyTool {
+  return defineTool({
+    name: "answer_permission",
+    description:
+      "Only for the 組長: answer a permission request (權限請求 N) of a 組員. First ask the teacher with say (kind=question) and read the answer. " +
+      "agree=true only when that answer clearly agrees. It allows this one step.",
+    inputSchema: {
+      request: z.number().int().describe("The number N of the 權限請求"),
+      agree: z.boolean().describe("true = the teacher agreed, false = the teacher did not agree"),
+    },
+    run: ({ request, agree }) => buddy().answerPermission(request, agree),
   });
 }
 
