@@ -480,6 +480,121 @@ for (const how of ["有填組員", "沒有填組員", "新的權限請求"]) {
   });
 }
 
+/** m1 asks for a permission. `asked` is true when the 組長 must ask the teacher for it. */
+async function request(w: Team, tool: string) {
+  const prompts = w.agent.prompts.length;
+  const one = { result: undefined as string | null | undefined, asked: false };
+  void w.buddy.permissionRequest(permission(tool), "m1").then((result) => (one.result = result));
+  await w.pass();
+  one.asked = w.agent.prompts.length > prompts;
+  return one;
+}
+
+/** The teacher agreed to a click of m1. Then m1 wants to focus the window, and the teacher says `words` to that question. */
+async function focusAfterAgreed(words: string, { count = 1, named = "m1" as string | null, before = async (_: Team) => {} } = {}) {
+  const w = await working(count, [...ONE_THING, ...answer(9000, "可以"), ...answer(16_000, words), ...answer(23_000, "不要按")]);
+  const click = w.step("m1", CLICK);
+  await w.pass();
+  const first = await request(w, CLICK);
+  w.buddy.say(question("要按下去嗎？", "m1"));
+  await w.to(13_000);
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionLater("m1"));
+  await w.pass();
+  assert.equal(first.result, "no");
+  await click.end(false);
+  await w.step("", "SendMessage", { to: "m1" }).end();
+  const focus = w.step("m1", FOCUS);
+  await w.pass();
+  assert.equal(focus.result, null);
+  const second = await request(w, FOCUS);
+  assert.equal(second.asked, true);
+  assert.equal(w.buddy.say(question("要切換視窗嗎？", named ?? undefined, 2)), TEXT.questionAsked);
+  await before(w);
+  await w.to(20_000);
+  return { ...w, focus, second };
+}
+
+/** m1 tries the click before it reads, reads the window, and clicks. Returns if the teacher is asked for the click. */
+async function readAndClick(w: Team) {
+  const early = w.step("m1", CLICK);
+  await w.pass();
+  assert.equal(early.result, TEXT.readFirst);
+  await early.end();
+  const read = w.step("m1", SNAPSHOT);
+  assert.deepEqual(await request(w, SNAPSHOT), { result: "yes", asked: false });
+  await read.end();
+  const click = w.step("m1", CLICK);
+  await w.pass();
+  assert.equal(click.result, null);
+  const { asked, result } = await request(w, CLICK);
+  assert.equal(result, asked ? undefined : "yes");
+  await click.end(!asked);
+  return asked;
+}
+
+test("老師同意點擊以後，組員先切換視窗，那一步另外問過老師：點擊不再問一次，也只做一次；第二次點擊要重新問", async () => {
+  const w = await focusAfterAgreed("可以");
+  assert.equal(w.buddy.answerPermission(2, true), TEXT.permissionAnswered(true));
+  await w.pass();
+  assert.equal(w.second.result, "yes");
+  await w.focus.end();
+  assert.equal(await readAndClick(w), false);
+  assert.equal((await request(w, CLICK)).asked, true);
+});
+
+test("切換視窗也要再做一次時（畫面有人在用），兩個同意都還在，各用一次", async () => {
+  const w = await focusAfterAgreed("可以", { count: 2, before: (w) => w.does("m2", FOCUS) });
+  assert.equal(w.buddy.answerPermission(2, true), TEXT.permissionLater("m1"));
+  await w.pass();
+  assert.equal(w.second.result, "no");
+  await w.focus.end(false);
+  await w.step("", "SendMessage", { to: "m1" }).end();
+  w.buddy.memberChanged("m2", false);
+  await w.does("m1", FOCUS);
+  assert.deepEqual(await request(w, FOCUS), { result: "yes", asked: false });
+  assert.equal(await readAndClick(w), false);
+  assert.equal((await request(w, FOCUS)).asked, true);
+  assert.equal((await request(w, CLICK)).asked, true);
+});
+
+test("老師不要切換視窗，或沒有回答：不切換，點擊的同意也沒有了，因為「不要」可能是說整件事", async () => {
+  for (const words of ["不要", ""]) {
+    const w = await focusAfterAgreed(words || "嗯");
+    if (words) w.buddy.answerPermission(2, false);
+    else await w.pass(TEN_MINUTES);
+    await w.pass();
+    assert.equal(w.second.result, "no");
+    await w.focus.end(false);
+    assert.equal((await request(w, CLICK)).asked, true, words);
+  }
+});
+
+test("切換視窗的問題沒有填組員，或問過以後又問一個問題：不確定問的是哪一步，點擊的同意就沒有了", async () => {
+  for (const named of ["m1", null]) {
+    const w = await focusAfterAgreed("可以", { named });
+    if (named) {
+      assert.equal(w.buddy.say(question("內容變了，還要按嗎？", "m1", 3)), TEXT.questionAsked);
+      await w.to(27_000);
+    }
+    w.buddy.answerPermission(2, true);
+    await w.pass();
+    assert.equal(w.second.result, "yes");
+    await w.focus.end();
+    assert.equal((await request(w, CLICK)).asked, true, String(named));
+  }
+});
+
+test("切換視窗以後內容變了，組長又問一次，老師說不要：點擊的同意沒有了", async () => {
+  const w = await focusAfterAgreed("可以");
+  w.buddy.answerPermission(2, true);
+  await w.pass();
+  await w.focus.end();
+  assert.equal(w.buddy.say(question("內容變了，還要按嗎？", "m1", 3)), TEXT.questionAsked);
+  await w.to(27_000);
+  await w.call("m1");
+  assert.equal((await request(w, CLICK)).asked, true);
+});
+
 const CLOSE = "mcp__agent-desktop__desktop_close_app";
 for (const how of ["有填組員", "沒有填組員", "權限請求"]) {
   test(`登記過同意以後又問老師（${how}），老師說不要：舊的登記不算，正在等畫面的那一步也不做`, async () => {
