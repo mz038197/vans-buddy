@@ -134,15 +134,19 @@ export class Transcript {
 
   /**
    * What both sides said, only from the pieces that arrived after piece number `piece` and started at `fromMs` or later,
-   * oldest first. The echo is not in it.
+   * oldest first. The echo is not in it. `own`: sentences that the 夥伴 does itself. Late words can join one of them at its start,
+   * and then only the late words are in it.
    */
-  linesAfter(piece: number, fromMs: number): Line[] {
+  linesAfter(piece: number, fromMs: number, own: readonly TeacherSentence[] = []): Line[] {
     const out: Line[] = [];
     for (const who of ["teacher", "front"] as const) {
       const list = this.pieces[who].filter((p) => p.order > piece && p.startMs >= fromMs);
       for (let i = 0; i < list.length; ) {
-        const words = sentenceAround(list, list[i]);
-        i += words.length;
+        const all = sentenceAround(list, list[i]);
+        i += all.length;
+        // With words after it, it is another sentence.
+        const done = who === "teacher" && own.find((one) => all[0].startMs < one.startMs && endOf(all) <= one.endMs);
+        const words = done ? all.filter((p) => p.startMs < done.startMs) : all;
         const text = who === "teacher" ? this.sentence(words).text : textOf(words);
         if (text) out.push({ who, text, startMs: words[0].startMs, endMs: endOf(words) });
       }

@@ -550,6 +550,61 @@ test("同一句話的第二個派工以後換頁：組長不會收到沒有新�
   assert.deepEqual([w.f.slides.turns, w.agent.prompts.length], [["next"], 1]);
 });
 
+// The words before 「下一頁」 come after the page is turned. The break between the two is short, so they are one sentence then.
+
+/** The teacher says `text`, and 300 ms later 「下一頁」. The page is turned before `text` comes at 3500. */
+const lateBefore = (text: string) => [...teacherSays(1700 - text.length * 150, [text], { lateMs: 1800, blanks: false }), ...page(2000, "下一頁", "page", 100)];
+
+test("講課的字在換頁以後才到，黏到「下一頁」：只換一頁，組長只收到講課那句", async () => {
+  // The 前台 answers, or gives one more 派工.
+  for (const next of [frontSays(3800, "好。"), delegation(3800, "again")]) {
+    const w = await inCall([...lateBefore("三角形有三個邊"), ...next]);
+    await w.to(3400);
+    assert.deepEqual([w.f.slides.turns, w.agent.prompts], [["next"], []]);
+    await w.to(12_000);
+    assert.deepEqual([w.f.slides.turns, toLeader(w)], [["next"], ["三角形有三個邊"]]);
+  }
+});
+
+test("「不要寄了」在換頁以後才到，黏到「下一頁」：組長收到「不要寄了」一次，沒有「下一頁」", async () => {
+  const w = await inCall([...lateBefore("不要寄了"), ...frontSays(3800, "好。")]);
+  await w.to(12_000);
+  assert.deepEqual([w.f.slides.turns, toLeader(w)], [["next"], ["不要寄了"]]);
+});
+
+test("沒有在放映，而且又派工一次，講課的字才到：「下一頁」只送給組長一次", async () => {
+  const w = await inCall([...lateBefore("三角形有三個邊"), ...delegation(3000, "again")]);
+  w.f.slides.answer = async () => false;
+  await w.to(12_000);
+  assert.deepEqual([w.f.slides.turns, toLeader(w)], [["next"], ["下一頁", "三角形有三個邊"]]);
+});
+
+test("換頁以後，「下一頁」後面才到「的標題改成紅色」：是另一個指令，整句送給組長", async () => {
+  const w = await inCall([
+    ...teacherSays(2000, ["下一頁"], { lateMs: 100, blanks: false }),
+    ...delegation(2700, "page"),
+    ...teacherSays(2450, ["的標題改成紅色"], { lateMs: 300, blanks: false }),
+    ...delegation(3900, "again"),
+  ]);
+  await w.to(12_000);
+  assert.deepEqual([w.f.slides.turns, toLeader(w)], [["next"], ["下一頁的標題改成紅色"]]);
+});
+
+test("有派工時，「掛斷」前面的字比「掛斷」晚到，但通話還沒結束：照樣送給組長一次", async () => {
+  const script = (hangUpMs: number, lateMs: number) => [
+    ...teacherSays(500, ["不要寄給小明"], { lateMs, blanks: false }),
+    ...delegation(1500, "no"),
+    ...teacherSays(hangUpMs, ["掛斷"], { lateMs: 100, blanks: false }),
+  ];
+  const apart = await inCall(script(2200, 1600));
+  await apart.to(12_000);
+  assert.deepEqual([apart.calls.started[0].endCalls, toLeader(apart)], [1, ["不要寄給小明"]]);
+  // With a short break, the two are one sentence, and that is not 「掛斷」.
+  const together = await inCall(script(1700, 1200));
+  await together.to(12_000);
+  assert.deepEqual(toLeader(together), ["不要寄給小明掛斷"]);
+});
+
 // ---- 指令紀錄 ----
 
 /** The records without their times, oldest first. */

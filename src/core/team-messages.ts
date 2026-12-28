@@ -146,7 +146,7 @@ export class TeamMessages {
   }
 
   private unsent(): Line[] {
-    const lines = this.transcript.linesAfter(this.sentPieces, Math.max(this.now() - WINDOW_MS, this.dropBeforeMs));
+    const lines = this.transcript.linesAfter(this.sentPieces, Math.max(this.now() - WINDOW_MS, this.dropBeforeMs), this.leftOut);
     // With more words, it is another sentence.
     return lines.filter((line) => !isTeacher(line) || !this.leftOut.some((one) => one.startMs === line.startMs && line.endMs <= one.endMs));
   }
