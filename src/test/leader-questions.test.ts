@@ -68,6 +68,30 @@ test("後半句晚到時，問題先不念，組長看完再決定；連續最�
   assert.deepEqual(answers, [TEXT.questionHeld, TEXT.questionHeld, TEXT.questionAsked]);
 });
 
+test("擋 2 次的次數只算同一件事：擋過以後沒有問，之後別件事的後半句晚到時，問題照樣先不念", async () => {
+  const w = await inCall([
+    ...teacherSays(500, ["幫我把燈箱"]), ...delegation(2600), ...teacherSays(1800, ["關掉"], { lateMs: 2500 }),
+    ...teacherSays(20_500, ["幫我把講義"]), ...delegation(22_600), ...teacherSays(21_800, ["印出來"], { lateMs: 2500 }),
+  ]);
+  await w.to(4800);
+  for (let i = 0; i < 2; i++) assert.equal(w.buddy.say(question("燈箱要怎麼樣？")), TEXT.questionHeld);
+  await w.to(24_800);
+  assert.equal(w.agent.prompts.length, 3);
+  for (let i = 0; i < 2; i++) assert.equal(w.buddy.say(question("講義要怎麼樣？", 3)), TEXT.questionHeld);
+  // The late rest is the same matter, so its number does not start the count again.
+  await w.to(26_000);
+  assert.equal(w.agent.prompts.length, 4);
+  assert.equal(w.buddy.say(question("要印幾份？", 4, 3)), TEXT.questionAsked);
+});
+
+test("擋過以後組長先做了那件事：之後的問題重新算", async () => {
+  const w = await inCall([...MAIL, ...answer(6000, "寄給全班")]);
+  await w.to(10_000);
+  for (let i = 0; i < 2; i++) w.buddy.say(question("要寄給 30 位家長嗎？"));
+  w.buddy.say({ kind: "start", text: "正在找成績單", about: 1 });
+  assert.equal(w.buddy.say(question("要寄給 30 位家長嗎？")), TEXT.questionUnread(2));
+});
+
 test("新的話已經送出、組長還在忙前一則時，問題也先不念", async () => {
   const w = await inCall([...MAIL, ...answer(6000, "不對，先不要寄")]);
   w.agent.prompt = () => new Promise(() => {});

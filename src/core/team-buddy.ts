@@ -27,7 +27,7 @@ const LEAD_TOOLS = new Set(["Agent", "SendMessage", "TaskStop", "ToolSearch", "m
 const START_MEMBER = "Agent";
 const SAY = "mcp__vans__say";
 
-/** So many times in a row, a question waits because the teacher said something new. */
+/** So many times in a row, a question about one matter waits because the teacher said something new. */
 const MAX_HOLDS = 2;
 
 /** One 通話. */
@@ -45,6 +45,8 @@ interface Sent {
   readonly delegation?: string;
   /** When the teacher said its last sentence, in `talk`. */
   readonly teacherMs: number;
+  /** The number of the message that started this matter. The late rest of a sentence belongs to the matter of the message before it. */
+  readonly matter: number;
   /** The 組長 said something about it. */
   spoke: boolean;
   started: boolean;
@@ -61,7 +63,8 @@ export class TeamBuddy {
   /** The 組長 starts a 組員, and nothing told of that 組員 yet. */
   private starting = false;
   private readonly questions: TeamQuestions<Talk>;
-  private holds = 0;
+  /** How many times in a row a question waited, by its matter. */
+  private readonly holds = new Map<number, number>();
   private ready: Promise<void> = Promise.resolve();
   readonly toolGate: ToolGate;
 
@@ -112,7 +115,10 @@ export class TeamBuddy {
   say({ text, about, kind, thing, read }: LeadSays): string {
     const message = this.sent[about - 1];
     if (!message) return TEXT.noSuchMessage(about, this.sent.length);
-    if (kind !== "question") this.questions.goesOn(about);
+    if (kind !== "question") {
+      this.questions.goesOn(about);
+      this.holds.delete(message.matter);
+    }
     if (kind === "start" && message.started) return TEXT.startSaidBefore;
     const { talk } = this;
     if (!talk?.connected) return TEXT.callIsOver;
@@ -129,11 +135,12 @@ export class TeamBuddy {
       if (wait !== null) return wait;
       const newest = this.sent.length;
       const unread = talk.connected.messages.waiting ? TEXT.questionHeld : read !== newest ? TEXT.questionUnread(newest) : null;
-      if (unread !== null && this.holds < MAX_HOLDS) {
-        this.holds++;
+      const holds = this.holds.get(message.matter) ?? 0;
+      if (unread !== null && holds < MAX_HOLDS) {
+        this.holds.set(message.matter, holds + 1);
         return unread;
       }
-      this.holds = 0;
+      this.holds.clear();
       this.questions.asked(talk, about, text, now);
     }
     message.spoke = true;
@@ -191,7 +198,8 @@ export class TeamBuddy {
     const front = askedMs === null ? [] : talk.transcript.front(askedMs);
     const early = (line: Line) => front.some((f) => f.startMs <= line.startMs && line.startMs < f.endMs);
     if (teacher) this.questions.told(talk, teacher.startMs);
-    const message: Sent = { talk, delegation, teacherMs, spoke: false, started: false, frontAnswered: false };
+    const matter = reason === "rest" && before ? before.matter : this.sent.length + 1;
+    const message: Sent = { talk, delegation, teacherMs, matter, spoke: false, started: false, frontAnswered: false };
     const about = TEXT.messageAbout(this.sent.push(message), reason, teacher !== undefined);
     const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), about].join("\n");
     let answer = "";
