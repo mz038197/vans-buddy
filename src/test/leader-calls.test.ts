@@ -700,9 +700,9 @@ function failsLater({ agent }: Words) {
   return () => fail();
 }
 /** The 組長 wants to register the 同意 of m1. Returns why it cannot. */
-async function registers(w: Words, id: string) {
-  const { answer } = await wants(w, id, "", "mcp__vans__register_consent", { member: "m1", actions: ["delete"] });
-  if (answer === null) w.buddy.toolGate.registerConsent("m1", ["delete"]);
+async function registers(w: Words, id: string, action: "delete" | "send" = "delete") {
+  const { answer } = await wants(w, id, "", "mcp__vans__register_consent", { member: "m1", actions: [action] });
+  if (answer === null) w.buddy.toolGate.registerConsent("m1", [action]);
   w.buddy.toolGate.ended(id, true);
   w.buddy.toolGate.batchOver([id]);
   return answer;
@@ -1364,6 +1364,91 @@ test("真的連線：開新對話停掉所有組員，正在用的工具中斷�
 test("組長的說明：掛斷以後照樣說結果和問題，不重說；新的通話是同一個對話；開新對話由夥伴做", () => {
   for (const part of ["照樣用 say 說結果（done）和問題（question）", "下次通話開始時先念。不用重說", "下一次通話還是同一個對話", "沒有回答以前，不要做那一步", "老師要「開新對話」時，由夥伴自己做"])
     assert.ok(LEAD_RULES.includes(part), part);
+});
+
+// ---- 老師的回答被當成回音 ----
+
+/** The teacher answers the 前台 so soon, and with its words, that the echo rule leaves the answer out. The 組長 gets message 2 at 10_500. */
+const NO_AS_ECHO = [...frontSays(5000, "要不要寄給小明？"), ...teacherSays(6700, ["不要寄給小明"]), ...delegation(8500, "echo")];
+/** Can m1 send the mail? */
+async function sends(w: Words, id: string) {
+  const { answer } = await wants(w, id, "m1", "mcp__gmail__send_message", {});
+  w.buddy.toolGate.ended(id, true);
+  w.buddy.toolGate.batchOver([id], "m1");
+  return answer;
+}
+const MAIL_THING = "寄成績單";
+const NO_WORDS = /^【第 2 則。派工：前台認為現在有事要做，但是老師沒有新的字】$/;
+/** The 組長 started m1, and the teacher had agreed to the mail. */
+async function agreedMail(script: Parameters<typeof inCall>[0]) {
+  const w = await inCall([...ONE_THING, ...script]);
+  await w.to(4000);
+  startMember(w, "m1", MAIL_THING);
+  assert.equal(await registers(w, "r1", "send"), null);
+  assert.equal(await sends(w, "s1"), null);
+  return w;
+}
+
+test("「不要」被當成回音而有派工：同意過的信不會寄出去，組長知道要再問；老師再說「可以」以後照樣能寄", async () => {
+  const w = await agreedMail([...NO_AS_ECHO, ...answer(14_000, "可以寄")]);
+  await w.to(11_000);
+  assert.deepEqual(w.agent.prompts.slice(1), [`前台：要不要寄給小明？\n${TEXT.messageAbout(2, "dispatch", false, true)}`]);
+  assert.equal(await sends(w, "s2"), TEXT.needsConsent(["send"]));
+  assert.equal(await registers(w, "r2", "send"), TEXT.cannotRegister(TEXT.maybeEcho));
+  await w.to(18_000);
+  // The 組長 knows it from message 2, so there is no second notice before the new words.
+  assert.equal(w.agent.prompts.length, 3);
+  assert.match(w.agent.prompts[2], /^老師：可以寄\n/);
+  assert.equal(await registers(w, "r3", "send"), null);
+  assert.equal(await sends(w, "s3"), null);
+});
+
+test("組長問的問題，回答被當成回音：組長可以再問同一題，別的問題還是要等；沒有回音時不能重問", async () => {
+  const ask = (w: Words, about = 1, thing = MAIL_THING) => w.buddy.say({ kind: "question", text: "要不要寄給小明？", about, thing, read: w.agent.prompts.length });
+  const waits = TEXT.questionWaits("要不要寄給小明？", 1);
+  for (const echo of [true, false]) {
+    const w = await inCall([...ONE_THING, ...(echo ? NO_AS_ECHO : delegation(8500, "echo")), ...answer(14_000, "可以寄")]);
+    await w.to(4500);
+    assert.equal(ask(w), TEXT.questionAsked);
+    assert.equal(ask(w), waits);
+    await w.to(11_000);
+    assert.equal(ask(w, 2, "查天氣"), waits);
+    assert.equal(ask(w), echo ? TEXT.questionAsked : waits);
+    // Only one time for each echo.
+    assert.equal(ask(w), waits);
+    await w.to(18_000);
+    assert.match(w.agent.prompts[2], /^老師：可以寄\n/);
+  }
+});
+
+test("組長沒有讀到「可能是回音」那一則：同意照樣不算，Claude Code 好了以後組長會知道", async () => {
+  const w = await agreedMail(NO_AS_ECHO);
+  const fail = failsLater(w);
+  await w.to(11_000);
+  assert.equal(await sends(w, "s2"), TEXT.needsConsent(["send"]));
+  fail();
+  await w.pass();
+  assert.equal(w.agent.prompts.at(-1), TEXT.agreedGone(TEXT.maybeEchoLost));
+  assert.equal(await registers(w, "r2", "send"), TEXT.cannotRegister(TEXT.maybeEchoLost));
+});
+
+test("沒有派工的回音，或沒有回音的派工：以前的同意照樣算；同一個回音只算一次", async () => {
+  const echo = await agreedMail(NO_AS_ECHO.filter(({ event }) => event.type !== "delegation"));
+  await echo.to(12_000);
+  assert.equal(echo.agent.prompts.length, 1);
+  assert.equal(await sends(echo, "s2"), null);
+
+  const quiet = await agreedMail(delegation(8500, "b"));
+  await quiet.to(12_000);
+  assert.match(quiet.agent.prompts[1], NO_WORDS);
+  assert.equal(await sends(quiet, "s2"), null);
+
+  const twice = await agreedMail([...NO_AS_ECHO, ...answer(14_000, "可以寄"), ...delegation(20_000, "c")]);
+  await twice.to(18_000);
+  assert.equal(await registers(twice, "r2", "send"), null);
+  await twice.to(23_000);
+  assert.equal(twice.agent.prompts.length, 4);
+  assert.equal(await sends(twice, "s2"), null);
 });
 
 test("掛斷以後才要排隊的事：不說話，也不響；有空位時組長照樣知道可以派了", async () => {

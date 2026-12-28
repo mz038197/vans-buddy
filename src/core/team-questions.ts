@@ -35,6 +35,8 @@ interface OpenQuestion<Talk> {
   readonly at: number;
   /** The 組長 got words that the teacher said after that. */
   replied: boolean;
+  /** Maybe the teacher answered, but the 夥伴 took it for the echo. So the 組長 can ask it again. */
+  maybeEcho: boolean;
   readonly timer: unknown;
 }
 
@@ -163,8 +165,19 @@ export class TeamQuestions<Talk> {
   /** Why the 組長 must not ask about message `about` now, or null. One question at a time, also over a 掛斷. */
   refuse(about: number, member?: string): string | null {
     const { open } = this;
-    if (!open || (open.about === about && open.replied && isFor(open, member))) return null;
+    if (!open || this.isAgain(about, member)) return null;
     return TEXT.questionWaits(open.text, open.about);
+  }
+
+  /** The 組長 can ask about the same thing again: the teacher answered the open question, or maybe did. */
+  private isAgain(about: number, member?: string): boolean {
+    const { open } = this;
+    return open !== null && open.about === about && (open.replied || open.maybeEcho) && isFor(open, member);
+  }
+
+  /** Maybe the teacher answered the open question, but the 夥伴 took the words for the echo. This is no answer. */
+  maybeAnswered(): void {
+    if (this.open) this.open.maybeEcho = true;
   }
 
   /**
@@ -172,13 +185,13 @@ export class TeamQuestions<Talk> {
    * Returns the question that it replaces before the teacher said something, or null.
    */
   asked(given: { talk: Talk; askedMs: number } | null, { about, text, named, member }: Pick<OpenQuestion<Talk>, "about" | "text" | "named" | "member">): { text: string; about: number } | null {
-    const before = this.open?.replied === false ? this.open : null;
+    const before = this.open?.replied === false && !this.isAgain(about, member) ? this.open : null;
     this.end();
     const timer = this.clock.setTimeout(() => {
       this.end();
       this.events.tell(TEXT.questionTimeout(text, about), { member });
     }, ANSWER_LIMIT_MS);
-    this.open = { talk: given?.talk ?? null, about, text, named, member, askedMs: given ? (this.events.quiet() ? Infinity : given.askedMs) : 0, opening: false, fromStart: false, againMs: null, at: this.clock.now(), replied: false, timer };
+    this.open = { talk: given?.talk ?? null, about, text, named, member, askedMs: given ? (this.events.quiet() ? Infinity : given.askedMs) : 0, opening: false, fromStart: false, againMs: null, at: this.clock.now(), replied: false, maybeEcho: false, timer };
     for (const permission of this.permissions.values()) {
       if (isFor(this.open, permission.member)) permission.question = this.open;
       permission.restart();

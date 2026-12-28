@@ -921,6 +921,15 @@ export class TeamBuddy implements BuddyCore {
     return talk.transcript.between(Math.max(fromMs, afterMs), Infinity).some((one) => one.text !== "" && one.endMs > afterMs && !one.says(STOP));
   }
 
+  /** The words that the 夥伴 took for the echo can be 「不要」. The message to the 組長 tells it. Returns if the teacher had agreed to something. */
+  private maybeSaidNo(): boolean {
+    // The 組長 does not know an older reason from this message.
+    this.tellNotAgreed();
+    this.notAgreed = { why: TEXT.maybeEcho, told: true, stop: this.notAgreed?.stop };
+    this.questions.maybeAnswered();
+    return this.forgetAgreed();
+  }
+
   private tellNotAgreed() {
     const { notAgreed } = this;
     if (!notAgreed || notAgreed.told) return;
@@ -1178,7 +1187,7 @@ export class TeamBuddy implements BuddyCore {
   }
 
   /** What the 組長 writes in its turn goes nowhere: it speaks only with say(). */
-  private async send(talk: Talk, { reason, lines, delegation }: TeamMessage, nowMs: number) {
+  private async send(talk: Talk, { reason, lines, delegation, maybeEcho }: TeamMessage, nowMs: number) {
     const teacher = lines.filter(isTeacher).at(-1);
     // Without new words, the 派工 is about the sentence before it.
     const before = this.sent.filter((m) => m.talk === talk).at(-1);
@@ -1193,6 +1202,7 @@ export class TeamBuddy implements BuddyCore {
       // An answer before the 「停」 can come only now.
       else this.questions.forgetAnswers();
     }
+    const tellsGone = maybeEcho && this.maybeSaidNo();
     const matter = reason === "rest" && before ? before.matter : this.sent.length + 1;
     const words = teacher?.text ?? before?.words ?? "";
     const rest = matter <= this.sent.length ? before : undefined;
@@ -1204,14 +1214,14 @@ export class TeamBuddy implements BuddyCore {
     const message: Sent = { talk, delegation, teacherMs, words, heard, records: rest?.records ?? [], matter, spoke: false, started: false, frontAnswered: false, acted: false };
     const n = this.sent.push(message);
     this.reading.push(message);
-    const about = TEXT.messageAbout(n, reason, teacher !== undefined);
+    const about = TEXT.messageAbout(n, reason, teacher !== undefined, maybeEcho);
     const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), about].join("\n");
     if (this.ended) this.startAgain();
     if (delegation !== undefined && this.preparing && this.talk === talk) this.sayTo(talk, fixed(TEXT.stillStarting), message, "newer");
-    const lost = teacher && TEXT.wordsLost(lines.filter(isTeacher).map((line) => line.text).join(""));
+    const lost = maybeEcho ? TEXT.maybeEchoLost : teacher && TEXT.wordsLost(lines.filter(isTeacher).map((line) => line.text).join(""));
     try {
       // At 掛斷, also a 派工 without new words: nothing comes after it.
-      const read = await this.prompt(text, "message", [], teacher || this.talk !== talk ? { talk, lost } : undefined, message);
+      const read = await this.prompt(text, "message", [], teacher || maybeEcho || this.talk !== talk ? { talk, lost, tellsGone } : undefined, message);
       if (read !== "unsent") this.countExtra(n, message, reason, lines.filter(isTeacher).length, read === "stopped");
     } catch (err) {
       // Without a 派工, the teacher does not wait for anything.

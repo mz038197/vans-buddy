@@ -103,8 +103,14 @@ export const TEXT = {
   leaderStopped: "夥伴擋住這一步：老師說停。這一輪先結束，不要再做。",
   memberStopped: "夥伴擋住這一步：這個組員已經停掉，不能再叫回來。老師要接著做時，用 Agent 開新的組員，告訴它做到哪裡。",
   /** The last line of each message for the 組長. `words`: the teacher said something new in it. */
-  messageAbout: (n: number, reason: "dispatch" | "answered" | "rest", words: boolean) =>
-    `【第 ${n} 則。${{ dispatch: `派工：前台認為現在有事要做${words ? "" : "，但是老師沒有新的字"}`, answered: "沒有派工：前台回應了老師", rest: "上一句晚到的後半" }[reason]}】`,
+  messageAbout: (n: number, reason: "dispatch" | "answered" | "rest", words: boolean, maybeEcho = false) =>
+    `【第 ${n} 則。${{ dispatch: `派工：前台認為現在有事要做${words ? "" : "，但是老師沒有新的字"}`, answered: "沒有派工：前台回應了老師", rest: "上一句晚到的後半" }[reason]}${maybeEcho ? `。${TEXT.maybeEcho}${TEXT.maybeEchoAsk}` : ""}】`,
+  /** A 派工 came without new words, but the echo rule left a sentence out. */
+  maybeEcho: "老師可能說了話，但是夥伴分不出是不是前台的回音。",
+  /** The message has it after maybeEcho, so there is no agreedGone. */
+  maybeEchoAsk: "所以老師以前的同意都不算了，夥伴也取消了登記。不要照以前的回答再登記。有問題在等回答時，用原來那一則的 about 再問一次同一題。還要付款、送出、刪除、關閉，或還有權限請求時，也先用 say（question）再問老師。不需要同意的步驟照樣做",
+  /** That message did not reach the 組長. */
+  maybeEchoLost: "老師可能說了話，但是夥伴分不出是不是前台的回音；Claude Code 又出錯，你可能沒有讀到通知。",
   /** In place of 「老師」 while a question is open: the 前台 still spoke then, so maybe the teacher did not hear all of it. */
   teacherTooEarly: "老師（前台還在說話時）",
   saidIt: "已經交給前台念。",

@@ -138,6 +138,16 @@ export class Transcript {
    * and then only the late words are in it.
    */
   linesAfter(piece: number, fromMs: number, own: readonly TeacherSentence[] = []): Line[] {
+    return this.allAfter(piece, fromMs, own).filter(({ text }) => text);
+  }
+
+  /** Did the echo rule leave out a whole sentence of the teacher in the same pieces? It can be the echo, or a quick answer with the words of the 前台. */
+  hasEchoAfter(piece: number, fromMs: number, own: readonly TeacherSentence[] = []): boolean {
+    return this.allAfter(piece, fromMs, own).some(({ text }) => !text);
+  }
+
+  /** The text of an echo is "". */
+  private allAfter(piece: number, fromMs: number, own: readonly TeacherSentence[]): Line[] {
     const out: Line[] = [];
     for (const who of ["teacher", "front"] as const) {
       const list = this.pieces[who].filter((p) => p.order > piece && p.startMs >= fromMs);
@@ -148,7 +158,7 @@ export class Transcript {
         const done = who === "teacher" && own.find((one) => all[0].startMs < one.startMs && endOf(all) <= one.endMs);
         const words = done ? all.filter((p) => p.startMs < done.startMs) : all;
         const text = who === "teacher" ? this.sentence(words).text : textOf(words);
-        if (text) out.push({ who, text, startMs: words[0].startMs, endMs: endOf(words) });
+        out.push({ who, text, startMs: words[0].startMs, endMs: endOf(words) });
       }
     }
     return out.sort((a, b) => a.startMs - b.startMs);

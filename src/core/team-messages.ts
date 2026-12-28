@@ -12,6 +12,8 @@ export interface TeamMessage {
   lines: Line[];
   /** The 派工. Only with "dispatch". */
   delegation?: string;
+  /** A 派工 without new words of the teacher, but the echo rule left a sentence out. So maybe the teacher said something. */
+  maybeEcho?: true;
 }
 
 /** Words that are older than this are never sent. */
@@ -140,13 +142,19 @@ export class TeamMessages {
   }
 
   private send(reason: MessageReason, lines: Line[], delegation?: string) {
+    const maybeEcho = reason === "dispatch" && !lines.some(isTeacher) && this.transcript.hasEchoAfter(this.sentPieces, this.fromMs, this.leftOut);
     this.sentPieces = this.transcript.pieceCount;
     this.sentEndMs = Math.max(this.sentEndMs, ...lines.filter(isTeacher).map((line) => line.endMs));
-    this.events.onMessage({ reason, lines, ...(delegation !== undefined && { delegation }) });
+    this.events.onMessage({ reason, lines, ...(delegation !== undefined && { delegation }), ...(maybeEcho && { maybeEcho }) });
+  }
+
+  /** Older words go nowhere. */
+  private get fromMs(): number {
+    return Math.max(this.now() - WINDOW_MS, this.dropBeforeMs);
   }
 
   private unsent(): Line[] {
-    const lines = this.transcript.linesAfter(this.sentPieces, Math.max(this.now() - WINDOW_MS, this.dropBeforeMs), this.leftOut);
+    const lines = this.transcript.linesAfter(this.sentPieces, this.fromMs, this.leftOut);
     // With more words, it is another sentence.
     return lines.filter((line) => !isTeacher(line) || !this.leftOut.some((one) => one.startMs === line.startMs && line.endMs <= one.endMs));
   }
