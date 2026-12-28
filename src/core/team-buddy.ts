@@ -87,9 +87,9 @@ interface Member {
 interface Prompt { readonly kind: "message" | "notice" | "allStopped"; readonly tells: Stopped[]; readonly said?: Said; stopped: boolean }
 /**
  * Something that the teacher said in `talk`. It can be 「不要」 or 「停」. `lost`: for the 組長 when it could not read it. Without it, there are no new words.
- * `onRead`: the turn of the 組長 that read it is over, and the steps that wait for it did not go on yet.
+ * `tellsGone`: a 同意 was cancelled, and the 組長 gets to know it only from this text.
  */
-interface Said { readonly talk: Talk | null; readonly lost?: string; onRead?(): void }
+interface Said { readonly talk: Talk | null; readonly lost?: string; readonly tellsGone?: boolean }
 /** What was stopped, for the 組長 and for the teacher. `member`: null when it did not start yet. */
 interface Stopped { member: string | null; thing: string; steps: number; tools: string[] }
 /** A message that the 組長 got. */
@@ -141,8 +141,9 @@ export class TeamBuddy {
   /**
    * What the teacher agreed to before does not count, and `why`. Until the teacher says something new, the 組長 cannot register a 同意.
    * `told`: the 組長 got the notice of it, or it is on its way.
+   * `stop`: a 「停」 that did not say which one, and its end in `talk`. Neither it nor the words before it are new, also when they reach the 組長 later.
    */
-  private notAgreed: { readonly why: string; told: boolean } | null = null;
+  private notAgreed: { readonly why: string; told: boolean; readonly stop?: { readonly talk: Talk | null; readonly endMs: number } } | null = null;
   /** 「停」 came, and the 組長 must ask which one. That question does not wait for another one. */
   private asksWhich = false;
   /** These things had to wait, by the name that the 組長 gave. It can start one with another name, so an old name can stay here. */
@@ -501,12 +502,26 @@ export class TeamBuddy {
     return dropped;
   }
 
-  /** Nothing that the teacher agreed to until now counts any more. `why`: for the 組長. */
-  private agreedNoMore(why: string) {
-    this.notAgreed = { why, told: false };
+  /** Nothing that the teacher agreed to until now counts any more. `why`: for the 組長. `gone`: a 同意 was cancelled before, and the 組長 does not know it. */
+  private agreedNoMore(why: string, gone = false) {
+    this.notAgreed = { why, told: false, stop: this.notAgreed?.stop };
+    if (this.forgetAgreed() || gone) this.tellNotAgreed();
+  }
+
+  /** Returns if the teacher had agreed to something. */
+  private forgetAgreed(): boolean {
     const granted = this.grants.size > 0;
     const registered = this.dropAgreed();
-    if (this.questions.forgetAnswers() || granted || registered) this.tellNotAgreed();
+    return this.questions.forgetAnswers() || granted || registered;
+  }
+
+  /** The 組長 gets words of the teacher from `fromMs` on. Are some of them new after the 「停」 that did not say which one? */
+  private saysNew(talk: Talk, fromMs: number): boolean {
+    const stop = this.notAgreed?.stop;
+    if (!stop) return true;
+    const afterMs = stop.talk === talk ? stop.endMs : -Infinity;
+    // The whole sentence, because its rest can come later: 「停」 and then 「下來」 is still only 「停」, but 「停」 and then 「名單那個」 is new.
+    return talk.transcript.between(Math.max(fromMs, afterMs), Infinity).some((one) => one.text !== "" && one.endMs > afterMs && !one.says(STOP));
   }
 
   private tellNotAgreed() {
@@ -647,13 +662,13 @@ export class TeamBuddy {
   private askWhich(waiting?: [id: string, member: Member][]) {
     this.asksWhich = true;
     const { talk } = this;
-    const members = waiting ?? this.busy;
-    const things = [...members.map(([id, { thing }]) => TEXT.memberAtWork(thing, id)), ...this.starting.map(({ thing }) => TEXT.memberAtWork(thing, null))];
-    // Without a 通話, nobody can answer until the next one. The 組員 do not wait so long, but what needs a 同意 must not run after 「停」.
-    const onRead = () => {
-      if (this.talk !== talk && !members.some(([, { state }]) => state === "stopped")) this.agreedNoMore(TEXT.stopUnanswered);
-    };
-    void this.notify(TEXT.stopWhich(things, this.sent.length, waiting !== undefined), "notice", [], { talk, lost: TEXT.stopLost, onRead });
+    // The words that the 組長 could not read are not in the notice of the 「停」.
+    this.tellNotAgreed();
+    // Maybe the teacher means what needs a 同意, and maybe nobody answers. The notice tells the 組長 of it.
+    this.notAgreed = { why: TEXT.stopUnanswered, told: true, stop: { talk, endMs: talk?.lastStop.untilMs ?? -Infinity } };
+    const tellsGone = this.forgetAgreed();
+    const things = [...(waiting ?? this.busy).map(([id, { thing }]) => TEXT.memberAtWork(thing, id)), ...this.starting.map(({ thing }) => TEXT.memberAtWork(thing, null))];
+    void this.notify(TEXT.stopWhich(things, this.sent.length, waiting !== undefined), "notice", [], { talk, lost: TEXT.stopLost, tellsGone });
   }
 
   /** From now on, nothing of these 組員 runs, and nobody asks or agrees for them. */
@@ -729,7 +744,9 @@ export class TeamBuddy {
       this.questions.told(talk, teacher.startMs);
       // The 組長 remembers what the teacher agreed to, so it must know this before it reads the new words.
       this.tellNotAgreed();
-      this.notAgreed = null;
+      if (this.saysNew(talk, lines.find(isTeacher)!.startMs)) this.notAgreed = null;
+      // An answer before the 「停」 can come only now.
+      else this.questions.forgetAnswers();
     }
     const matter = reason === "rest" && before ? before.matter : this.sent.length + 1;
     const words = teacher?.text ?? before?.words ?? "";
@@ -769,13 +786,10 @@ export class TeamBuddy {
       const { ends } = this;
       await this.ports.agent.prompt(text, { onStep: () => {}, onNarration: () => {} }, DEFAULT_LANGUAGE);
       // The 組長 does one turn after the other. A cancelled prompt can be over before the turns in front of it.
-      if (!prompt.stopped) {
-        this.endsRead = ends;
-        said?.onRead?.();
-      }
+      if (!prompt.stopped) this.endsRead = ends;
     } catch (err) {
       // Before the steps that wait go on.
-      if (said?.lost && !prompt.stopped) this.agreedNoMore(said.lost);
+      if (said?.lost && !prompt.stopped) this.agreedNoMore(said.lost, said.tellsGone);
       throw err;
     } finally {
       this.prompts.delete(prompt);

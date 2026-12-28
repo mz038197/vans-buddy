@@ -97,7 +97,7 @@ export const TEXT = {
   othersGoOn: (things: string[]) => `${things.map((thing) => `「${thing}」`).join("、")}還在做。`,
   /** Several 組員 work and none has the 畫面, or with `waiting` none works and several wait for an answer. `about`: the newest message. */
   stopWhich: (things: string[], about: number, waiting: boolean) =>
-    `【夥伴通知。老師說停，但是有好幾件${waiting ? "在等老師回答" : "在做，而且都沒有用畫面"}，所以夥伴一件都沒有停：${things.join("、")}。老師的話已經說出是哪一件時，直接用 stop_member 停它。不然馬上用 say（question，about ${about}）問老師要停哪一件，這次可以插在別的問題前面。】`,
+    `【夥伴通知。老師說停，但是有好幾件${waiting ? "在等老師回答" : "在做，而且都沒有用畫面"}，所以夥伴一件都沒有停：${things.join("、")}。老師以前的同意都不算了，夥伴也取消了登記。不要照以前的回答再登記，也不要照它回答權限請求。老師說了新的話，而且同意時，才能再登記；老師沒有說到的，用 say（question）再問。不需要同意的步驟照樣做。老師的話已經說出是哪一件時，直接用 stop_member 停它。不然馬上用 say（question，about ${about}）問老師要停哪一件，這次可以插在別的問題前面。】`,
   /** One of `things` in stopWhich. */
   memberAtWork: (thing: string, member: string | null) => `${thing ? `「${thing}」` : ""}（${member === null ? "還沒開始的組員" : `組員 ${member}`}）`,
   /** After questionAsked: this question had no answer yet. */
@@ -151,8 +151,8 @@ export const TEXT = {
   wordsLost: (words: string) => `老師說了「${words}」，但是 Claude Code 出錯，你可能沒有讀到。`,
   /** stopWhich did not reach the 組長. */
   stopLost: "老師說停，但是有好幾件事，夥伴不知道要停哪一件，所以一件都沒有停；Claude Code 又出錯，你可能沒有讀到通知。",
-  /** The 組長 read stopWhich, but the 通話 was over. */
-  stopUnanswered: "老師說停，但是通話已經結束，還沒有回答要停哪一件。",
+  /** After stopWhich, until the teacher says something new. */
+  stopUnanswered: "老師說停，但是夥伴不知道要停哪一件，老師也還沒有說新的話。",
   permissionAnswered: (agree: boolean) => (agree ? "已經允許這一次，組員會接著做。" : "已經告訴組員不能做這一步。"),
   noSuchMessage: (about: number, last: number) => `沒有念：沒有第 ${about} 則，最新的是第 ${last} 則。用對的編號再說一次。`,
   /** 開新對話 came, so nobody wants it any more. */
