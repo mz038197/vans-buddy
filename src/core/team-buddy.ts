@@ -102,8 +102,11 @@ export class TeamBuddy {
   private starting: { readonly id: string; readonly thing: string; stopped: boolean }[] = [];
   /** The teacher answered these while MAX_MEMBERS others worked. Their steps wait until one of the others is over, and no new 組員 goes before them. */
   private held: string[] = [];
-  /** The teacher agreed to one step with this tool, by 組員. It did not run yet. `called`: the 組長 told the 組員 to do it. */
-  private readonly grants = new Map<string, { readonly tool: string; called: boolean }>();
+  /**
+   * The teacher agreed to one step with this tool, by 組員. It did not run yet.
+   * `ends`: after so many ends of its work the 同意 is gone. null: the 組長 did not tell the 組員 yet.
+   */
+  private readonly grants = new Map<string, { readonly tool: string; ends: number | null }>();
   /** 「停」 came, and the 組長 must ask which one. That question does not wait for another one. */
   private asksWhich = false;
   /** The teacher heard that these things wait. */
@@ -176,7 +179,8 @@ export class TeamBuddy {
       if (known?.state === "works") known.state = "rests";
       this.toolGate.dropConsent(id);
       this.screen.release(id);
-      if (this.grants.get(id)?.called) this.grants.delete(id);
+      const grant = this.grants.get(id);
+      if (grant?.ends && --grant.ends === 0) this.grants.delete(id);
       this.held = this.held.filter((one) => one !== id);
       this.placeChanged();
     } else if (known?.state === "stopped") this.ports.agent.stopMember(id);
@@ -184,6 +188,8 @@ export class TeamBuddy {
       const starting = known ? undefined : this.starting.shift();
       const member: Member = { state: "works", thing: (known ?? starting)?.thing ?? "", steps: known?.steps ?? 0 };
       this.members.set(id, member);
+      // The message of the 組長 came after its end, so nobody made a place for it.
+      if (known?.state === "rests") this.worksAgain(id);
       if (!starting?.stopped) return;
       this.block([id, member]);
       this.ports.agent.stopMember(id);
@@ -296,7 +302,7 @@ export class TeamBuddy {
   private mustComeAgain(id: string, tool = ""): boolean {
     this.worksAgain(id);
     if (!this.held.includes(id) && (!usesScreen(tool) || (!needsRead(tool) && !this.dictation && this.screen.takeFree(id)))) return false;
-    this.grants.set(id, { tool, called: false });
+    this.grants.set(id, { tool, ends: null });
     const member = this.members.get(id);
     if (member) member.asks = true;
     return true;
@@ -504,7 +510,8 @@ export class TeamBuddy {
       const member = this.members.get(String(input.to));
       if (member?.state === "stopped") return TEXT.memberStopped;
       const grant = this.grants.get(String(input.to));
-      if (grant) grant.called = true;
+      // It can end before it reads the message. Then Claude Code calls it again by itself (seen with the real one, VC-655).
+      if (grant) grant.ends = member?.state === "works" ? 2 : 1;
       if (member?.state !== "rests") return null;
       // Without a name in the question, it is for the 組員 that gets a message after the answer.
       const answered = member.asks || this.questions.answeredForNobody;

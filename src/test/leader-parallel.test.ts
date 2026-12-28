@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TEXT } from "../core/text";
-import { LEAD_RULES } from "../main/team-rules";
+import { LEAD_RULES, MEMBER_RULES } from "../main/team-rules";
 import type { FakeStep } from "./fake-acp-agent";
 import { delegation, teacherSays } from "./fake-call";
 import { ask, atWork, inCall, longWork, ONE_THING, OPEN, permit, register, say, startThing, stopMember, tell } from "./fake-team";
@@ -369,6 +369,31 @@ test("權限開關關掉時，老師同意用畫面的那一步：先擋下，�
   assert.deepEqual(w.ran().filter((tool) => tool.startsWith("mcp__agent-desktop")), [SNAPSHOT, SNAPSHOT, CLICK]);
 });
 
+test("組長叫組員再做那一步時，組員剛好先結束了，Claude Code 自己再叫它回來：同意還在，也先重新讀取視窗；下一次結束後同意就沒有了", async () => {
+  const w = await working(1, [...ONE_THING, ...answer(9000, "可以")]);
+  const click = w.step("m1", CLICK);
+  await w.pass();
+  const first = w.buddy.permissionRequest(permission(CLICK), "m1");
+  w.buddy.say(question("要按下去嗎？", "m1"));
+  await w.to(13_000);
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionLater("m1"));
+  assert.equal(await first, "no");
+  await click.end(false);
+  await w.step("", "SendMessage", { to: "m1" }).end();
+  w.buddy.memberChanged("m1", false);
+  w.buddy.memberChanged("m1", true);
+  const early = w.step("m1", CLICK);
+  await w.pass();
+  assert.equal(early.result, TEXT.readFirst);
+  assert.equal(await w.buddy.permissionRequest(permission(SNAPSHOT), "m1"), "yes");
+  w.buddy.memberChanged("m1", false);
+  await w.call("m1");
+  const prompts = w.agent.prompts.length;
+  void w.buddy.permissionRequest(permission(CLICK), "m1");
+  await w.pass();
+  assert.equal(w.agent.prompts.length, prompts + 1);
+});
+
 test("權限開關關掉時，只是讀取視窗的那一步同意後馬上做；畫面正在給別人用時就先擋下", async () => {
   for (const busy of [false, true]) {
     const w = await working(2, [...ONE_THING, ...answer(9000, "可以")]);
@@ -479,6 +504,10 @@ test("停掉一件以後，組長知道排隊的事可以派了", async () => {
 // ---- the instructions ----
 
 test("組長的說明：最多同時做 3 件，排隊的事之後自己開始；沒有留下一次只做一件", () => {
-  for (const part of ["最多 3 件，每一件用自己的組員", "夥伴會擋下，並告訴老師它在排隊", "再馬上派排隊的下一件"]) assert.ok(LEAD_RULES.includes(part), part);
+  for (const part of ["最多 3 件，每一件用自己的組員", "夥伴會擋下，並告訴老師它在排隊", "再馬上派排隊的下一件", "照通知問老師要停哪一件", "要它先重新讀取視窗", "member 一定要填"]) assert.ok(LEAD_RULES.includes(part), part);
   assert.doesNotMatch(LEAD_RULES, /一次只做一件/);
+});
+
+test("組員的說明：畫面要輪流，等太久時再做一次；老師回答後先重新讀取視窗，內容變了就告訴組長", () => {
+  for (const part of ["一次只有一個用畫面", "再呼叫一次同一步", "先重新讀取視窗，再做同意的那一步", "不要做，停下來告訴組長"]) assert.ok(MEMBER_RULES.includes(part), part);
 });
