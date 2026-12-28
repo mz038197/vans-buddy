@@ -1006,8 +1006,8 @@ export class TeamBuddy implements BuddyCore {
       talk.idle.restart();
       this.frontSpoke();
     } else if (event.type === "sound") {
-      if (event.who !== "front") return;
-      // Only the 前台 counts. A sound of the teacher can be the lecture, noise or the speaker.
+      // A sound of the teacher can be the lecture, noise or the speaker, so it can only make the end of the 20 秒 rule a little later.
+      if (event.who !== "front") return talk.idle.teacherSound(event.on);
       talk.frontSpeaks = event.on;
       if (event.on) return talk.idle.pause("front");
       talk.idle.resume("front");

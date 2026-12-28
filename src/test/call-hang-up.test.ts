@@ -122,13 +122,41 @@ test("接通後前台 20 秒沒說話也沒做事，通話就結束", () => {
   assert.equal(call.endCalls, 1);
 });
 
-test("麥克風一直有聲音，老師也一直講課，但是前台沒有動作：照樣 20 秒結束", () => {
-  const lecture = Array.from({ length: 10 }, (_, i) => teacherSays(i * 2500, ["我們來看", "這個圖"])).flat();
+test("麥克風一直有聲音，老師也一直講課，但是前台沒有動作：最多多等 10 秒，30 秒結束", () => {
+  const lecture = Array.from({ length: 12 }, (_, i) => teacherSays(i * 2500, ["我們來看", "這個圖"])).flat();
   const { clock, call } = inCall([...sound("teacher", 0, 60_000), ...lecture]);
-  clock.advance(19_999);
+  clock.advance(29_999);
   assert.equal(call.endCalls, 0);
   clock.advance(1);
   assert.equal(call.endCalls, 1);
+});
+
+/** When does the 通話 end, in ms after it connected? */
+function endsAt(script: TimedEvent[]): number {
+  const { clock, call } = inCall(script);
+  let ms = 0;
+  for (; !call.endCalls && ms < 60_000; ms += 100) clock.advance(100);
+  return ms;
+}
+
+test("第 18 秒開始說、第 22 秒說完、第 24 秒派工：不掛斷，從派工重新算 20 秒", () => {
+  assert.equal(endsAt([...sound("teacher", 18_000, 22_000), ...delegation(24_000)]), 44_000);
+});
+
+test("第 18 秒開始說、第 22 秒說完，但是沒有派工：安靜 3 秒後掛斷", () => {
+  assert.equal(endsAt(sound("teacher", 18_000, 22_000)), 25_000);
+});
+
+test("第 19 秒剛說完、第 21 秒派工：不掛斷，從派工重新算 20 秒", () => {
+  assert.equal(endsAt([...sound("teacher", 17_000, 19_000), ...delegation(21_000)]), 41_000);
+});
+
+test("老師說話很早就結束：照舊 20 秒掛斷", () => {
+  assert.equal(endsAt(sound("teacher", 5000, 17_000)), 20_000);
+});
+
+test("多等的時候前台開口：不掛斷，從前台說完重新算 20 秒", () => {
+  assert.equal(endsAt([...sound("teacher", 18_000, 22_000), ...frontSays(23_000, "打開了。")]), 43_600);
 });
 
 test("20 秒從前台說完，或從派工算起；前台說很久時不算", () => {
