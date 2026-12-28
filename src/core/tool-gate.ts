@@ -1,4 +1,5 @@
 // The 工具關卡 of the 新版 (ADR 0010): Claude Code asks it before each step (tool call), so a rule here does not depend on the model.
+// The 夥伴核心 can add one more rule (ToolGateState.refuse), for example what the 組長 and the 組員 may do.
 // A batch is what Claude Code sends in one message. The gate has four rules:
 // - When a step of a batch did not work, the later steps of that batch do not run.
 // - When a step of a batch asks the teacher (ask_teacher), the later steps of that batch do not run. Claude Code reads the answer, then calls them again if they are still needed.
@@ -16,6 +17,10 @@ export interface ToolGateState {
   /** A 指令 is at work, and the teacher did not stop it. */
   working(): boolean;
   dictating(): boolean;
+  /** One more rule: why this step must not run, or null. The gate asks it one time for each step, when its turn came. `by`: the subagent, or "". */
+  refuse?(tool: string, by: string): string | null;
+  /** A step that could run is over. */
+  over?(tool: string, by: string, ok: boolean): void;
 }
 
 interface Step {
@@ -26,6 +31,8 @@ interface Step {
   known: boolean;
   /** The tool, from the time that Claude Code asked for it. */
   tool: string | null;
+  /** The subagent that asked, once the gate let the step run. */
+  runs: { by: string } | null;
   /** Claude Code waits for the answer. */
   asked: (StepRequest & { answer(blocked: string | null): void }) | null;
 }
@@ -105,6 +112,7 @@ export class ToolGate {
     step.state = ok ? "done" : "failed";
     // Claude Code did not wait for the answer.
     if (step.asked) this.answer(step, TEXT.stepTooLate);
+    if (step.runs && step.tool) this.state.over?.(step.tool, step.runs.by, ok);
     this.check();
   }
 
@@ -150,6 +158,11 @@ export class ToolGate {
   /** null: the step may run. Else the reason for Claude Code. */
   private permit({ tool, by, input }: StepRequest): string | null {
     const log = (result: string) => this.log?.(`gate ${tool}: ${result}`);
+    const refused = this.state.refuse?.(tool, by) ?? null;
+    if (refused !== null) {
+      log("refused");
+      return refused;
+    }
     if (tool === REGISTER_CONSENT && by !== "") {
       log("not the leader");
       return TEXT.onlyLeaderRegisters;
@@ -164,6 +177,7 @@ export class ToolGate {
     const { asked } = step;
     step.asked = null;
     if (blocked !== null) step.state = "failed";
+    else if (asked) step.runs = { by: asked.by };
     asked?.answer(blocked);
   }
 
@@ -173,7 +187,7 @@ export class ToolGate {
     if (known !== undefined) return known;
     const lane = this.lanes.get(by) ?? [];
     this.lanes.set(by, lane);
-    const step: Step = { id, lane, state: "open", known: false, tool: null, asked: null };
+    const step: Step = { id, lane, state: "open", known: false, tool: null, runs: null, asked: null };
     lane.push(step);
     this.steps.set(id, step);
     return step;

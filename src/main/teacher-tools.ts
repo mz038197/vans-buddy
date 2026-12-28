@@ -2,6 +2,7 @@
 // register_consent: the 組長 read the answer of the teacher itself, and tells the 工具關卡 what the teacher agreed to.
 import { z } from "zod";
 import { CALL_ANSWER_LIMIT_MS } from "../core/call-questions";
+import { SAY_KINDS, type LeadSays } from "../core/team-buddy";
 import { answerForAgent, type ConfirmedAction, type TeacherAnswer, type TeacherQuestion } from "../core/teacher-question";
 import { TEXT } from "../core/text";
 import { defineTool, type BuddyTool } from "./buddy-mcp";
@@ -68,6 +69,20 @@ export function registerConsentTool(gate: () => { registerConsent(agent: string,
       gate().registerConsent(member, actions);
       return TEXT.consentRegistered(actions);
     },
+  });
+}
+
+/** For the 組長 only, like register_consent: the one way for its words to the teacher (ADR 0012). `buddy`: the 夥伴核心, a TeamBuddy. */
+export function sayTool(buddy: () => { say(words: LeadSays): string }): BuddyTool {
+  return defineTool({
+    name: "say",
+    description: "Only for the 組長: say one short sentence to the teacher. The teacher hears only `text`, through the 前台, and nothing else that you write.",
+    inputSchema: {
+      text: z.string().trim().min(1).describe("One short sentence, for example 「正在打開講義」"),
+      about: z.number().int().describe("The number N of the message (第 N 則) in which the teacher asked for this thing"),
+      kind: z.enum(SAY_KINDS).describe("start = the work starts, question = ask the teacher, done = the work is done or cannot be done, other = anything else"),
+    },
+    run: (words) => buddy().say(words),
   });
 }
 

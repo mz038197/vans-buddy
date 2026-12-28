@@ -49,6 +49,20 @@ Delegation policy:
 - 「指令紀錄：」是大腦做過或還在做的事，不是你說過的話。你自己不要用這種寫法說話。`;
 }
 
+/** What is different when a 組長 decides what to do (ADR 0012): the 前台 answers in its own words, and promises nothing. */
+const TEAM_CHANGES: [old: string, now: string][] = [
+  [
+    `- 派工時先說一聲很短的「好」（English: "OK"）。「好」只代表你聽到了。不要猜結果，也不要說已經做好。`,
+    `- 派工時，用你自己的話自然地回應，也可以繼續聊天。不用每次都說一樣的話。
+- 不說還沒確定的事，例如已經做好了，或一定會做。有沒有開始、要問什麼、有沒有做完，以大腦說的為準。`,
+  ],
+  ["- 說完一句話就安靜等老師。", "- 老師跟你打招呼、聊天，或問不用查的問題時，你自己回答，不用派工。\n- 說完一句話就安靜等老師。"],
+];
+
+/** The instructions of the 前台 that works with a 組長. All other rules are the same as in frontInstructions(). */
+export const teamFrontInstructions = (language: BuddyLanguage): string =>
+  TEAM_CHANGES.reduce((text, [old, now]) => text.replace(old, () => now), frontInstructions(language));
+
 /** What the 大腦 says, for the 前台. The first words tell the 前台 if the work is done (see the Delegation policy). */
 export const forFront = {
   queued: (ahead: number) => `排隊：這件事在等前面那件事做完，前面還有 ${ahead} 件。`,

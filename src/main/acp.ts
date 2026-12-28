@@ -36,7 +36,14 @@ export interface AcpAgentOptions {
   onPermission?: PermissionHandler;
   /** Called with the id of each new session (a new 對話): at start() and at newConversation(). */
   onSession?: (sessionId: string) => void;
-  /** Claude Code sent a tool call. `by`: the tool call of the subagent that did it. Maybe the tool never runs. */
+  /**
+   * A 組員 starts to work (`working` true), or its work is over. `member`: its agentId, which is also its `agent_id` in the hooks.
+   * With this, the turn of the 組長 ends while its 組員 still work, and their steps and those of the 組長 are reported at any time (ADR 0012).
+   */
+  onMember?: (member: string, working: boolean) => void;
+  /** Rules that go after the system prompt of Claude Code. Its subagents do not get them. */
+  instructions?: string;
+  /** Claude Code sent a tool call. `by`: the tool call of the subagent that did it, or with onMember the 組員. Maybe the tool never runs. */
   onToolCall?: (id: string, by?: string) => void;
   /** A tool call is over. `ok` false: it failed, or it did not run. */
   onToolEnd?: (id: string, ok: boolean) => void;
@@ -71,6 +78,8 @@ export class AcpAgent implements AgentPort {
   private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
   private turn: Turn | null = null;
   private exitError: Error | null = null;
+  /** The 組員 of this session. Only with onMember. */
+  private readonly members = new Set<string>();
   /** session/request_permission ids that wait for an answer. */
   private readonly openPermissions = new Set<number>();
   /** The id of the current 對話 (ACP session), or null before start(). */
@@ -83,7 +92,7 @@ export class AcpAgent implements AgentPort {
     if (!this.child) this.spawnAdapter();
     await this.request("initialize", {
       protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, ...(this.opts.onMember && { subagents: {} }) },
       clientInfo: { name: "vans-buddy", version: "0.1.0" },
     });
     await this.newSession();
@@ -101,9 +110,10 @@ export class AcpAgent implements AgentPort {
     const result = await this.request("session/new", {
       cwd: this.opts.cwd,
       mcpServers: this.opts.mcpServers?.() ?? [],
-      _meta: { claudeCode: { options: { settingSources: ["project", "local"], ...this.opts.claudeOptions?.() } } },
+      _meta: { ...(this.opts.instructions && { systemPrompt: { append: this.opts.instructions } }), claudeCode: { options: { settingSources: ["project", "local"], ...this.opts.claudeOptions?.() } } },
     });
     this.sessionId = result.sessionId as string;
+    this.members.clear();
     this.opts.onSession?.(this.sessionId);
     await this.request("session/set_mode", { sessionId: this.sessionId, modeId: "bypassPermissions" });
   }
@@ -188,13 +198,19 @@ export class AcpAgent implements AgentPort {
   }
 
   private onUpdate(params: { sessionId: string; update: any }) {
-    const turn = this.turn;
-    if (!turn || params.sessionId !== this.sessionId) return;
+    const { turn } = this;
     const u = params.update;
+    const own = params.sessionId === this.sessionId;
+    if (own && this.opts.onMember && u.sessionUpdate === "subagent_update" && u.state) {
+      this.members.add(u.sessionId);
+      // "unknown": nobody can see it any more. "requires_action" is still at work.
+      this.opts.onMember(u.sessionId, u.state.state !== "idle" && u.state.state !== "unknown");
+    }
+    if (this.members.has(params.sessionId)) return this.reportTool(u, params.sessionId);
+    if (!own) return;
+    if (turn || this.opts.onMember) this.reportTool(u, u._meta?.claudeCode?.parentToolUseId);
+    if (!turn) return;
     if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") turn.text += u.content.text;
-    // The adapter also makes tool calls of its own, for example for a compaction. Those never are "pending".
-    if (u.sessionUpdate === "tool_call" && u.status === "pending") this.opts.onToolCall?.(u.toolCallId, u._meta?.claudeCode?.parentToolUseId);
-    if (u.sessionUpdate === "tool_call_update" && (u.status === "completed" || u.status === "failed")) this.opts.onToolEnd?.(u.toolCallId, u.status === "completed");
     if (u.sessionUpdate === "tool_call") {
       const narration = lastLineIn(turn.text, turn.language);
       turn.text = "";
@@ -210,6 +226,12 @@ export class AcpAgent implements AgentPort {
       const title = turn.steps.get(u.toolCallId);
       if (title !== undefined) turn.progress.onStepFailed?.({ title });
     }
+  }
+
+  private reportTool(u: any, by?: string) {
+    // The adapter also makes tool calls of its own, for example for a compaction. Those never are "pending".
+    if (u.sessionUpdate === "tool_call" && u.status === "pending") this.opts.onToolCall?.(u.toolCallId, by);
+    if (u.sessionUpdate === "tool_call_update" && (u.status === "completed" || u.status === "failed")) this.opts.onToolEnd?.(u.toolCallId, u.status === "completed");
   }
 
   private async onPermission(id: number, req: PermissionRequest) {
