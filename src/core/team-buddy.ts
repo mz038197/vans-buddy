@@ -1096,8 +1096,9 @@ export class TeamBuddy {
 
   /** The 組長 reads a text of the 夥伴. Resolves with false when it did not get it. */
   private notify(text: string, kind: "notice" | "allStopped" = "notice", tells: Stopped[] = [], said?: Said): Promise<boolean> {
-    return this.prompt(text, kind, tells, said).then(() => true, (err) => {
-      this.ports.log?.(`the 組長 did not get a notice: ${reasonOf(err)}`);
+    return this.prompt(text, kind, tells, said).then(() => true, () => {
+      // Without the reason: it comes from Claude Code, and it can have words of the teacher.
+      this.ports.log?.("the 組長 did not get a notice");
       return false;
     });
   }

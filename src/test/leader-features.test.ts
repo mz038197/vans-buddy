@@ -615,3 +615,37 @@ test("真的連線：組員的每一步記在自己的指令裡，組長的工�
   await w.until(() => history(w).some(({ over }) => over) && w.ran().includes("WebSearch"));
   assert.deepEqual(history(w).map(({ text, steps }) => [text, steps]), [["幫我打開講義", [OPEN]], ["幫我打開講義", ["WebSearch"]]]);
 });
+
+// ---- buddy.log ----
+
+test("buddy.log 沒有老師說的話、組長的話和事情的名稱，出錯的原因裡也沒有", async () => {
+  const w = await inCall([...ONE_THING, ...saysLater(4500, "再查天氣", "b"), ...page(9000), ...teacherSays(13_000, ["停"])]);
+  w.f.slides.answer = async () => false;
+  await w.to(4000);
+  w.buddy.say({ kind: "start", text: "正在打開講義", about: 1 });
+  startMember(w, "m1", "打開講義");
+  startMember(w, "m2", "查天氣");
+  w.buddy.memberStep("m1", "講義.pptx");
+  asksTeacher(w);
+  assert.notEqual(await w.buddy.toolGate.mayRun("d1", "Bash", "m1", { command: "rm 講義.pptx" }), null);
+  w.buddy.toolGate.batchOver(["d1"], "m1");
+  w.agent.prompt = async () => {
+    throw new Error("不能讀：講義、天氣、下一頁、停");
+  };
+  await w.to(16_000);
+  w.f.ports.paste.paste = async () => {
+    throw new Error("貼不上");
+  };
+  w.buddy.dictate();
+  await w.pass(1000);
+  w.buddy.speechEnded();
+  await w.buddy.recorded(audio());
+  done(w, "講義打開了。", "m1");
+  w.buddy.click();
+  await w.buddy.newConversation();
+  await w.pass(1000);
+  const lines = w.f.logLines.join("\n");
+  assert.match(lines, /the 組長 did not get a notice/);
+  assert.match(lines, /gate Bash/);
+  assert.doesNotMatch(lines, /講義|天氣|下一頁|停|家長|成績|交作業/);
+});
