@@ -15,7 +15,7 @@ import type { HeardWords } from "./heard";
 import { IdleRule } from "./idle-rule";
 import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
 import type { PermissionAsk } from "./permissions";
-import type { AgentPort, Call, CallBuddyPorts, CallEvent } from "./ports";
+import type { AgentPort, Call, CallBuddyPorts, CallEvent, PageTurn } from "./ports";
 import { around, failure, fixed, ofEnd, type Output, secret, shown } from "./privacy";
 import type { OutputOptions } from "./presentation";
 import { needsRead, readsWindow, ScreenTurn } from "./screen-turn";
@@ -82,7 +82,7 @@ interface Talk {
  * "newer": there is a newer text about the same message. "call": the 通話 is over; then the bubble shows it.
  * "said": never, so the next 通話 says it.
  */
-interface Unsaid { words: Output; about?: Sent; until: "newer" | "call" | "said" }
+interface Unsaid { words: Output; about?: Source; until: "newer" | "call" | "said" }
 /** A 組員 that the 組長 started. */
 interface Member {
   /** `called`: the 組長 gave it a message after its work was over, and nothing told yet that it works again. `stopped` stays for good. */
@@ -109,6 +109,8 @@ interface Prompt { readonly kind: "message" | "notice" | "allStopped"; readonly 
  * `tellsGone`: a 同意 was cancelled, and the 組長 gets to know it only from this text.
  */
 interface Said { readonly talk: Talk | null; readonly lost?: string; readonly tellsGone?: boolean }
+/** Where words for the 前台 belong. */
+type Source = Pick<Sent, "talk" | "delegation">;
 /** What was stopped, for the 組長 and for the teacher. `member`: null when it did not start yet. */
 interface Stopped { member: string | null; thing: string; steps: number; tools: string[] }
 /** A message that the 組長 got. */
@@ -176,7 +178,7 @@ export class TeamBuddy {
   private endsRead = 0;
   private readonly questions: TeamQuestions<Talk>;
   /** The results that the teacher did not hear yet. */
-  private readonly reports: WaitingReports<Sent>;
+  private readonly reports: WaitingReports<Source>;
   private readonly look: TeamLook;
   /** What the 前台 of the next 通話 gets to know. The 組長 has its own session for this. */
   private conversation = new Conversation();
@@ -212,7 +214,7 @@ export class TeamBuddy {
       onChange: () => this.look.render(),
       quiet: () => this.quiet,
     });
-    this.reports = new WaitingReports<Sent>(ports.clock, {
+    this.reports = new WaitingReports<Source>(ports.clock, {
       onSay: (message, text) => {
         if (this.talk) this.sayTo(this.talk, text, message, "said");
       },
@@ -294,7 +296,7 @@ export class TeamBuddy {
     const dispatches = new Dispatches(this.ports.clock, transcript, {
       isFixed: (sentence) => [HANG_UP, STOP, STOP_ALL].some((command) => sentence.says(command)),
       onNewConversation: () => void this.newConversation(),
-      onPageTurn: decided,
+      onPageTurn: (id, to, _said, sentences) => void this.turnPage(talk, id, to, sentences.at(-1)!),
       onWords: decided,
       onUnclear: decided,
       onMaybeSecond: decided,
@@ -613,14 +615,14 @@ export class TeamBuddy {
   }
 
   /** The 前台 of a connected 通話 gets words to say, or after the 聽寫 when one goes on. `about`: the message that they belong to. */
-  private sayTo(talk: Talk, words: Output, about: Sent | undefined, until: Unsaid["until"]) {
+  private sayTo(talk: Talk, words: Output, about: Source | undefined, until: Unsaid["until"]) {
     if (!this.dictation) return this.sayNow(talk, words, about);
     this.unsaid = this.unsaid.filter((one) => one.until !== "newer" || !about || one.about !== about);
     this.unsaid.push({ words, about, until });
   }
 
   /** The only way for words to the 前台. Only its own 通話 knows a 派工. */
-  private sayNow(talk: Talk, words: Output, about?: Sent) {
+  private sayNow(talk: Talk, words: Output, about?: Source) {
     const text = shown(words, this.look.privacyMode);
     if (text === null) return;
     if (talk.connected) talk.saidAt.push(talk.connected.now());
@@ -772,6 +774,27 @@ export class TeamBuddy {
       talk.connected?.messages.dispatched(event.id);
       talk.dispatches.add(event.id, event.atMs);
     } else this.endCall(event.problem);
+  }
+
+  /** 「下一頁」 and 「上一頁」: a 快速動作. When PowerPoint shows no slides, the teacher can mean another program, and that is for the 組長. */
+  private async turnPage(talk: Talk, delegation: string, to: PageTurn, sentence: TeacherSentence) {
+    const messages = talk.connected?.messages;
+    if (!messages) return;
+    messages.take(delegation, sentence);
+    const { conversation } = this;
+    try {
+      if (!(await this.ports.slides.turn(to))) {
+        if (this.conversation === conversation) messages.giveBack(delegation, sentence);
+        return;
+      }
+    } catch (err) {
+      this.ports.log?.(`slides: ${reasonOf(err)}`);
+      if (this.talk?.connected) this.sayTo(this.talk, fixed(forFront.failure(TEXT.pageNotTurned)), { talk, delegation }, "newer");
+      return this.look.show(fixed(TEXT.pageNotTurned), true);
+    }
+    if (this.talk !== talk) return;
+    talk.call.say("", delegation);
+    talk.idle.restart();
   }
 
   /** The 前台 said something, or its voice stopped. */

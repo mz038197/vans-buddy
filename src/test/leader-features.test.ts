@@ -404,3 +404,77 @@ test("組長的說明：說的話、事情的名稱都用夥伴語言；沒有�
   for (const part of ["用夥伴語言說", "thing 和 description 也一樣", "done 都要填 failed: true"]) assert.ok(LEAD_RULES.includes(part), part);
   assert.doesNotMatch(LEAD_RULES, /每次一句短話，用台灣的繁體中文/);
 });
+
+// ---- 換投影片 ----
+
+const page = (startMs: number, text = "下一頁", id = "page", lateMs = 1000) => [...teacherSays(startMs, [text], { lateMs }), ...delegation(startMs + 700, id)];
+
+test("說「下一頁」就換投影片，不經過組長，事情在做時也一樣；前台不用再說", async () => {
+  for (const [text, to] of [["下一頁", "next"], ["夥伴，上一頁", "previous"]] as const)
+    // The 派工 comes before the words, and also when they come very late.
+    for (const lateMs of [100, 1000, 1800]) {
+      const w = await inCall([...ONE_THING, ...page(6000, text, "page", lateMs)]);
+      await w.to(5000);
+      startMember(w, "m1", "打開講義");
+      await w.to(12_000);
+      assert.deepEqual(w.f.slides.turns, [to]);
+      assert.equal(w.agent.prompts.length, 1);
+      assert.deepEqual(w.said().filter((s) => s.delegation === "page"), [{ text: "", delegation: "page" }]);
+      assert.deepEqual(w.agent.stopped, []);
+      await w.buddy.newConversation();
+    }
+});
+
+test("換頁以後，講課和下一件事照常；組長收到的話裡沒有「下一頁」", async () => {
+  const w = await inCall([...page(500), ...teacherSays(3500, ["這一頁講三角形"]), ...teacherSays(6000, ["打開講義"]), ...delegation(7500, "b")]);
+  await w.to(5500);
+  assert.deepEqual(w.agent.prompts, []);
+  await w.to(10_000);
+  assert.deepEqual(w.f.slides.turns, ["next"]);
+  assert.match(w.agent.prompts[0], /^老師：這一頁講三角形\n老師：打開講義\n【第 1 則。派工/);
+});
+
+test("沒有在放映時，「下一頁」是一般的指令：送給組長一次；通話先結束也不會不見", async () => {
+  for (const hangUp of [false, true]) {
+    const w = await inCall(page(500));
+    let answer = (_turned: boolean) => {};
+    w.f.slides.answer = () => new Promise((resolve) => (answer = resolve));
+    await w.to(4000);
+    assert.deepEqual([w.f.slides.turns, w.agent.prompts], [["next"], []]);
+    if (hangUp) w.buddy.click();
+    answer(false);
+    await w.pass(3000);
+    assert.equal(w.agent.prompts.length, 1);
+    assert.match(w.agent.prompts[0], /^老師：下一頁\n【第 1 則。派工/);
+    assert.equal(done(w, "換到下一頁了。"), hangUp ? TEXT.resultKept : TEXT.saidIt);
+    if (!hangUp) assert.deepEqual(w.said().at(-1), { text: "結果：換到下一頁了。", delegation: "page" });
+  }
+});
+
+test("沒有派工的「下一頁」不換頁；「下一頁的標題改成紅色」照樣交給組長", async () => {
+  const lecture = await inCall(teacherSays(500, ["下一頁"]));
+  await lecture.to(6000);
+  const w = await inCall([...teacherSays(500, ["下一頁的標題改成紅色"]), ...delegation(3000, "a")]);
+  await w.to(6000);
+  assert.deepEqual([...lecture.f.slides.turns, ...lecture.agent.prompts, ...w.f.slides.turns], []);
+  assert.match(w.agent.prompts[0], /^老師：下一頁的標題改成紅色\n/);
+});
+
+test("PowerPoint 出錯：前台請老師看一下，不交給組長也不再換一次；開新對話以後才回答沒有放映的，也不送", async () => {
+  const w = await inCall(page(500));
+  w.f.slides.answer = () => Promise.reject(new Error("PowerPoint error 5"));
+  await w.to(5000);
+  assert.deepEqual(w.said(), [{ text: `沒有做成：${TEXT.pageNotTurned}`, delegation: "page" }]);
+  assert.match(w.f.view.bubble!, /PowerPoint 沒有正常回應/);
+  assert.deepEqual([w.agent.prompts.length, w.f.slides.turns.length], [0, 1]);
+  assert.ok(w.f.logLines.includes("slides: PowerPoint error 5"));
+
+  const old = await inCall(page(500));
+  let answer = (_turned: boolean) => {};
+  old.f.slides.answer = () => new Promise((resolve) => (answer = resolve));
+  await old.to(4000);
+  await old.buddy.newConversation();
+  answer(false);
+  await old.pass(3000);
+  assert.deepEqual(old.agent.prompts, []);
+});
