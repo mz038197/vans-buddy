@@ -291,8 +291,8 @@ test("新的通話一開始老師先說別的事，前台只回應那件事：�
   assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionNotAsked);
   w.buddy.click();
   assert.deepEqual(w.cues, ["question", "question"]);
-  // Now the 前台 gets it one more time, and then the teacher answers.
-  const last = await w.callAgain([...answer(200, "幫我查天氣"), ...frontSays(2500, "好，我來查天氣。"), ...frontSays(8000, ASKED), ...answer(15_000, "可以寄")]);
+  // Now the 前台 gets it one more time and reads it in other words, and then the teacher answers.
+  const last = await w.callAgain([...answer(200, "幫我查天氣"), ...frontSays(2500, "好，我來查天氣。"), ...frontSays(8000, "有件事想問，三十位爸爸媽媽都寄嗎？"), ...answer(15_000, "可以寄")]);
   await w.pass(19_000);
   assert.equal(questionsIn(last).length, 1);
   assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionAnswered(true));
@@ -602,6 +602,18 @@ test("掛斷時最後的話還沒讀完，組長就允許了權限請求：那�
   await w.pass();
   assert.deepEqual(again, { answer: null });
   assert.equal(await request(), "yes");
+});
+
+test("通話中送出的話，組長還在讀：步驟不用等，之後掛斷也一樣", async () => {
+  const w = await inCall(ONE_THING);
+  w.agent.hold();
+  await w.to(3500);
+  startMember(w, "m1", "刪除舊名單");
+  w.buddy.toolGate.registerConsent("m1", ["delete"]);
+  assert.deepEqual(await wants(w, "d1"), { answer: null });
+  w.buddy.toolGate.ended("d1", true);
+  w.buddy.click();
+  assert.deepEqual(await wants(w, "d2"), { answer: null });
 });
 
 test("掛斷時沒有晚到的話：步驟不用等", async () => {
