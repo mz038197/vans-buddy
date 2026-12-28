@@ -437,9 +437,128 @@ test("掛斷時才送到的話和那件事無關：組長那一輪做完，或 C
   }
 });
 
+test("組長讀了最後的話，給組員補充：在等的那一步先不做，組員看過補充再決定；那一輪做完以後才做", async () => {
+  const w = await hungUpLate();
+  const step = await wants(w, "d1");
+  await tellMember(w);
+  assert.deepEqual(step, { answer: TEXT.readMessageFirst });
+  // A message that did not come does not take back the one before it.
+  await tellMember(w, "tell-2");
+  void w.buddy.toolGate.mayRun("tell-3", "SendMessage", "", { to: "m1" });
+  w.buddy.toolGate.ended("tell-3", false);
+  w.buddy.toolGate.batchOver(["d1"], "m1");
+  assert.deepEqual(await wants(w, "d2"), { answer: TEXT.readMessageFirst });
+  w.buddy.toolGate.batchOver(["d2"], "m1");
+  const again = await wants(w, "d3");
+  assert.deepEqual(again, {});
+  w.agent.release();
+  await w.pass();
+  assert.deepEqual(again, { answer: null });
+});
+
+test("組長給補充時，組員還在想下一步：那一步也先不做，只擋一次", async () => {
+  const w = await hungUpLate();
+  await tellMember(w);
+  w.agent.release();
+  await w.pass();
+  assert.deepEqual(await wants(w, "d1"), { answer: TEXT.readMessageFirst });
+  w.buddy.toolGate.batchOver(["d1"], "m1");
+  assert.deepEqual(await wants(w, "d2"), { answer: null });
+});
+
+test("補充沒有送到，或組員那時已經停下來、收到補充才再開始：之後的步驟不擋", async () => {
+  const failed = await hungUpLate();
+  void failed.buddy.toolGate.mayRun("tell", "SendMessage", "", { to: "m1" });
+  failed.buddy.toolGate.ended("tell", false);
+  failed.agent.release();
+  await failed.pass();
+  assert.deepEqual(await wants(failed, "d1"), { answer: null });
+  for (const endsFirst of [true, false]) {
+    const w = await hungUpLate();
+    if (endsFirst) w.buddy.memberChanged("m1", false);
+    await tellMember(w);
+    if (!endsFirst) w.buddy.memberChanged("m1", false);
+    w.buddy.memberChanged("m1", true);
+    w.agent.release();
+    await w.pass();
+    assert.deepEqual(await wants(w, "o1", "m1", OPEN), { answer: null });
+  }
+});
+
+test("組長讀最後的話時不會卡住：開始新的通話照樣等它讀完；開新對話和「全部停止」以後，新的組員不用等", async () => {
+  const w = await hungUpLate();
+  const step = await wants(w, "d1");
+  await w.callAgain();
+  assert.deepEqual(step, {});
+  w.agent.release();
+  await w.pass();
+  assert.deepEqual(step, { answer: null });
+
+  // The old turn never ends.
+  const renewed = await hungUpLate();
+  const old = await wants(renewed, "d1");
+  await renewed.buddy.newConversation();
+  assert.deepEqual(old, { answer: TEXT.stepsStopped });
+  startMember(renewed, "n1", "新的事");
+  assert.deepEqual(await wants(renewed, "o1", "n1", OPEN), { answer: null });
+
+  const stopped = await hungUpLate();
+  const waits = await wants(stopped, "d1");
+  stopped.buddy.stopAll();
+  await stopped.pass();
+  assert.deepEqual(waits, { answer: TEXT.stepsStopped });
+  stopped.agent.release();
+  await stopped.pass(100);
+  startMember(stopped, "n1", "新的事");
+  assert.deepEqual(await wants(stopped, "o1", "n1", OPEN), { answer: null });
+});
+
+test("組長讀最後的話讀了 9 分鐘：夥伴先回答，組員再做一次同一步，照樣等", async () => {
+  const w = await hungUpLate();
+  const step = await wants(w, "d1");
+  await w.pass(9 * 60_000);
+  assert.deepEqual(step, { answer: TEXT.waitedTooLong });
+  w.buddy.toolGate.batchOver(["d1"], "m1");
+  const again = await wants(w, "d2");
+  assert.deepEqual(again, {});
+  w.agent.release();
+  await w.pass();
+  assert.deepEqual(again, { answer: null });
+});
+
+test("掛斷時最後的話還沒讀完，組長就允許了權限請求：那一步先不做，組員再做一次時也等它讀完；不用再問老師", async () => {
+  const w = await inCall([...ONE_THING, ...answer(5000, "可以"), ...teacherSays(5900, ["但是不要寄給小明"], { lateMs: 800 })]);
+  await w.to(3500);
+  startMember(w, "m1", "寄成績單");
+  const options = [{ optionId: "no", kind: "reject_once" as const }, { optionId: "yes", kind: "allow_once" as const }];
+  const request = () => w.buddy.permissionRequest({ tool: "Bash", title: "date", options }, "m1");
+  const first = request();
+  await w.pass();
+  assert.equal(question(w), TEXT.questionAsked);
+  await w.to(8000);
+  w.agent.hold();
+  w.buddy.click();
+  await w.pass();
+  assert.match(w.agent.prompts.at(-1)!, /^老師：但是不要寄給小明\n/);
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionLater("m1"));
+  assert.equal(await first, "no");
+  await tellMember(w);
+  assert.deepEqual(await wants(w, "b1", "m1", "Bash", { command: "date" }), { answer: TEXT.readMessageFirst });
+  w.buddy.toolGate.batchOver(["b1"], "m1");
+  const again = await wants(w, "b2", "m1", "Bash", { command: "date" });
+  assert.deepEqual(again, {});
+  w.agent.release();
+  await w.pass();
+  assert.deepEqual(again, { answer: null });
+  assert.equal(await request(), "yes");
+});
+
 test("掛斷時沒有晚到的話：步驟不用等", async () => {
   const w = await hungUpLate(ONE_THING);
   assert.deepEqual(await wants(w, "d1"), { answer: null });
+  await tellMember(w);
+  w.buddy.toolGate.ended("d1", true);
+  assert.deepEqual(await wants(w, "o1", "m1", OPEN), { answer: null });
 });
 
 // ---- 開新對話 ----
@@ -588,6 +707,23 @@ test("開新對話失敗：老師看得到原因；事情還是都停了，原�
 });
 
 // ---- with a fake Claude Code ----
+
+test("真的連線：掛斷時才送到「不要」：同意過的刪除在關卡等；組長停掉組員，或叫它不要做，都沒有刪除", async (t) => {
+  // The words wait from 5400 on, because the 前台 answered them.
+  const script = [...ONE_THING, ...teacherSays(4000, ["舊名單不要刪"], { lateMs: 200 }), ...frontSays(5400, "好。")];
+  for (const [last, why] of [[stopMember("m1"), TEXT.stepsStopped], [tell("m1", [{ tool: OPEN }]), TEXT.readMessageFirst]] as const) {
+    const w = await atWork(t, {
+      prompts: [[[startThing("刪除舊名單", "m1", [longWork("找名單")], [DELETE])], [register("m1", "delete")]], [[{ tool: "ToolSearch", ms: 900 }], [last]]],
+    }, script);
+    await w.until(() => w.started.length === 1 && w.told().includes(TEXT.consentRegistered(["delete"])));
+    w.buddy.click();
+    await w.until(() => w.told().includes(why));
+    assert.match(w.prompts()[1], /^老師：舊名單不要刪\n/);
+    if (why === TEXT.readMessageFirst) await w.until(() => w.ran().includes(OPEN));
+    assert.deepEqual(w.work.done, ["找名單"]);
+    assert.ok(!w.ran().includes("Bash"));
+  }
+});
 
 test("真的連線：掛斷以後組員做完，組長說的結果留到下次通話，新的通話收得到", async (t) => {
   const w = await atWork(t, {

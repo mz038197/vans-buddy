@@ -136,9 +136,9 @@ export const TEXT = {
     `【夥伴通知。權限請求 ${request}：組員 ${member} 停在這一步等老師：${step}。${question}先用 say（question）問老師，說出這一步要做什麼。讀了老師的回答，再用 answer_permission（request ${request}）回答。問的時候，member 填 ${member}。${note}】`,
   permissionNotAsked: "沒有允許：你還沒有問老師，或老師在問題以後還沒有說話。先用 say（question）問，等老師回答。不能代替老師回答。",
   permissionGone: (request: number) => `沒有權限請求 ${request}：已經回答過、等太久，或組員不需要了。`,
-  /** The step uses the 畫面, or 3 others work. So it does not run at once. */
+  /** The step uses the 畫面, 3 others work, or the 組長 did not finish the last words of a 通話. So it does not run at once. */
   permissionLater: (member: string) =>
-    `老師的同意已經記下，但是組員 ${member} 這一次先不做，因為它等老師的時候，視窗的內容可能變了，或別的事還在做。用 SendMessage 叫它再做一次同一步；那一步用到視窗時，先重新讀取視窗。內容和老師同意的一樣時才做，不用再問老師。不一樣時，要它停下來告訴你。`,
+    `老師的同意已經記下，但是組員 ${member} 這一次先不做，因為它等老師的時候，視窗的內容可能變了，別的事還在做，或老師掛斷前又說了話。用 SendMessage 叫它再做一次同一步；那一步用到視窗時，先重新讀取視窗。內容和老師同意的一樣時才做，不用再問老師。不一樣時，要它停下來告訴你。`,
   /** Without names: the 夥伴 knows only what the 組長 called a thing when it had to wait, and that can be old. */
   placeFree: "現在有空位。還有排隊的事沒有派過，而且老師還要做時，現在派一件。已經派過的，或老師取消的，不要再派。",
   /** After questionAsked. */
@@ -159,6 +159,7 @@ export const TEXT = {
   /** For the 前台. */
   thingWaits: (thing: string) => `${thing ? `「${thing}」` : "這件事"}等前面的事做完再做。`,
   readFirst: "夥伴擋住這一步，所以沒有做：你離開過畫面，或老師剛回答，視窗的內容可能變了。先用 desktop_snapshot、desktop_find 或 desktop_screenshot 重新讀取視窗，再做一次。內容和老師同意的不一樣時，不要做，停下來告訴組長。",
+  readMessageFirst: "夥伴擋住這一步，所以沒有做：老師又說了話，組長剛剛傳了新的訊息給你，你還沒有看到。先看那則訊息，再決定這一步還要不要做。",
   lookFirst: "夥伴擋住這一步，所以沒有做：你在同一批裡才重新讀取視窗，還沒有看到結果。先看讀取的結果。內容和老師同意的一樣時，再做一次；不一樣時，不要做，停下來告訴組長。",
   waitedTooLong: "夥伴擋住這一步，所以沒有做：它等了 9 分鐘還沒有輪到，因為別的事還在做。不是做不到。再呼叫一次同一步，繼續等。不要換別的方法做。",
   memberCannotSpeak: "夥伴擋住這一步：組員不能對老師說話。做完或要問老師時，停下來告訴組長。",

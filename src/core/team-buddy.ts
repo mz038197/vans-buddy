@@ -128,6 +128,11 @@ export class TeamBuddy {
    */
   private readonly lastWords = new Set<Sent>();
   /**
+   * The 組長 gives these 組員 at work a message in that time. true: they got it, so the next step that they ask for can be from before they read it.
+   * false: it is on its way.
+   */
+  private readonly additions = new Map<string, boolean>();
+  /**
    * The teacher agreed to one step with this tool, by 組員. It did not run yet.
    * `ends`: after so many ends of its work the 同意 is gone. null: the 組長 did not tell the 組員 yet.
    */
@@ -186,7 +191,11 @@ export class TeamBuddy {
       // The step can come before the news of the start of its 組員.
       working: (by) => !this.renewing && (by === "" || this.members.has(by) || !this.starting[0]?.stopped),
       dictating: () => this.dictation,
-      waits: (by) => this.held.includes(by) || (by !== "" && this.lastWords.size > 0),
+      waits: (by) => {
+        // The answer ends the batch, and then the 組員 reads the message.
+        if (this.additions.get(by) && this.additions.delete(by)) return TEXT.readMessageFirst;
+        return this.held.includes(by) || (by !== "" && this.lastWords.size > 0);
+      },
       screen: this.screen,
       refuse: (tool, by, input, id) => this.refuse(tool, by, input, id),
       over: (tool, by, ok, id, input) => {
@@ -195,6 +204,10 @@ export class TeamBuddy {
         if (tool === START_MEMBER && !ok) this.starting = this.starting.filter((one) => one.id !== id);
         if (tool === CALL_MEMBER && !ok) for (const one of this.members.values()) if (one.state === "called" && one.calledBy === id) one.state = "rests";
         if ((tool === START_MEMBER || tool === CALL_MEMBER) && !ok) this.placeChanged();
+        if (tool === CALL_MEMBER && this.additions.has(String(input.to))) {
+          if (ok) this.additions.set(String(input.to), true);
+          else if (!this.additions.get(String(input.to))) this.additions.delete(String(input.to));
+        }
         // It gave the answer to a 組員, or it registered the 同意.
         if (by === "" && ok && (tool === CALL_MEMBER || tool === REGISTER_CONSENT)) {
           const to = tool === CALL_MEMBER ? input.to : input.member;
@@ -251,6 +264,8 @@ export class TeamBuddy {
         this.tellStopped("other", this.block([id, known]));
       }
       if (known?.state === "works") known.state = "rests";
+      // When it goes on, it starts with the message.
+      this.additions.delete(id);
       this.toolGate.dropConsent(id);
       this.screen.release(id);
       const grant = this.grants.get(id);
@@ -341,6 +356,8 @@ export class TeamBuddy {
     this.members.clear();
     this.starting = [];
     this.held = [];
+    this.lastWords.clear();
+    this.additions.clear();
     this.grants.clear();
     this.waitingThings.clear();
     this.holds.clear();
@@ -485,10 +502,10 @@ export class TeamBuddy {
     if (this.atWork > MAX_MEMBERS && !this.held.includes(id)) this.held.push(id);
   }
 
-  /** The teacher agreed to a step of this 組員. Must it come again, so that the 組員 reads the window first? */
+  /** The teacher agreed to a step of this 組員. Must it come again, so that the 組員 reads the window first, or so that it waits for the last words? */
   private mustComeAgain(id: string, tool = ""): boolean {
     this.worksAgain(id);
-    if (!this.held.includes(id) && (!usesScreen(tool) || (!needsRead(tool) && !this.dictation && this.screen.takeFree(id)))) return false;
+    if (!this.lastWords.size && !this.held.includes(id) && (!usesScreen(tool) || (!needsRead(tool) && !this.dictation && this.screen.takeFree(id)))) return false;
     this.grants.set(id, { tool, ends: null });
     const member = this.members.get(id);
     if (member) member.asks = true;
@@ -743,6 +760,7 @@ export class TeamBuddy {
       const grant = this.grants.get(String(input.to));
       // It can end before it reads the message. Then Claude Code calls it again by itself (seen with the real one, VC-655).
       if (grant) grant.ends = member?.state === "works" ? 2 : 1;
+      if (member?.state === "works" && this.lastWords.size && !this.additions.has(String(input.to))) this.additions.set(String(input.to), false);
       if (member?.state !== "rests") return null;
       // Without a name in the question, it is for the 組員 that gets a message after the answer.
       const answered = member.asks || this.questions.answeredForNobody;
