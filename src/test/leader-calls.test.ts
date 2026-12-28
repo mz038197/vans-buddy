@@ -629,6 +629,8 @@ test("「不要」在掛斷前已經送出，組長還在讀：通話中不用�
     await w.pass(60_000);
     // A new 通話 changes nothing.
     await w.callAgain();
+    w.buddy.toolGate.check();
+    await w.pass();
     assert.deepEqual(step, {});
     if (stops) w.buddy.stopMember("m1");
     w.agent.release();
@@ -834,6 +836,13 @@ test("老師說「全部停」或開新對話，那一則才結束或出錯：�
     startMember(w, "n1", "新的事");
     assert.equal(await registers(w, "r2"), null);
   }
+  // It failed before 開新對話: the new 組長 has nothing to do with that.
+  const w = await inCall(LATE_NO);
+  w.agent.prompt = () => Promise.reject(new Error("已結束"));
+  await w.to(5000);
+  await w.buddy.newConversation();
+  startMember(w, "n1", "新的事");
+  assert.equal(await registers(w, "r1"), null);
 });
 
 // ---- 「停」不知道要停哪一件，就掛斷 ----
