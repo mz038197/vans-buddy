@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { TEXT } from "../core/text";
 import { LEAD_RULES } from "../main/team-rules";
 import { delegation, type FakeCall, frontSays, teacherSays } from "./fake-call";
-import { atWork, inCall, longWork, ONE_THING, OPEN, say, startThing } from "./fake-team";
+import { atWork, DELETE, inCall, longWork, ONE_THING, OPEN, register, say, startThing, stopMember, tell } from "./fake-team";
 
 type Words = Awaited<ReturnType<typeof inCall>>;
 /** Message 1 is 「幫我打開講義」, and 組員 m1 does it. The teacher hung up. */
@@ -372,6 +372,74 @@ test("掛斷時沒有理由送的話，例如講課，還是不送；「全部�
   stop.buddy.click();
   await stop.pass(6000);
   assert.ok(!stop.agent.prompts.slice(1).some((text) => text.startsWith("老師：")));
+});
+
+/** 組員 m1 works, and it may delete. The teacher said 「但是不要寄給小明」 and hung up. The turn of the 組長 that reads this goes on until release(). */
+async function hungUpLate(script = LATE_NO) {
+  const w = await inCall(script);
+  await w.to(3300);
+  startMember(w, "m1", "刪除舊名單");
+  w.buddy.toolGate.registerConsent("m1", ["delete"]);
+  await w.to(3500);
+  w.agent.hold();
+  w.buddy.click();
+  await w.pass();
+  assert.equal(w.agent.prompts.length, script === ONE_THING ? 1 : 2);
+  return w;
+}
+/** A 組員 wants to do a step. `answer`: undefined while it waits, null when it runs. */
+async function wants(w: Words, id: string, member = "m1", tool = "Bash", input: Record<string, unknown> = DELETE_IT[2]) {
+  const step: { answer?: string | null } = {};
+  void w.buddy.toolGate.mayRun(id, tool, member, input).then((answer) => (step.answer = answer));
+  await w.pass();
+  return step;
+}
+/** The 組長 gives m1 a message. */
+async function tellMember(w: Words, id = "tell") {
+  assert.equal(await w.buddy.toolGate.mayRun(id, "SendMessage", "", { to: "m1" }), null);
+  w.buddy.toolGate.ended(id, true);
+  w.buddy.toolGate.batchOver([id]);
+  await w.pass();
+}
+
+test("掛斷時才送到「不要」或「停」：組長讀完以前，同意過的步驟也先等；組長停掉組員，那一步就不做", async () => {
+  for (const words of ["但是不要寄給小明", "那個停掉好了"]) {
+    const w = await hungUpLate(LATE_NO.map((e) => (e.event.type === "words" && e.event.text === "但是不要寄給小明" ? { ...e, event: { ...e.event, text: words } } : e)));
+    assert.ok(w.agent.prompts.at(-1)!.startsWith(`老師：${words}\n`));
+    const step = await wants(w, "d1");
+    await w.pass(60_000);
+    assert.deepEqual(step, {});
+    w.buddy.stopMember("m1");
+    w.agent.release();
+    await w.pass();
+    assert.deepEqual(step, { answer: TEXT.stepsStopped });
+  }
+});
+
+test("掛斷時才送到的話和那件事無關：組長那一輪做完，或 Claude Code 出錯，那一步就做；組長自己的步驟不用等", async () => {
+  for (const fails of [false, true]) {
+    const w = await inCall(LATE_NO);
+    await w.to(3500);
+    startMember(w, "m1", "刪除舊名單");
+    w.buddy.toolGate.registerConsent("m1", ["delete"]);
+    let settle = () => {};
+    w.agent.prompt = () => new Promise((resolve, reject) => (settle = () => (fails ? reject(new Error("已結束")) : resolve(""))));
+    w.buddy.click();
+    const step = await wants(w, "d1");
+    startMember(w, "m2", "查天氣");
+    assert.deepEqual(await wants(w, "own", "", "ToolSearch"), { answer: null });
+    const other = await wants(w, "o1", "m2", OPEN);
+    await w.pass(5000);
+    assert.deepEqual([step, other], [{}, {}]);
+    settle();
+    await w.pass();
+    assert.deepEqual([step, other], [{ answer: null }, { answer: null }]);
+  }
+});
+
+test("掛斷時沒有晚到的話：步驟不用等", async () => {
+  const w = await hungUpLate(ONE_THING);
+  assert.deepEqual(await wants(w, "d1"), { answer: null });
 });
 
 // ---- 開新對話 ----

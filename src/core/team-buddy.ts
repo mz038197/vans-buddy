@@ -123,6 +123,11 @@ export class TeamBuddy {
   /** The teacher answered these while MAX_MEMBERS others worked. Their steps wait until one of the others is over, and no new 組員 goes before them. */
   private held: string[] = [];
   /**
+   * The messages that went out at 掛斷 and that the 組長 did not finish yet. They can say 「不要」 or 「停」, and nobody can say it again.
+   * So until then, no step of a 組員 starts.
+   */
+  private readonly lastWords = new Set<Sent>();
+  /**
    * The teacher agreed to one step with this tool, by 組員. It did not run yet.
    * `ends`: after so many ends of its work the 同意 is gone. null: the 組長 did not tell the 組員 yet.
    */
@@ -181,7 +186,7 @@ export class TeamBuddy {
       // The step can come before the news of the start of its 組員.
       working: (by) => !this.renewing && (by === "" || this.members.has(by) || !this.starting[0]?.stopped),
       dictating: () => this.dictation,
-      waits: (by) => this.held.includes(by),
+      waits: (by) => this.held.includes(by) || (by !== "" && this.lastWords.size > 0),
       screen: this.screen,
       refuse: (tool, by, input, id) => this.refuse(tool, by, input, id),
       over: (tool, by, ok, id, input) => {
@@ -685,12 +690,16 @@ export class TeamBuddy {
     const n = this.sent.push(message);
     const about = TEXT.messageAbout(n, reason, teacher !== undefined);
     const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), about].join("\n");
+    // The 通話 is over already.
+    if (this.talk !== talk) this.lastWords.add(message);
     try {
       await this.prompt(text, "message");
     } catch (err) {
       // Without a 派工, the teacher does not wait for anything.
       if (delegation !== undefined && n > this.oldSent) this.tellResult(message, words, { ok: false, text: reasonOf(err) });
       return;
+    } finally {
+      if (this.lastWords.delete(message)) this.toolGate.check();
     }
     // The 前台 must not wait for words about a 派工 that has nothing to do.
     if (delegation !== undefined && this.talk === talk && !message.spoke) talk.call.say("", delegation);
