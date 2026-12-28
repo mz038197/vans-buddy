@@ -1,6 +1,6 @@
 // What the 組長 gets to read of a 通話, and when (ADR 0012 「送多少話給組長」). A lecture goes nowhere: only a 派工, an answer of the
 // 前台, or the late rest of a sentence sends words.
-import { HANG_UP, NEXT_PAGE, PREVIOUS_PAGE } from "./fixed-phrases";
+import { HANG_UP, NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE, STOP, STOP_ALL } from "./fixed-phrases";
 import type { Clock } from "./ports";
 import { NEW_SENTENCE_MS, type Line, type TeacherSentence, type Transcript } from "./transcript";
 
@@ -20,6 +20,10 @@ const WINDOW_MS = 120_000;
 const SETTLE_MS = 600;
 /** But a 派工 waits at most this long. */
 const LIMIT_MS = 2000;
+/** A 派工 comes at most this long after the last word of its sentence (VC-329). */
+const SOON_MS = 1400;
+/** The teacher cannot say 「下一頁」 as a new sentence in less time than this: a break, and 3 characters. */
+const PAGE_TURN_MS = NEW_SENTENCE_MS + 450;
 /** The 前台 answered, and still there is no 派工. */
 const NO_DISPATCH_MS = 2500;
 
@@ -28,6 +32,8 @@ interface WaitingDispatch { readonly id: string; readonly at: number }
 export class TeamMessages {
   /** The 派工 that no message had yet, oldest first. The newest can be for 「下一頁」, and then the words before it still go with the one before. */
   private dispatches: WaitingDispatch[] = [];
+  /** When the 派工 came that are used up, oldest first. */
+  private readonly usedAt: number[] = [];
   private timer: unknown = null;
   /** When the last words of anybody arrived. */
   private wordsAt = -Infinity;
@@ -79,7 +85,11 @@ export class TeamMessages {
     this.dispatches = this.dispatches.filter((one) => one.id !== id);
     this.wordsAt = Math.min(this.wordsAt, sentence.startMs);
     // A decided 派工 without new words was for a sentence that went out before. An undecided one can still get its words.
-    if (!this.unsent().some(isTeacher)) this.replaceAll(this.dispatches.filter((one) => !this.undecided.has(one.id)));
+    if (!this.unsent().some(isTeacher)) {
+      const over = this.dispatches.filter((one) => !this.undecided.has(one.id));
+      this.usedAt.push(...over.map((one) => one.at));
+      this.replaceAll(over);
+    }
     this.check();
   }
 
@@ -134,9 +144,10 @@ export class TeamMessages {
     if (!next || (!atOnce && this.undecided.size && lines.some(mayBeOwn))) return;
     const wait = next.at - this.now();
     if (wait > 0 && !atOnce) return void (this.timer = this.clock.setTimeout(() => this.check(), wait));
+    this.usedAt.push(...this.dispatches.map((one) => one.at));
     const delegation = this.dispatches.pop()?.id;
     this.replaceAll(this.dispatches);
-    this.send(next.reason, lines, delegation);
+    this.send(next.reason, next.lines ?? lines, delegation);
   }
 
   private send(reason: MessageReason, lines: Line[], delegation?: string) {
@@ -151,8 +162,8 @@ export class TeamMessages {
     return lines.filter((line) => !isTeacher(line) || !this.leftOut.some((one) => one.startMs === line.startMs && line.endMs <= one.endMs));
   }
 
-  /** Why and when these lines go to the 組長, or null while there is no reason. */
-  private next(lines: Line[]): { reason: MessageReason; at: number } | null {
+  /** Why and when these lines go to the 組長, or null while there is no reason. With `lines`, only those go. */
+  private next(lines: Line[]): { reason: MessageReason; at: number; lines?: Line[] } | null {
     const first = lines.find(isTeacher);
     const dispatch = this.dispatches.at(-1);
     if (dispatch) {
@@ -161,8 +172,28 @@ export class TeamMessages {
     }
     if (!first) return null;
     if (first.startMs - this.sentEndMs < NEW_SENTENCE_MS) return { reason: "rest", at: this.wordsAt + SETTLE_MS };
+    const late = lines.filter((line) => !isTeacher(line) || !this.isOwn(line));
+    const rest = late.filter((line) => isTeacher(line) && this.usedAt.some((at) => line.startMs < at && this.isForLeader(at))).at(-1);
+    // Words in time can still get their own 派工.
+    if (rest) return { reason: "rest", at: Math.max(this.wordsAt + SETTLE_MS, rest.endMs + SOON_MS), lines: late };
     const answered = this.ownAnswers().some((ms) => ms >= first.startMs);
     return answered ? { reason: "answered", at: this.wordsAt + NO_DISPATCH_MS } : null;
+  }
+
+  /** Is this line a sentence that the 夥伴 does itself? Then it goes its own way, also when it arrives late. */
+  private isOwn({ startMs }: Line): boolean {
+    return this.transcript.between(startMs, startMs + 1).some(isOwnCommand);
+  }
+
+  /**
+   * Was the 派工 of this time for something that the 組長 does? Only its own sentence shows it. When the last words that are there ended
+   * earlier, a 「下一頁」 can still come for it, and then those words can be a lecture.
+   */
+  private isForLeader(at: number): boolean {
+    const near = this.transcript.between(at - PAGE_TURN_MS + 1, at).filter((one) => one.text);
+    // After 「下一頁」 the teacher goes on with the lecture at once.
+    const own = near.filter((one) => one.endMs <= at).at(-1) ?? near.at(-1);
+    return own !== undefined && !isOwnCommand(own);
   }
 
   /**
@@ -186,5 +217,6 @@ export class TeamMessages {
 }
 
 export const isTeacher = (line: Line) => line.who === "teacher";
+const isOwnCommand = (sentence: TeacherSentence) => [HANG_UP, STOP, STOP_ALL, NEXT_PAGE, PREVIOUS_PAGE, NEW_CONVERSATION].some((command) => sentence.says(command));
 /** The 夥伴 can do this whole line itself. */
 const mayBeOwn = (line: Line) => isTeacher(line) && [HANG_UP, NEXT_PAGE, PREVIOUS_PAGE].some((command) => command.find(line.text) !== null);
