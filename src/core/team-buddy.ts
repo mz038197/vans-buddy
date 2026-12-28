@@ -82,8 +82,11 @@ interface Member {
 /**
  * A text that the 組長 did not finish yet. `kind`: words of a 通話, a notice, or the notice that everything stopped.
  * `tells`: what it says that was stopped. `stopped`: the teacher does not want it any more.
+ * `said`: it has something that the teacher said.
  */
-interface Prompt { readonly kind: "message" | "notice" | "allStopped"; readonly tells: Stopped[]; stopped: boolean }
+interface Prompt { readonly kind: "message" | "notice" | "allStopped"; readonly tells: Stopped[]; readonly said?: Said; stopped: boolean }
+/** Something that the teacher said in `talk`. It can be 「不要」 or 「停」. */
+interface Said { readonly talk: Talk | null }
 /** What was stopped, for the 組長 and for the teacher. `member`: null when it did not start yet. */
 interface Stopped { member: string | null; thing: string; steps: number; tools: string[] }
 /** A message that the 組長 got. */
@@ -122,11 +125,6 @@ export class TeamBuddy {
   private starting: { readonly id: string; readonly thing: string; stopped: boolean }[] = [];
   /** The teacher answered these while MAX_MEMBERS others worked. Their steps wait until one of the others is over, and no new 組員 goes before them. */
   private held: string[] = [];
-  /**
-   * The messages that went out at 掛斷 and that the 組長 did not finish yet. They can say 「不要」 or 「停」, and nobody can say it again.
-   * So until then, no step of a 組員 starts.
-   */
-  private readonly lastWords = new Set<Sent>();
   /**
    * The 組長 gives these 組員 at work a message in that time. true: they got it, so the next step that they ask for can be from before they read it.
    * false: it is on its way.
@@ -194,7 +192,7 @@ export class TeamBuddy {
       waits: (by) => {
         // The answer ends the batch, and then the 組員 reads the message.
         if (this.additions.get(by) && this.additions.delete(by)) return TEXT.readMessageFirst;
-        return this.held.includes(by) || (by !== "" && this.lastWords.size > 0);
+        return this.held.includes(by) || (by !== "" && this.readsLastWords);
       },
       screen: this.screen,
       refuse: (tool, by, input, id) => this.refuse(tool, by, input, id),
@@ -356,7 +354,6 @@ export class TeamBuddy {
     this.members.clear();
     this.starting = [];
     this.held = [];
-    this.lastWords.clear();
     this.additions.clear();
     this.grants.clear();
     this.waitingThings.clear();
@@ -505,7 +502,7 @@ export class TeamBuddy {
   /** The teacher agreed to a step of this 組員. Must it come again, so that the 組員 reads the window first, or so that it waits for the last words? */
   private mustComeAgain(id: string, tool = ""): boolean {
     this.worksAgain(id);
-    if (!this.lastWords.size && !this.held.includes(id) && (!usesScreen(tool) || (!needsRead(tool) && !this.dictation && this.screen.takeFree(id)))) return false;
+    if (!this.readsLastWords && !this.held.includes(id) && (!usesScreen(tool) || (!needsRead(tool) && !this.dictation && this.screen.takeFree(id)))) return false;
     this.grants.set(id, { tool, ends: null });
     const member = this.members.get(id);
     if (member) member.asks = true;
@@ -705,16 +702,13 @@ export class TeamBuddy {
     const n = this.sent.push(message);
     const about = TEXT.messageAbout(n, reason, teacher !== undefined);
     const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), about].join("\n");
-    // The 通話 is over already.
-    if (this.talk !== talk) this.lastWords.add(message);
     try {
-      await this.prompt(text, "message");
+      // At 掛斷, also a 派工 without new words: nothing comes after it.
+      await this.prompt(text, "message", [], teacher || this.talk !== talk ? { talk } : undefined);
     } catch (err) {
       // Without a 派工, the teacher does not wait for anything.
       if (delegation !== undefined && n > this.oldSent) this.tellResult(message, words, { ok: false, text: reasonOf(err) });
       return;
-    } finally {
-      if (this.lastWords.delete(message)) this.toolGate.check();
     }
     // The 前台 must not wait for words about a 派工 that has nothing to do.
     if (delegation !== undefined && this.talk === talk && !message.spoke) talk.call.say("", delegation);
@@ -725,8 +719,8 @@ export class TeamBuddy {
     return this.prompt(text, kind, tells).catch((err) => this.ports.log?.(`the 組長 did not get a notice: ${reasonOf(err)}`));
   }
 
-  private async prompt(text: string, kind: Prompt["kind"], tells: Stopped[] = []) {
-    const prompt: Prompt = { kind, tells, stopped: false };
+  private async prompt(text: string, kind: Prompt["kind"], tells: Stopped[] = [], said?: Said) {
+    const prompt: Prompt = { kind, tells, said, stopped: false };
     this.prompts.add(prompt);
     const { stopRead } = this;
     try {
@@ -739,7 +733,16 @@ export class TeamBuddy {
       if (!prompt.stopped) this.endsRead = ends;
     } finally {
       this.prompts.delete(prompt);
+      if (said) this.toolGate.check();
     }
+  }
+
+  /**
+   * The 組長 did not finish something that the teacher said in a 通話 that is over. It can say 「不要」 or 「停」, and nobody can say it again.
+   * So until then, no step of a 組員 starts.
+   */
+  private get readsLastWords(): boolean {
+    return [...this.prompts].some(({ said }) => said && said.talk !== this.talk);
   }
 
   /** The rules for the steps of the 組長 and of the 組員 that the gate alone does not know. */
@@ -758,7 +761,7 @@ export class TeamBuddy {
       const grant = this.grants.get(String(input.to));
       // It can end before it reads the message. Then Claude Code calls it again by itself (seen with the real one, VC-655).
       if (grant) grant.ends = member?.state === "works" ? 2 : 1;
-      if (member?.state === "works" && this.lastWords.size && !this.additions.has(String(input.to))) this.additions.set(String(input.to), false);
+      if (member?.state === "works" && this.readsLastWords && !this.additions.has(String(input.to))) this.additions.set(String(input.to), false);
       if (member?.state !== "rests") return null;
       // Without a name in the question, it is for the 組員 that gets a message after the answer.
       const answered = member.asks || this.questions.answeredForNobody;
