@@ -12,6 +12,8 @@ interface OpenQuestion<Talk> {
   readonly text: string;
   /** The number of the message that it belongs to. */
   readonly about: number;
+  /** The 組員 that needs the answer, when the 組長 told it. */
+  readonly member?: string;
   /** When the 前台 got it, in `talk`. */
   readonly askedMs: number;
   /** The 組長 got words that the teacher said after that. */
@@ -21,6 +23,7 @@ interface OpenQuestion<Talk> {
 
 /** A 組員 waits, because a 權限開關 is off. */
 interface PermissionWait<Talk> {
+  readonly member: string;
   /** The newest question that the 組長 asked while this one waits. */
   question: OpenQuestion<Talk> | null;
   /** Start its time again. */
@@ -46,13 +49,13 @@ export class TeamQuestions<Talk> {
   }
 
   /** The 前台 got this question. */
-  asked(talk: Talk, about: number, text: string, askedMs: number): void {
+  asked(talk: Talk, about: number, text: string, askedMs: number, member?: string): void {
     this.end();
     const timer = this.clock.setTimeout(() => {
       this.end();
       this.tell(TEXT.questionTimeout(text, about));
     }, ANSWER_LIMIT_MS);
-    this.open = { talk, about, text, askedMs, replied: false, timer };
+    this.open = { talk, about, text, member, askedMs, replied: false, timer };
     for (const permission of this.permissions.values()) {
       permission.question = this.open;
       permission.restart();
@@ -80,6 +83,7 @@ export class TeamQuestions<Talk> {
       const n = ++this.permissionCount;
       let timer: unknown;
       const permission: PermissionWait<Talk> = {
+        member,
         question: null,
         restart: () => {
           this.clock.clearTimeout(timer);
@@ -106,6 +110,23 @@ export class TeamQuestions<Talk> {
     permission.end(agree);
     this.goesOn();
     return TEXT.permissionAnswered(agree);
+  }
+
+  /** This 組員 was stopped: nobody needs an answer for it any more. */
+  stopped(member: string): void {
+    for (const permission of [...this.permissions.values()]) {
+      if (permission.member !== member) continue;
+      permission.end(false);
+      if (this.open && permission.question === this.open && this.open.member === undefined) this.end();
+    }
+    if (this.open?.member === member) this.end();
+  }
+
+  /** The teacher stopped what the open question is about. Returns it, or null. */
+  drop(): { member?: string } | null {
+    const { open } = this;
+    this.end();
+    return open;
   }
 
   private end() {

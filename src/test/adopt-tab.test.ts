@@ -310,3 +310,18 @@ test("加入夥伴分頁：要先離開舊群組時，時限也是 10 秒", asyn
   await run;
   assert.equal(outcome, "加入夥伴分頁超過 10 秒，放棄了。");
 });
+
+test("加入夥伴分頁：做到一半組員被停掉時，不再做後面的步驟，並關掉打開的選單", async () => {
+  const d = fakeChrome([{ id: "w-1", tabs: ["Example Domain", BUDDY] }], { focused: "w-1" });
+  const stop = new AbortController();
+  const command: DesktopCommand = async (args) => {
+    const result = await d.command(args);
+    if (args[0] === "mouse-click") stop.abort();
+    return result;
+  };
+  const tool = buddyTabTools(command, new FakeClock(), () => SESSION).find((t) => t.name === "adopt_tab")!;
+  await assert.rejects(async () => tool.run({}, { signal: new AbortController().signal, stopped: stop.signal }));
+  await settle();
+  assert.deepEqual(d.tabs("w-1"), ["Example Domain", BUDDY]);
+  assert.equal(d.menuOpen(), false);
+});

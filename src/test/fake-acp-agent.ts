@@ -61,6 +61,8 @@ export interface FakeStep {
   inside?: FakeStep[][];
   /** With `inside`: a background 組員 with this agentId does them. The tool gives its result at once. */
   member?: string;
+  /** With `member`: it goes on after a stop, so only the 夥伴 holds its later steps back. */
+  deaf?: boolean;
   /** What Claude Code writes before the step. It is no tool call. */
   writes?: string;
 }
@@ -77,6 +79,7 @@ export interface LeadScript {
  * one has no PostToolUse hook. It does not stop by itself after session/cancel, so only the gate holds the steps back.
  */
 async function runBatches(sessionId: string, batches: FakeStep[][], parent?: string, member?: string) {
+  const worker = member === undefined ? undefined : workers.get(member);
   const agent = member ? { agent_id: member } : parent && { agent_id: `agent-of-${parent}` };
   // With the capability, a background 組員 has its own ACP session, with its agentId as the id.
   const updates = (subagents && member) || sessionId;
@@ -100,35 +103,45 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
     }
     return false;
   };
-  const run = async ({ id, tool, input = {}, response = "ok", how, permission, ms = 0, inside, member: starts }: FakeStep & { id: string }) => {
+  const run = async ({ id, tool, input = {}, response = "ok", how, permission, ms = 0, inside, member: starts, deaf }: FakeStep & { id: string }) => {
     const step = { tool_use_id: id, tool_name: tool, tool_input: input };
     if (how === "lost") return;
     // The adapter does not send the call that starts a 組員, only one that failed.
     const over = (status: string): void => {
       if (!(subagents && starts && status === "completed")) update(updates, { sessionUpdate: "tool_call_update", toolCallId: id, status });
     };
-    if (how === "invalid" || (await hook("PreToolUse", step)) || how === "refused") return over("failed");
+    // Claude Code looks at the task before any hook.
+    const notRunning = tool === "TaskStop" && !workers.has(String(input.task_id));
+    if (how === "invalid" || notRunning || (await hook("PreToolUse", step)) || how === "refused") return over("failed");
     if (permission && !(await allowed(updates, id, tool, permission))) {
       told("no permission");
       return over("failed");
     }
     if (logFile) appendFileSync(logFile, JSON.stringify({ ran: tool }) + "\n");
     if (inside && starts) {
-      const work = background(sessionId, inside, id, starts);
-      if (!subagents) await work;
+      const busy = workers.get(starts);
+      // It reads the message after the step that it does now.
+      if (busy) busy.batches.push(...inside);
+      else {
+        const work = background(sessionId, inside, id, starts, deaf);
+        if (!subagents) await work;
+      }
     } else if (inside) await runBatches(sessionId, inside, id);
     await new Promise((resolve) => setTimeout(resolve, ms));
     let failed = how === "fails";
-    const own = /^mcp__vans__(ask_teacher|register_consent|say|answer_permission)$/.exec(tool)?.[1];
+    const own = /^mcp__vans__(ask_teacher|register_consent|say|answer_permission|stop_member|long_work)$/.exec(tool)?.[1];
     if (own && vans.has(sessionId)) {
-      const answer = await callVans(sessionId, own, step.tool_input);
+      const answer = await callVans(sessionId, own, step.tool_input, id);
+      if (worker?.stopped) return; // Claude Code did not wait for it.
       told((response = answer.text));
       failed = answer.isError;
     }
     await hook(failed ? "PostToolUseFailure" : "PostToolUse", failed ? step : { ...step, tool_response: [{ type: "text", text: response }] });
     over(failed ? "failed" : "completed");
   };
+  // A message for a 組員 at work adds to `batches`.
   for (const batch of batches) {
+    if (worker?.stopped) return;
     const steps = batch.map((step) => ({ ...step, id: `toolu_${nextOwnId++}` }));
     for (const { id, tool, writes, member: starts } of steps) {
       if (writes) update(updates, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: writes } });
@@ -165,23 +178,34 @@ async function allowed(sessionId: string, toolCallId: string, tool: string, perm
 let leadTurns: Promise<void> = Promise.resolve();
 const leadTurn = (turn: () => Promise<void>): Promise<void> => (leadTurns = leadTurns.then(turn));
 
-/** A background 組員 works. Its end starts the next turn of the 組長, which has no prompt. */
-async function background(sessionId: string, batches: FakeStep[][], call: string, member: string) {
+/** The background 組員 that work now. */
+const workers = new Map<string, { batches: FakeStep[][]; stopped: boolean; stop(): void }>();
+
+/**
+ * A background 組員 works. Its end, also after a stop, starts the next turn of the 組長, which has no prompt.
+ * As in the trial of VC-407, a stop ends the 組員 at once, but its running 夥伴 tool hears nothing of it.
+ */
+async function background(sessionId: string, batches: FakeStep[][], call: string, member: string, deaf = false) {
   const state = (now: object) => subagents && update(sessionId, { sessionUpdate: "subagent_update", sessionId: member, state: now });
   state({ state: "running" });
-  await runBatches(sessionId, batches, call, member);
-  state({ state: "idle", stopReason: "end_turn" });
+  let stop = () => {};
+  const stopped = new Promise<void>((resolve) => (stop = resolve));
+  const worker = { batches, stopped: false, stop: () => void (deaf || ((worker.stopped = true), stop())) };
+  workers.set(member, worker);
+  await Promise.race([runBatches(sessionId, batches, call, member), stopped]);
+  workers.delete(member);
+  state({ state: "idle", stopReason: worker.stopped ? "cancelled" : "end_turn" });
   const next = lead?.ends?.shift();
   if (next) await (subagents ? leadTurn(() => runBatches(sessionId, next)) : runBatches(sessionId, next));
 }
 
 /** Call a tool of the 夥伴 MCP, over its real HTTP. */
-async function callVans(sessionId: string, name: string, args: object): Promise<{ text: string; isError: boolean }> {
+async function callVans(sessionId: string, name: string, args: object, id: string): Promise<{ text: string; isError: boolean }> {
   const { url, headers } = vans.get(sessionId)!;
   const res = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...Object.fromEntries(headers.map((h) => [h.name, h.value])) },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "claudecode/toolUseId": id } } }),
   });
   const { result, error } = JSON.parse(/^data: (.*)$/m.exec(await res.text())![1]);
   return { text: error?.message ?? result.content[0].text, isError: error !== undefined || result.isError === true };
@@ -213,6 +237,7 @@ async function handle(msg: { id?: number; method: string; params: any }) {
       sessions.delete(params.sessionId);
       return send({ id, result: {} });
     case "session/cancel":
+      workers.get(params.sessionId)?.stop();
       cancelWaiters.get(params.sessionId)?.();
       cancelWaiters.delete(params.sessionId);
       return;

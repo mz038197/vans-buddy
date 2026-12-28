@@ -4,7 +4,7 @@
 import { z } from "zod";
 import type { Clock } from "../core/ports";
 import { defineTool, type BuddyTool } from "./buddy-mcp";
-import { centreOf, type Bounds, type DesktopCommand, type WindowInfo } from "./desktop-types";
+import { centreOf, untilStopped, type Bounds, type DesktopCommand, type WindowInfo } from "./desktop-types";
 
 /** The texts of zh-TW Chrome that the 夥伴分頁 tools read. Keep them in this one place. */
 export const CHROME_TEXT = {
@@ -166,7 +166,8 @@ const newestIn = (found: FoundTab[], base: string) => {
  * A 夥伴分頁 is in the 夥伴 tab group of this 對話 (base name `name`). Before that group exists, the tab is in the
  * new Claude in Chrome group (「Claude」), and this tool renames that group to `name`.
  */
-export async function showBuddyTab(command: DesktopCommand, name: string, title: string): Promise<string> {
+export async function showBuddyTab(desktop: DesktopCommand, name: string, title: string, stopped?: AbortSignal): Promise<string> {
+  const command = untilStopped(desktop, stopped);
   const windows = await chromeWindows(command);
   if (!windows.length) throw new Error(REASON.noChrome);
   const found: FoundTab[] = [];
@@ -177,7 +178,8 @@ export async function showBuddyTab(command: DesktopCommand, name: string, title:
     if (await windowWithGroup(command, windows, name)) throw new Error(REASON.noBuddyTab(title));
     const claude = newestIn(found, CHROME_TEXT.claudeGroup);
     if (!claude) throw new Error(REASON.noBuddyTab(title));
-    await renameGroup(command, claude.win, groupOf(claude.tab.name), name);
+    // To its end, also after a stop: it uses the clipboard of the teacher and gives it back.
+    await renameGroup(desktop, claude.win, groupOf(claude.tab.name), name);
     const renamed = (await findTabs(command, claude.win.id, title)).map((tab) => ({ win: claude.win, tab }));
     pick = newestIn(renamed, name);
     if (!pick) throw new Error(REASON.lostTab);
@@ -261,7 +263,7 @@ type OpenMenu = "tab menu" | "submenu";
 
 /** One run of adopt_tab: the steps, and the menus that are open now. */
 class Adoption {
-  /** True after the time limit. Then no new command starts. */
+  /** True after the time limit, or when the 組員 was stopped. Then no new command starts. */
   late = false;
   /** Called once when the tab must leave an old group or move to another window. adoptTab gives more time then. */
   onMove: () => void = () => {};
@@ -510,6 +512,7 @@ function windowItem(items: MenuItem[], to: WindowInfo, windowCount: number): Men
  * front Chrome window. Searches the front Chrome window first and stops at the first match.
  * A tab in an old Claude group leaves it first. A tab in a group of the teacher's own is not taken out.
  * When the 夥伴 tab group is in another Chrome window, the tab moves there first.
+ * After `stopped`, it does no more step and closes the menu that it opened.
  * Rejects with a short reason, and gives up after `limitMs` (`moveLimitMs` when the tab must leave an old group or move).
  */
 export async function adoptTab(
@@ -519,6 +522,7 @@ export async function adoptTab(
   title?: string,
   limitMs = ADOPT_LIMIT_MS,
   moveLimitMs = ADOPT_MOVE_LIMIT_MS,
+  stopped?: AbortSignal,
 ): Promise<AdoptResult> {
   const adoption = new Adoption(command, clock, name, title, limitMs);
   const start = clock.now();
@@ -535,6 +539,10 @@ export async function adoptTab(
     }, ms - (clock.now() - start));
   };
   giveUpAt(limitMs);
+  stopped?.addEventListener("abort", () => {
+    adoption.late = true;
+    fail(stopped.reason);
+  }, { once: true });
   adoption.onMove = () => {
     if (!adoption.late) giveUpAt(moveLimitMs);
   };
@@ -568,7 +576,7 @@ export function buddyTabTools(command: DesktopCommand, clock: Clock, groupName: 
       inputSchema: {
         title: z.string().min(1).describe("A part of the 夥伴分頁 title, from tabs_context_mcp, for example 法國鬥牛犬"),
       },
-      run: async ({ title }) => `已顯示夥伴分頁「${await showBuddyTab(command, groupName(), title)}」`,
+      run: async ({ title }, { stopped }) => `已顯示夥伴分頁「${await showBuddyTab(command, groupName(), title, stopped)}」`,
     }),
     defineTool({
       name: "adopt_tab",
@@ -581,8 +589,8 @@ export function buddyTabTools(command: DesktopCommand, clock: Clock, groupName: 
       inputSchema: {
         title: z.string().min(1).optional().describe("A part of the tab title, for example 法國鬥牛犬. Leave it out for the tab in front"),
       },
-      run: async ({ title }) => {
-        const tab = await adoptTab(command, clock, groupName(), title);
+      run: async ({ title }, { stopped }) => {
+        const tab = await adoptTab(command, clock, groupName(), title, undefined, undefined, stopped);
         return tab.already ? `「${tab.title}」已經是夥伴分頁。` : `已加入夥伴分頁「${tab.title}」。`;
       },
     }),

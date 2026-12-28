@@ -6,9 +6,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { TeamBuddy } from "../core/team-buddy";
 import { AcpAgent } from "../main/acp";
-import { startBuddyMcp } from "../main/buddy-mcp";
+import { z } from "zod";
+import { defineTool, startBuddyMcp } from "../main/buddy-mcp";
 import { permissionAsk } from "../main/permission-settings";
-import { answerPermissionTool, registerConsentTool, sayTool } from "../main/teacher-tools";
+import { answerPermissionTool, registerConsentTool, sayTool, stopMemberTool } from "../main/teacher-tools";
 import { ToolGateHook } from "../main/tool-gate-hook";
 import type { FakeStep, LeadScript } from "./fake-acp-agent";
 import { delegation, FakeCalls, teacherSays, type TimedEvent } from "./fake-call";
@@ -20,6 +21,14 @@ export const ask = (thing: string, text: string, about = 1, read = about): FakeS
 export const register = (member: string, ...actions: string[]): FakeStep => ({ tool: "mcp__vans__register_consent", input: { member, actions } });
 export const permit = (request: number, agree: boolean): FakeStep => ({ tool: "mcp__vans__answer_permission", input: { request, agree } });
 export const start = (member: string, ...inside: FakeStep[][]): FakeStep => ({ tool: "Agent", member, inside });
+/** The same, with the name of the thing that the 組員 does. */
+export const startThing = (description: string, member: string, ...inside: FakeStep[][]): FakeStep => ({ ...start(member, ...inside), input: { description } });
+/** The 組長 gives a message to a 組員 that it knows. */
+export const tell = (member: string, ...inside: FakeStep[][]): FakeStep => ({ tool: "SendMessage", member, inside, input: { to: member } });
+export const stopMember = (member: string): FakeStep => ({ tool: "mcp__vans__stop_member", input: { member } });
+/** A 夥伴 tool that works for `ms`. */
+export const LONG = "mcp__vans__long_work";
+export const longWork = (name: string, ms = 400): FakeStep => ({ tool: LONG, input: { name, ms } });
 export const OPEN = "mcp__vans__open_file";
 export const DELETE: FakeStep = { tool: "Bash", input: { command: "rm 舊名單.txt" } };
 export const ONE_THING = [...teacherSays(500, ["幫我打開講義"]), ...delegation(2600, "a")];
@@ -32,7 +41,25 @@ export async function atWork(t: TestContext, lead: LeadScript, script: TimedEven
   const calls = new FakeCalls(clock, { script });
   const gate = new ToolGateHook(() => buddy.toolGate);
   await gate.start();
-  const mcp = await startBuddyMcp([sayTool(() => buddy), registerConsentTool(() => buddy.toolGate), answerPermissionTool(() => buddy)]);
+  /** What the fake work did: all of it, or only until its stop. */
+  const work = { done: [] as string[], stopped: [] as string[] };
+  const started: string[] = [];
+  const longTool = defineTool({
+    name: "long_work",
+    description: "Fake work that takes some time",
+    inputSchema: { name: z.string(), ms: z.number() },
+    run: async ({ name, ms }, { stopped }) => {
+      started.push(name);
+      for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 10))) {
+        if (!stopped?.aborted) continue;
+        work.stopped.push(name);
+        throw new Error("stopped");
+      }
+      work.done.push(name);
+      return "ok";
+    },
+  });
+  const mcp = await startBuddyMcp([sayTool(() => buddy), registerConsentTool(() => buddy.toolGate), answerPermissionTool(() => buddy), stopMemberTool(() => buddy), longTool], (call) => buddy.toolGate.stopSignal(call));
   const agent = new AcpAgent({
     command: process.execPath,
     args: [path.join(__dirname, "fake-acp-agent.js")],
@@ -41,7 +68,7 @@ export async function atWork(t: TestContext, lead: LeadScript, script: TimedEven
     mcpServers: () => [mcp.entry()],
     ...gate.agentOptions,
     onPermission: (req, signal) => buddy.permissionRequest({ ...permissionAsk(req), signal }, req.sessionId),
-    onMember: (member, working) => buddy.memberChanged(member, working),
+    onMember: (member, working, stopped) => buddy.memberChanged(member, working, stopped),
   });
   t.after(() => {
     agent.close();
@@ -72,7 +99,9 @@ export async function atWork(t: TestContext, lead: LeadScript, script: TimedEven
   };
   /** What ran, and "over" for the end of a prompt, in their order. */
   const order = (): string[] => lines().flatMap((line) => line.ran ?? (line.promptOver ? "over" : []));
-  return { ran, told, said, until, order, pass };
+  /** The texts that the 組長 got as a prompt. */
+  const prompts = (): string[] => lines().flatMap((line) => (line.method === "session/prompt" ? [line.params.prompt[0].text] : []));
+  return { buddy, work, started, prompts, lines, ran, told, said, until, order, pass };
 }
 
 /** Only the words, without Claude Code. `lead`: what the 組長 does when it gets message `n`. */
@@ -80,7 +109,30 @@ export async function inCall(script: TimedEvent[], lead: (n: number, buddy: Team
   const clock = new FakeClock();
   const calls = new FakeCalls(clock, { script });
   let n = 0;
-  const agent = new FakeAgent(() => (lead(++n, buddy), "組長寫的文字"));
+  const fake = new FakeAgent(() => (lead(++n, buddy), "組長寫的文字"));
+  const prompt = fake.prompt.bind(fake);
+  /** While it is there, the turn of each new prompt goes on. */
+  let turn: { over: Promise<void>; end(): void } | null = null;
+  const agent = Object.assign(fake, {
+    prompt: async (...args: Parameters<typeof prompt>) => {
+      const { over } = turn ?? {};
+      const answer = await prompt(...args);
+      await over;
+      return answer;
+    },
+    hold: () => {
+      let end = () => {};
+      const over = new Promise<void>((resolve) => (end = resolve));
+      turn = { over, end };
+    },
+    release: () => {
+      turn?.end();
+      turn = null;
+    },
+    /** The 組員 that the 夥伴 stopped. */
+    stopped: [] as string[],
+    stopMember: (member: string) => void agent.stopped.push(member),
+  });
   const buddy: TeamBuddy = new TeamBuddy({ clock, call: calls, agent });
   await buddy.start();
   buddy.click();
@@ -96,5 +148,5 @@ export async function inCall(script: TimedEvent[], lead: (n: number, buddy: Team
     await pass(ms - at);
     at = ms;
   };
-  return { buddy, agent, to, said: () => calls.started[0].said };
+  return { buddy, agent, clock, to, said: () => calls.started[0].said };
 }

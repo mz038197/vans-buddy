@@ -82,6 +82,7 @@ export function sayTool(buddy: () => { say(words: LeadSays): string }): BuddyToo
       about: z.number().int().describe("The number N of the message (第 N 則) in which the teacher asked for this thing"),
       thing: z.string().trim().optional().describe("Only for a question, and a question must have it: a short name for the thing that it is about, for example 「寄成績單」. The teacher hears it before the question"),
       read: z.number().int().optional().describe("Only for a question, and a question must have it: the number N of the newest message (第 N 則) that you read. A 夥伴通知 has no number and does not count"),
+      member: z.string().trim().optional().describe("Only for a question that a 組員 needs: its agentId. When that 組員 is stopped, the question ends too"),
       kind: z.enum(SAY_KINDS).describe("start = the work starts, question = ask the teacher, done = the work is done or cannot be done, other = anything else"),
     },
     run: (words) => buddy().say(words),
@@ -100,6 +101,18 @@ export function answerPermissionTool(buddy: () => { answerPermission(request: nu
       agree: z.boolean().describe("true = the teacher agreed, false = the teacher did not agree"),
     },
     run: ({ request, agree }) => buddy().answerPermission(request, agree),
+  });
+}
+
+/** For the 組長 only: stop one 組員 (ADR 0012). `buddy`: the 夥伴核心, a TeamBuddy. */
+export function stopMemberTool(buddy: () => { stopMember(member: string): string }): BuddyTool {
+  return defineTool({
+    name: "stop_member",
+    description:
+      "Only for the 組長: stop one 組員, because the teacher does not want its work any more. Use it in place of TaskStop. " +
+      "It also works for a 組員 that stopped to ask something. Steps that are done stay done. The 夥伴 tells the teacher where it stopped.",
+    inputSchema: { member: z.string().trim().min(1).describe("The agentId of the 組員, as the Agent tool gave it") },
+    run: ({ member }) => buddy().stopMember(member),
   });
 }
 
