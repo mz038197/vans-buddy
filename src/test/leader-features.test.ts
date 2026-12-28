@@ -5,7 +5,7 @@ import { teamFrontInstructions } from "../core/front";
 import { TEXT } from "../core/text";
 import { LEAD_RULES } from "../main/team-rules";
 import { delegation, frontSays, teacherSays, type TimedEvent } from "./fake-call";
-import { inCall, ONE_THING } from "./fake-team";
+import { atWork, inCall, ONE_THING, OPEN, startThing } from "./fake-team";
 import { audio } from "./fakes";
 
 type Words = Awaited<ReturnType<typeof inCall>>;
@@ -477,4 +477,141 @@ test("PowerPoint 出錯：前台請老師看一下，不交給組長也不再換
   answer(false);
   await old.pass(3000);
   assert.deepEqual(old.agent.prompts, []);
+});
+
+// ---- 指令紀錄 ----
+
+/** The records without their times, oldest first. */
+const history = (w: Pick<Words, "buddy">) =>
+  w.buddy.history().reverse().map(({ text, entries, additions, result, error, finishedAt }) => ({
+    text,
+    steps: entries.map((e) => (e.kind === "step" ? e.title : e.text)),
+    ...(additions && { additions: additions.map((a) => a.text) }),
+    end: result ?? error ?? null,
+    over: finishedAt !== undefined,
+  }));
+/** The 組長 gives `text` to 組員 `id` with SendMessage. */
+async function tells(w: Words, id: string, step: string) {
+  assert.equal(await w.buddy.toolGate.mayRun(step, "SendMessage", "", { to: id }), null);
+  w.buddy.toolGate.ended(step, true);
+  w.buddy.toolGate.batchOver([step]);
+}
+const saysLater = (startMs: number, text: string, id: string) => [...teacherSays(startMs, [text]), ...delegation(startMs + 1500, id)];
+
+test("指令紀錄：三件事同時做，每件有老師說的話、自己的步驟和結果；掛斷後的步驟和結果也在", async () => {
+  const w = await inCall([...ONE_THING, ...saysLater(4000, "再查天氣", "b"), ...saysLater(8000, "把成績算一下", "c")], (n, buddy) => {
+    if (n === 1) return;
+    buddy.say({ kind: "start", text: "正在做", about: n });
+  });
+  await w.to(4000);
+  startMember(w, "m1", "打開講義");
+  await w.to(7500);
+  startMember(w, "m2", "查天氣");
+  await w.to(12_000);
+  startMember(w, "m3", "算成績");
+  w.buddy.memberStep("m2", "搜尋天氣");
+  w.buddy.memberStep("m1", "打開檔案");
+  w.buddy.memberStep("m3", "讀成績");
+  w.buddy.click();
+  w.buddy.memberStep("m1", "看視窗");
+  w.buddy.memberChanged("m1", false);
+  done(w, "講義打開了。", "m1");
+  w.buddy.memberChanged("m3", false);
+  w.buddy.say({ kind: "done", text: "找不到成績", about: 3, member: "m3", failed: true });
+  assert.deepEqual(history(w), [
+    { text: "幫我打開講義", steps: ["打開檔案", "看視窗"], end: "講義打開了。", over: true },
+    { text: "再查天氣", steps: ["搜尋天氣"], end: null, over: false },
+    { text: "把成績算一下", steps: ["讀成績"], end: "找不到成績", over: true },
+  ]);
+  assert.equal(w.buddy.history()[0].error, "找不到成績");
+});
+
+test("指令紀錄：補充記在原來的指令裡，再叫一次的組員接著記；問題的回答不是補充", async () => {
+  const w = await inCall([...ONE_THING, ...saysLater(6000, "改成第二章", "b"), ...saysLater(12_000, "可以", "c"), ...frontSays(10_000, ASKED)]);
+  await w.to(4000);
+  startMember(w, "m1", "打開講義");
+  w.buddy.memberStep("m1", "打開檔案");
+  w.buddy.memberChanged("m1", false);
+  done(w, "講義打開了。", "m1");
+  // The turn of the 組長 for the next message goes on.
+  w.agent.hold();
+  await w.to(9000);
+  await tells(w, "m1", "s1");
+  w.buddy.memberChanged("m1", true);
+  assert.deepEqual(history(w), [{ text: "幫我打開講義", steps: ["打開檔案"], additions: ["改成第二章"], end: null, over: false }]);
+  w.buddy.memberStep("m1", "翻頁");
+  w.agent.release();
+  await w.pass();
+  w.buddy.memberChanged("m1", false);
+  w.buddy.say({ kind: "question", text: "要寄給 30 位家長嗎？", about: 1, read: 2, thing: "寄成績單", member: "m1" });
+  w.agent.hold();
+  await w.to(16_000);
+  assert.equal(w.agent.prompts.length, 3);
+  await tells(w, "m1", "s2");
+  w.buddy.memberChanged("m1", true);
+  w.buddy.memberStep("m1", "寄出");
+  w.buddy.memberChanged("m1", false);
+  done(w, "寄出了。", "m1");
+  assert.deepEqual(history(w), [{ text: "幫我打開講義", steps: ["打開檔案", "翻頁", "寄出"], additions: ["改成第二章"], end: "寄出了。", over: true }]);
+});
+
+test("指令紀錄：停掉的是「已取消」；開新對話以後舊的還在，晚到的步驟不會記到新的", async () => {
+  const w = await inCall(ONE_THING);
+  await w.to(4000);
+  startMember(w, "m1", "打開講義");
+  startMember(w, "m2", "查天氣");
+  w.buddy.stopMember("m1");
+  w.buddy.memberStep("m1", "晚到");
+  await w.buddy.newConversation();
+  w.buddy.memberStep("m2", "晚到");
+  await w.callAgain([...teacherSays(500, ["做新的事"]), ...delegation(2000, "b")]);
+  await w.pass(4000);
+  startMember(w, "n1", "新的事");
+  w.buddy.memberStep("m2", "晚到");
+  w.buddy.memberStep("n1", "新的步驟");
+  assert.deepEqual(history(w), [
+    { text: "幫我打開講義", steps: [], end: TEXT.cancelled, over: true },
+    { text: "幫我打開講義", steps: [], end: TEXT.cancelled, over: true },
+    { text: "做新的事", steps: ["新的步驟"], end: null, over: false },
+  ]);
+});
+
+test("指令紀錄：沒有派組員就有結果，或 Claude Code 出錯，也有一筆；聊天、換頁和聽寫沒有；排隊的事記得是哪一句", async () => {
+  const w = await inCall([...ONE_THING, ...saysLater(5000, "再查天氣", "b"), ...page(9000), ...saysLater(12_000, "印考卷", "c")]);
+  await w.to(4000);
+  for (const [id, thing] of [["m1", "打開講義"], ["m2", "開網頁"], ["m3", "開音樂"]]) startMember(w, id, thing);
+  w.agent.hold();
+  await w.to(8500);
+  assert.equal(await w.buddy.toolGate.mayRun("full", "Agent", "", { description: "查天氣" }), TEXT.membersFull);
+  w.buddy.toolGate.batchOver(["full"]);
+  w.buddy.say({ kind: "other", text: "等一下", about: 2 });
+  w.agent.release();
+  await w.pass();
+  w.agent.prompt = async () => {
+    throw new Error("斷線");
+  };
+  await w.to(16_000);
+  w.buddy.wakeKeyDown();
+  await w.pass(1000);
+  w.buddy.wakeKeyUp();
+  await w.buddy.recorded(audio());
+  w.buddy.memberChanged("m1", false);
+  done(w, "講義打開了。", "m1");
+  startMember(w, "m4", "查天氣");
+  assert.deepEqual(history(w).map(({ text, end }) => [text, end]), [
+    ["幫我打開講義", "講義打開了。"], ["幫我打開講義", null], ["幫我打開講義", null], ["印考卷", "斷線"], ["再查天氣", null],
+  ]);
+  const no = await inCall(ONE_THING);
+  await no.to(4000);
+  no.buddy.say({ kind: "done", text: "信沒有寄出", about: 1, failed: true });
+  assert.deepEqual(history(no), [{ text: "幫我打開講義", steps: [], end: "信沒有寄出", over: true }]);
+});
+
+test("真的連線：組員的每一步記在自己的指令裡，組長的工具和找工具不算", async (t) => {
+  const w = await atWork(t, {
+    prompts: [[[startThing("打開講義", "m1", [{ tool: "ToolSearch" }], [{ tool: OPEN }]), startThing("查天氣", "m2", [{ tool: "WebSearch" }])]]],
+    ends: [[[{ tool: "mcp__vans__say", input: { kind: "done", text: "做好了", about: 1, member: "m1" } }]]],
+  });
+  await w.until(() => history(w).some(({ over }) => over) && w.ran().includes("WebSearch"));
+  assert.deepEqual(history(w).map(({ text, steps }) => [text, steps]), [["幫我打開講義", [OPEN]], ["幫我打開講義", ["WebSearch"]]]);
 });

@@ -12,6 +12,7 @@ import { Dispatches } from "./dispatches";
 import { HANG_UP, STOP, STOP_ALL } from "./fixed-phrases";
 import { endForFront, forFront, teamFrontInstructions } from "./front";
 import type { HeardWords } from "./heard";
+import { CommandHistory, type CommandRecord } from "./history";
 import { IdleRule } from "./idle-rule";
 import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
 import type { PermissionAsk } from "./permissions";
@@ -97,6 +98,7 @@ interface Member {
   since: number;
   /** The 組長 asked the teacher for it, and it did not work since then. So at rest, its work is not done. */
   asks?: boolean;
+  readonly record: CommandRecord;
 }
 /**
  * A text that the 組長 did not finish yet. `kind`: words of a 通話, a notice, or the notice that everything stopped.
@@ -121,6 +123,10 @@ interface Sent {
   readonly teacherMs: number;
   /** That sentence. Can be "". */
   readonly words: string;
+  /** All that the teacher said for it, for the 指令紀錄: with the late rest of the sentence. */
+  heard: string;
+  /** The 指令 that came from it. */
+  readonly records: CommandRecord[];
   /** The number of the message that started this matter. The late rest of a sentence belongs to the matter of the message before it. */
   readonly matter: number;
   /** The 組長 said something about it. */
@@ -146,7 +152,7 @@ export class TeamBuddy {
    * The 組長 starts these 組員, and nothing told of them yet. `id`: the step that starts it. `stopped`: 「停」 came before that.
    * Claude Code tells of them in this order, because the 工具關卡 lets the next start run only after the one before it (checked with the real one, VC-655).
    */
-  private starting: { readonly id: string; readonly thing: string; stopped: boolean }[] = [];
+  private starting: { readonly id: string; readonly thing: string; readonly record: CommandRecord; stopped: boolean }[] = [];
   /** The teacher answered these while MAX_MEMBERS others worked. Their steps wait until one of the others is over, and no new 組員 goes before them. */
   private held: string[] = [];
   /**
@@ -167,8 +173,19 @@ export class TeamBuddy {
   private notAgreed: { readonly why: string; told: boolean; readonly stop?: { readonly talk: Talk | null; readonly endMs: number } } | null = null;
   /** 「停」 came, and the 組長 must ask which one. That question does not wait for another one. */
   private asksWhich = false;
-  /** These things had to wait, by the name that the 組長 gave. It can start one with another name, so an old name can stay here. */
-  private readonly waitingThings = new Set<string>();
+  /**
+   * These things had to wait, by the name that the 組長 gave. It can start one with another name, so an old name can stay here.
+   * Each with the message that it is from.
+   */
+  private readonly waitingThings = new Map<string, Sent | undefined>();
+  /** The 指令紀錄: one record for each 組員, and one for each result without a 組員. It stays after 開新對話. */
+  private readonly records = new CommandHistory();
+  /** The 組長 did not finish these messages. It reads the first one now. */
+  private reading: Sent[] = [];
+  /** The 組長 said that it starts something from this message. It is over at the end of the next message. */
+  private startsFor: Sent | null = null;
+  /** The 組長 gives a 組員 what the teacher added, by the step that does it. */
+  private readonly added = new Map<string, { readonly record: CommandRecord; readonly text: string }>();
   private readonly prompts = new Set<Prompt>();
   /** The 組長 read the notice that everything stopped. New texts wait for it. */
   private stopRead: Promise<unknown> = Promise.resolve();
@@ -250,7 +267,13 @@ export class TeamBuddy {
       over: (tool, by, ok, id, input) => {
         const member = this.members.get(by);
         if (member) member.steps++;
-        if (tool === START_MEMBER && !ok) this.starting = this.starting.filter((one) => one.id !== id);
+        if (tool === START_MEMBER && !ok) {
+          for (const one of this.starting) if (one.id === id && !one.stopped) this.records.remove(one.record);
+          this.starting = this.starting.filter((one) => one.id !== id);
+        }
+        const added = this.added.get(id);
+        if (added && ok) (added.record.additions ??= []).push({ text: added.text, at: this.ports.clock.now() });
+        this.added.delete(id);
         if (tool === CALL_MEMBER && !ok) for (const one of this.members.values()) if (one.state === "called" && one.calledBy === id) one.state = "rests";
         if ((tool === START_MEMBER || tool === CALL_MEMBER) && !ok) this.placeChanged();
         if (tool === CALL_MEMBER && this.additions.has(String(input.to))) {
@@ -338,7 +361,10 @@ export class TeamBuddy {
     } else if (known?.state === "stopped") this.ports.agent.stopMember(id);
     else if (known?.state !== "works") {
       const starting = known ? undefined : this.starting.shift();
-      const member: Member = { state: "works", thing: (known ?? starting)?.thing ?? "", steps: known?.steps ?? 0, since: known?.since ?? this.ports.clock.now() };
+      const record = known?.record ?? starting?.record ?? this.beginRecord(this.nowFor(""), "");
+      // It goes on.
+      if (known) for (const field of ["finishedAt", "result", "error"] as const) delete record[field];
+      const member: Member = { state: "works", thing: (known ?? starting)?.thing ?? "", steps: known?.steps ?? 0, since: known?.since ?? this.ports.clock.now(), record };
       this.members.set(id, member);
       // The message of the 組長 came after its end, so nobody made a place for it.
       if (known?.state === "rests") this.worksAgain(id);
@@ -346,6 +372,65 @@ export class TeamBuddy {
       this.block([id, member]);
       this.ports.agent.stopMember(id);
     }
+  }
+
+  /** The connection to Claude Code tells it: 組員 `id` takes a step. */
+  memberStep(id: string, title: string): void {
+    const member = this.members.get(id);
+    if (member && member.state !== "stopped") member.record.entries.push({ kind: "step", title, at: this.ports.clock.now() });
+  }
+
+  history(): CommandRecord[] {
+    return this.records.list();
+  }
+
+  /** The message that a new 組員 for `thing` is from. The 組長 does not tell it at the start, but its result does. */
+  private nowFor(thing: string): Sent | undefined {
+    return this.waitingThings.get(thing) ?? this.startsFor ?? this.reading[0] ?? this.sent.slice(this.oldSent).at(-1);
+  }
+
+  private beginRecord(message: Sent | undefined, thing: string): CommandRecord {
+    const record = this.records.begin(message?.heard || thing, this.ports.clock.now());
+    message?.records.push(record);
+    return record;
+  }
+
+  private endRecord(record: CommandRecord, end: CommandEnd) {
+    record.finishedAt = this.ports.clock.now();
+    delete record.result;
+    delete record.error;
+    if (end.ok) record.result = end.text;
+    else record.error = end.stopped ? TEXT.cancelled : end.text;
+  }
+
+  private cancelRecord(record: CommandRecord) {
+    if (record.finishedAt === undefined) this.endRecord(record, { ok: false, stopped: true, text: "" });
+  }
+
+  /** The record of a result. Without a 組員 in it, the 組長 can have forgotten to tell the one that is done. */
+  private recordOf(message: Sent, id?: string): CommandRecord {
+    const member = this.members.get(id ?? "");
+    if (member) {
+      const { record } = member;
+      // Now the 組長 tells which message it is from.
+      if (!message.records.includes(record) && !record.additions) {
+        for (const one of this.sent) if (one.records.includes(record)) one.records.splice(one.records.indexOf(record), 1);
+        message.records.push(record);
+        record.text = message.heard || record.text;
+      }
+      return record;
+    }
+    const rests = [...this.members.values()].find(({ state, record }) => state === "rests" && record.finishedAt === undefined && message.records.includes(record));
+    return rests?.record ?? this.beginRecord(message, "");
+  }
+
+  /** The 組長 gives a message to this 組員. Is it something that the teacher added? The answer to a question is not. */
+  private noteAddition(step: string, id: string, member: Member) {
+    const [message] = this.reading;
+    if (!message || member.asks || this.questions.answeredForNobody || this.questions.isOpenFor(id)) return;
+    // The late rest of a sentence is in the text of the record already.
+    if (message.matter !== this.sent.indexOf(message) + 1 || message.records.includes(member.record) || !message.heard) return;
+    this.added.set(step, { record: member.record, text: message.heard });
   }
 
   /**
@@ -501,6 +586,10 @@ export class TeamBuddy {
     for (const { thing } of this.starting.filter((one) => !one.stopped)) stopped.push({ member: null, thing, steps: 0, tools: [] });
     this.ports.agent.cancel();
     for (const [id] of busy) this.ports.agent.stopMember(id);
+    for (const { record } of [...this.members.values(), ...this.starting]) this.cancelRecord(record);
+    this.reading = [];
+    this.startsFor = null;
+    this.added.clear();
     for (const id of this.members.keys()) this.leaveBehind(id);
     this.members.clear();
     this.starting = [];
@@ -545,7 +634,7 @@ export class TeamBuddy {
       this.holds.delete(message.matter);
     }
     if (kind === "start" && message.started) return TEXT.startSaidBefore;
-    if (kind === "done") return this.tellResult(message, thing || this.members.get(member ?? "")?.thing || message.words, { ok: !failed, text });
+    if (kind === "done") return this.tellResult(message, thing || this.members.get(member ?? "")?.thing || message.words, { ok: !failed, text }, member);
     if (kind === "question") return this.ask(message, { text, about, thing, read, member }) + gone;
     const { talk } = this;
     if (!talk?.connected) return TEXT.callIsOver;
@@ -559,6 +648,7 @@ export class TeamBuddy {
     message.spoke ||= kind === "start" || !this.look.privacyMode;
     if (kind === "start") {
       message.started = true;
+      this.startsFor = message;
       this.sayTo(talk, secret(forFront.narration(text)), message, "newer");
       this.look.starts(secret(text));
     } else this.sayTo(talk, secret(text), message, "call");
@@ -596,7 +686,8 @@ export class TeamBuddy {
   }
 
   /** A thing is over. The teacher hears it now or in the next 通話. `name`: the thing. Returns what the 組長 must know. */
-  private tellResult(message: Sent, name: string, end: CommandEnd): string {
+  private tellResult(message: Sent, name: string, end: CommandEnd, member?: string): string {
+    if (this.members.get(member ?? "")?.state !== "stopped") this.endRecord(this.recordOf(message, member), end);
     name ||= this.spoken === "en" ? TEXT.someThingEnglish : TEXT.someThing;
     this.reports.add(message, name, end, this.dictation, this.spoken);
     this.conversation.ended(name, end, this.ports.clock.now());
@@ -836,7 +927,10 @@ export class TeamBuddy {
         starts = [];
       }
     }
-    for (const one of starts) one.stopped = true;
+    for (const one of starts) {
+      one.stopped = true;
+      this.cancelRecord(one.record);
+    }
     // First hold back all steps, then stop: so no step comes between.
     const stopped = this.block(...atWork);
     for (const { thing } of starts) stopped.push({ member: null, thing, steps: 0, tools: [] });
@@ -884,6 +978,7 @@ export class TeamBuddy {
   private block(...members: [id: string, member: Member][]): Stopped[] {
     const stopped = members.map(([id, member]) => {
       member.state = "stopped";
+      this.cancelRecord(member.record);
       const tools = this.toolGate.stop(id);
       this.questions.stopped(id);
       this.grants.delete(id);
@@ -972,8 +1067,15 @@ export class TeamBuddy {
     }
     const matter = reason === "rest" && before ? before.matter : this.sent.length + 1;
     const words = teacher?.text ?? before?.words ?? "";
-    const message: Sent = { talk, delegation, teacherMs, words, matter, spoke: false, started: false, frontAnswered: false };
+    const rest = matter <= this.sent.length ? before : undefined;
+    const heard = rest ? rest.heard + (teacher?.text ?? "") : words;
+    if (rest) {
+      rest.heard = heard;
+      for (const record of rest.records) record.text = heard;
+    }
+    const message: Sent = { talk, delegation, teacherMs, words, heard, records: rest?.records ?? [], matter, spoke: false, started: false, frontAnswered: false };
     const n = this.sent.push(message);
+    this.reading.push(message);
     const about = TEXT.messageAbout(n, reason, teacher !== undefined);
     const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), about].join("\n");
     const lost = teacher && TEXT.wordsLost(lines.filter(isTeacher).map((line) => line.text).join(""));
@@ -984,6 +1086,9 @@ export class TeamBuddy {
       // Without a 派工, the teacher does not wait for anything.
       if (delegation !== undefined && n > this.oldSent) this.tellResult(message, words, { ok: false, text: reasonOf(err) });
       return;
+    } finally {
+      if (this.reading.includes(message)) this.startsFor = null;
+      this.reading = this.reading.filter((one) => one !== message);
     }
     // The 前台 must not wait for words about a 派工 that has nothing to do.
     if (delegation !== undefined && this.talk === talk && !message.spoke) talk.call.say("", delegation);
@@ -1047,10 +1152,14 @@ export class TeamBuddy {
       // It can end before it reads the message. Then Claude Code calls it again by itself (seen with the real one, VC-655).
       if (grant) grant.ends = member?.state === "works" ? 2 : 1;
       if (member?.state === "works" && this.readsLastWords && !this.additions.has(String(input.to))) this.additions.set(String(input.to), false);
-      if (member?.state !== "rests") return null;
+      if (member?.state !== "rests") {
+        if (member) this.noteAddition(id, String(input.to), member);
+        return null;
+      }
       // Without a name in the question, it is for the 組員 that gets a message after the answer.
       const answered = member.asks || this.questions.answeredForNobody;
       if (this.full && !answered) return this.waits(member.thing);
+      this.noteAddition(id, String(input.to), member);
       member.state = "called";
       member.calledBy = id;
       if (answered) this.worksAgain(String(input.to));
@@ -1062,7 +1171,7 @@ export class TeamBuddy {
     if (this.full) return this.waits(thing);
     // Nothing was at work, so what waited before is started or not wanted any more.
     if (!this.atWork) this.waitingThings.clear();
-    this.starting.push({ id, thing, stopped: false });
+    this.starting.push({ id, thing, record: this.beginRecord(this.nowFor(thing), thing), stopped: false });
     this.waitingThings.delete(thing);
     return null;
   }
@@ -1106,7 +1215,7 @@ export class TeamBuddy {
     const { talk } = this;
     const words = { full: forFront.waits(TEXT.thingWaits(thing)), hidden: forFront.waits(TEXT.thingWaits("")) };
     if (talk?.connected && !this.waitingThings.has(thing)) this.sayTo(talk, words, undefined, "newer");
-    this.waitingThings.add(thing);
+    this.waitingThings.set(thing, this.nowFor(thing));
     return TEXT.membersFull;
   }
 }

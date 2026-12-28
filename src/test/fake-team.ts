@@ -94,6 +94,7 @@ export async function atWork(t: TestContext, lead: LeadScript, script: TimedEven
     ...gate.agentOptions,
     onPermission: (req, signal) => buddy.permissionRequest({ ...permissionAsk(req), signal }, req.sessionId),
     onMember: (member, working, stopped) => buddy.memberChanged(member, working, stopped),
+    onMemberStep: (member, title) => buddy.memberStep(member, title),
   });
   t.after(() => {
     agent.close();
