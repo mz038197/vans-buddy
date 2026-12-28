@@ -148,5 +148,5 @@ export async function inCall(script: TimedEvent[], lead: (n: number, buddy: Team
     await pass(ms - at);
     at = ms;
   };
-  return { buddy, agent, clock, to, said: () => calls.started[0].said };
+  return { buddy, agent, clock, to, pass: (ms = 0) => (ms ? pass(ms) : flush()), said: () => calls.started[0].said };
 }

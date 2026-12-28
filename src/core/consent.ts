@@ -15,8 +15,9 @@ export class Consents {
     return actions.filter((action) => !this.kinds.get(agent)?.has(action));
   }
 
-  drop(agent: string): void {
-    this.kinds.delete(agent);
+  /** Returns if there was one. */
+  drop(agent: string): boolean {
+    return this.kinds.delete(agent);
   }
 
   clear(): void {

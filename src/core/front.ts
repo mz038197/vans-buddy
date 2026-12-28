@@ -66,6 +66,7 @@ export const teamFrontInstructions = (language: BuddyLanguage): string =>
 /** What the 大腦 says, for the 前台. The first words tell the 前台 if the work is done (see the Delegation policy). */
 export const forFront = {
   queued: (ahead: number) => `排隊：這件事在等前面那件事做完，前面還有 ${ahead} 件。`,
+  waits: (text: string) => `排隊：${text}`,
   narration: (text: string) => `還在做：${text}`,
   result: (text: string) => `結果：${text}`,
   stopped: (text: string) => `停掉了：${text}`,
