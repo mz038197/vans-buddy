@@ -23,8 +23,11 @@ const LIMIT_MS = 2000;
 /** The 前台 answered, and still there is no 派工. */
 const NO_DISPATCH_MS = 2500;
 
+interface WaitingDispatch { readonly id: string; readonly at: number }
+
 export class TeamMessages {
-  private dispatch: { id: string; at: number } | null = null;
+  /** The 派工 that no message had yet, oldest first. The newest can be for 「下一頁」, and then the words before it still go with the one before. */
+  private dispatches: WaitingDispatch[] = [];
   private timer: unknown = null;
   /** When the last words of anybody arrived. */
   private wordsAt = -Infinity;
@@ -58,8 +61,7 @@ export class TeamMessages {
   }
 
   dispatched(id: string): void {
-    if (this.dispatch) this.events.onReplaced(this.dispatch.id);
-    this.dispatch = { id, at: this.now() };
+    this.dispatches.push({ id, at: this.now() });
     this.undecided.add(id);
     this.check();
   }
@@ -70,11 +72,14 @@ export class TeamMessages {
     this.check();
   }
 
-  /** The 夥伴 does this sentence itself. Its 派工 has nothing for the 組長. */
+  /** The 夥伴 does this sentence itself. Its 派工 has nothing for the 組長. What had a reason before it still goes, and does not wait longer for it. */
   take(id: string, sentence: TeacherSentence): void {
     this.undecided.delete(id);
     this.leftOut.push(sentence);
-    if (this.dispatch?.id === id) this.dispatch = null;
+    this.dispatches = this.dispatches.filter((one) => one.id !== id);
+    this.wordsAt = Math.min(this.wordsAt, sentence.startMs);
+    // A decided 派工 without new words was for a sentence that went out before. An undecided one can still get its words.
+    if (!this.unsent().some(isTeacher)) this.replaceAll(this.dispatches.filter((one) => !this.undecided.has(one.id)));
     this.check();
   }
 
@@ -83,7 +88,7 @@ export class TeamMessages {
     if (sentence.startMs < this.dropBeforeMs) return;
     const line: Line = { who: "teacher", text: sentence.text, startMs: sentence.startMs, endMs: sentence.endMs };
     // The other lines wait for their own 派工.
-    if (this.dispatch) return this.events.onMessage({ reason: "dispatch", lines: [line], delegation });
+    if (this.dispatches.length) return this.events.onMessage({ reason: "dispatch", lines: [line], delegation });
     this.leftOut = this.leftOut.filter((one) => one !== sentence);
     const lines = this.unsent();
     if (!lines.some((one) => isTeacher(one) && one.startMs === line.startMs)) lines.push(line);
@@ -94,10 +99,7 @@ export class TeamMessages {
   hangUp(sentence: TeacherSentence): void {
     this.leftOut.push(sentence);
     // It was for this sentence.
-    if (this.dispatch && !this.unsent().some(isTeacher)) {
-      this.events.onReplaced(this.dispatch.id);
-      this.dispatch = null;
-    }
+    if (!this.unsent().some(isTeacher)) this.replaceAll(this.dispatches);
   }
 
   /** The next message has a reason already, and waits only for its time. Words for the students give no reason. */
@@ -107,10 +109,9 @@ export class TeamMessages {
 
   /** The teacher stopped all that was said before `beforeMs`. Returns if a message with it had to go out. */
   drop(beforeMs: number): boolean {
-    const { waiting, dispatch } = this;
-    this.dispatch = null;
+    const { waiting } = this;
     this.dropBeforeMs = beforeMs;
-    if (dispatch) this.events.onReplaced(dispatch.id);
+    this.replaceAll(this.dispatches);
     this.check();
     return waiting;
   }
@@ -120,6 +121,12 @@ export class TeamMessages {
     this.check(true);
   }
 
+  /** Nobody waits for a message for these 派工 any more. */
+  private replaceAll(gone: WaitingDispatch[]) {
+    this.dispatches = this.dispatches.filter((one) => !gone.includes(one));
+    for (const { id } of gone) this.events.onReplaced(id);
+  }
+
   private check(atOnce = false) {
     this.clock.clearTimeout(this.timer);
     const lines = this.unsent();
@@ -127,8 +134,8 @@ export class TeamMessages {
     if (!next || (!atOnce && this.undecided.size && lines.some(mayBeOwn))) return;
     const wait = next.at - this.now();
     if (wait > 0 && !atOnce) return void (this.timer = this.clock.setTimeout(() => this.check(), wait));
-    const delegation = this.dispatch?.id;
-    this.dispatch = null;
+    const delegation = this.dispatches.pop()?.id;
+    this.replaceAll(this.dispatches);
     this.send(next.reason, lines, delegation);
   }
 
@@ -147,9 +154,10 @@ export class TeamMessages {
   /** Why and when these lines go to the 組長, or null while there is no reason. */
   private next(lines: Line[]): { reason: MessageReason; at: number } | null {
     const first = lines.find(isTeacher);
-    if (this.dispatch) {
-      const limit = this.dispatch.at + LIMIT_MS;
-      return { reason: "dispatch", at: first ? Math.min(limit, Math.max(this.dispatch.at, this.wordsAt) + SETTLE_MS) : limit };
+    const dispatch = this.dispatches.at(-1);
+    if (dispatch) {
+      const limit = dispatch.at + LIMIT_MS;
+      return { reason: "dispatch", at: first ? Math.min(limit, Math.max(dispatch.at, this.wordsAt) + SETTLE_MS) : limit };
     }
     if (!first) return null;
     if (first.startMs - this.sentEndMs < NEW_SENTENCE_MS) return { reason: "rest", at: this.wordsAt + SETTLE_MS };

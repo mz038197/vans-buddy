@@ -492,6 +492,64 @@ test("PowerPoint 出錯：前台請老師看一下，不交給組長也不再換
   assert.deepEqual(old.agent.prompts, []);
 });
 
+// 「不要寄了」 and then 「下一頁」: the 派工 of the page must not take the words before it with it.
+
+/** What the teacher said in all messages of the 組長, in their order. */
+const toLeader = (w: Words) => w.agent.prompts.flatMap((text) => text.split("\n").filter((line) => line.startsWith("老師：")).map((line) => line.slice(3)));
+
+test("說「不要寄了」又馬上說「下一頁」：組長照樣收到「不要寄了」，停掉組員以後那一步不會做", async () => {
+  const w = await inCall([...ONE_THING, ...teacherSays(6000, ["不要寄了"]), ...delegation(7000, "no"), ...page(7500)], (n, buddy) => {
+    if (n === 2) buddy.stopMember("m1");
+  });
+  await w.to(5000);
+  startMember(w, "m1", "寄成績單");
+  w.buddy.toolGate.registerConsent("m1", ["send"]);
+  await w.to(10_000);
+  assert.deepEqual(w.f.slides.turns, ["next"]);
+  assert.deepEqual(toLeader(w), ["幫我打開講義", "不要寄了"]);
+  assert.match(w.agent.prompts[1], /【第 2 則。派工/);
+  assert.deepEqual(w.agent.stopped, ["m1"]);
+  assert.notEqual(await w.buddy.toolGate.mayRun("send", "mcp__gmail__send_message", "m1", {}), null);
+  // The 前台 waits for neither of the two 派工.
+  assert.deepEqual([...new Set(w.said().slice(1).map((s) => `${s.delegation}:${s.text}`))].sort().slice(0, 2), ["no:", "page:"]);
+});
+
+test("換頁前的話晚到，或連續換兩頁：話照樣送給組長一次，「下一頁」不送", async () => {
+  for (const script of [
+    // After the words of the page, and also after the page is turned.
+    [...teacherSays(500, ["不要寄了"], { lateMs: 1900 }), ...delegation(1500, "no"), ...page(2000, "下一頁", "page", 100)],
+    [...teacherSays(500, ["不要寄了"], { lateMs: 2250, blanks: false }), ...delegation(1500, "no"), ...teacherSays(2000, ["下一頁"], { lateMs: 100, blanks: false }), ...delegation(2500, "page")],
+    [...teacherSays(500, ["不要寄了"]), ...delegation(1500, "no"), ...page(2000), ...page(3300, "下一頁", "page2")],
+  ]) {
+    const w = await inCall(script);
+    await w.to(12_000);
+    assert.equal(w.f.slides.turns.length, script.filter(({ event }) => event.type === "delegation").length - 1);
+    assert.deepEqual(toLeader(w), ["不要寄了"]);
+  }
+});
+
+test("換頁前的話沒有派工，而前台回應過：換頁不會讓它晚送；只是講課時不會因為換頁送出去", async () => {
+  const w = await inCall([...teacherSays(500, ["不要寄了"], { lateMs: 300 }), ...frontSays(1500, "好。"), ...page(3000, "下一頁", "page", 100)]);
+  await w.to(5600);
+  assert.deepEqual(toLeader(w), ["不要寄了"]);
+  const lecture = await inCall([...teacherSays(500, ["三角形有三個邊"]), ...page(3000, "下一頁", "page", 100), ...page(6000, "下一頁", "page2", 100)]);
+  await lecture.to(15_000);
+  assert.deepEqual([lecture.f.slides.turns.length, lecture.agent.prompts], [2, []]);
+});
+
+test("先說「不要寄了」再說「下一頁」，而沒有在放映：兩句都送給組長，各一次", async () => {
+  const w = await inCall([...teacherSays(500, ["不要寄了"]), ...delegation(1500, "no"), ...page(2000)]);
+  w.f.slides.answer = async () => false;
+  await w.to(12_000);
+  assert.deepEqual([w.f.slides.turns, toLeader(w)], [["next"], ["不要寄了", "下一頁"]]);
+});
+
+test("同一句話的第二個派工以後換頁：組長不會收到沒有新字的派工", async () => {
+  const w = await inCall([...ONE_THING, ...delegation(3300, "again"), ...page(4400, "下一頁", "page", 300)]);
+  await w.to(12_000);
+  assert.deepEqual([w.f.slides.turns, w.agent.prompts.length], [["next"], 1]);
+});
+
 // ---- 指令紀錄 ----
 
 /** The records without their times, oldest first. */
