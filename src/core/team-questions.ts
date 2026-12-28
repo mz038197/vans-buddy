@@ -24,7 +24,8 @@ interface OpenQuestion<Talk> {
 /** A 組員 waits, because a 權限開關 is off. */
 interface PermissionWait<Talk> {
   readonly member: string;
-  /** The newest question that the 組長 asked while this one waits. */
+  readonly tool?: string;
+  /** The newest question for this 組員, or for nobody that the 組長 named, while this one waits. */
   question: OpenQuestion<Talk> | null;
   /** Start its time again. */
   restart(): void;
@@ -38,13 +39,13 @@ export class TeamQuestions<Talk> {
   /** One at a time. */
   private open: OpenQuestion<Talk> | null = null;
 
-  /** `tell` gives the 組長 a text to read. */
-  constructor(private readonly clock: Clock, private readonly tell: (text: string) => void) {}
+  /** `tell` gives the 組長 a text to read. `noAnswer`: the question that got no answer in time. */
+  constructor(private readonly clock: Clock, private readonly tell: (text: string, noAnswer?: { member?: string }) => void) {}
 
   /** Why the 組長 must not ask about message `about` now, or null. A 通話 that is over holds back no question of the next one. */
-  refuse(talk: Talk, about: number): string | null {
+  refuse(talk: Talk, about: number, member?: string): string | null {
     const { open } = this;
-    if (open?.talk !== talk || (open.about === about && open.replied)) return null;
+    if (open?.talk !== talk || (open.about === about && open.replied && isFor(open, member))) return null;
     return TEXT.questionWaits(open.text, open.about);
   }
 
@@ -53,11 +54,11 @@ export class TeamQuestions<Talk> {
     this.end();
     const timer = this.clock.setTimeout(() => {
       this.end();
-      this.tell(TEXT.questionTimeout(text, about));
+      this.tell(TEXT.questionTimeout(text, about), { member });
     }, ANSWER_LIMIT_MS);
     this.open = { talk, about, text, member, askedMs, replied: false, timer };
     for (const permission of this.permissions.values()) {
-      permission.question = this.open;
+      if (isFor(this.open, permission.member)) permission.question = this.open;
       permission.restart();
     }
   }
@@ -72,18 +73,38 @@ export class TeamQuestions<Talk> {
     if (this.open?.talk === talk && startMs >= this.open.askedMs) this.open.replied = true;
   }
 
-  /** The 組長 goes on with the work. After words of the teacher, this means that it read the answer. `about`: only for this message. */
-  goesOn(about = this.open?.about): void {
-    if (this.open?.replied && this.open.about === about) this.end();
+  /** The teacher said something after the open question, and the 組長 did not say which 組員 it is for. */
+  get answeredForNobody(): boolean {
+    return this.open?.replied === true && this.open.member === undefined;
   }
 
-  /** The 組長 must ask the teacher. Without an answer in ANSWER_LIMIT_MS, also when nobody asked, this is 不同意. Resolves with the optionId. */
-  permission(ask: PermissionAsk, member: string): Promise<string | null> {
+  /**
+   * The 組長 goes on with the work. After words of the teacher, this means that it read the answer. `about`: only for this message.
+   * `member`: only for this 組員. Returns the question that is over now.
+   */
+  goesOn({ about, member }: { about?: number; member?: string } = {}): { member?: string } | null {
+    const { open } = this;
+    if (!open?.replied || (about !== undefined && open.about !== about) || !isFor(open, member)) return null;
+    this.end();
+    return open;
+  }
+
+  /** This 組員 waits for the answer to a permission request. */
+  waits(member: string): boolean {
+    return [...this.permissions.values()].some((permission) => permission.member === member);
+  }
+
+  /**
+   * The 組長 must ask the teacher. Without an answer in ANSWER_LIMIT_MS, also when nobody asked, this is 不同意. Resolves with the optionId.
+   * `note`: more for the 組長, now that this 組員 waits.
+   */
+  permission(ask: PermissionAsk, member: string, note: () => string = () => ""): Promise<string | null> {
     return new Promise((resolve) => {
       const n = ++this.permissionCount;
       let timer: unknown;
       const permission: PermissionWait<Talk> = {
         member,
+        tool: ask.tool,
         question: null,
         restart: () => {
           this.clock.clearTimeout(timer);
@@ -98,18 +119,23 @@ export class TeamQuestions<Talk> {
       this.permissions.set(n, permission);
       permission.restart();
       ask.signal?.addEventListener("abort", () => permission.end(false), { once: true });
-      this.tell(TEXT.permissionNeeded(n, member, ask.title ?? ask.tool ?? TEXT.unknownTool, permissionQuestion(ask)));
+      this.tell(TEXT.permissionNeeded(n, member, ask.title ?? ask.tool ?? TEXT.unknownTool, permissionQuestion(ask), note()));
     });
   }
 
-  /** The 組長 can allow it only after words of the teacher: it must not answer for the teacher. */
-  answerPermission(n: number, agree: boolean): string {
+  /**
+   * The 組長 can allow it only after words of the teacher: it must not answer for the teacher.
+   * `later`: the teacher agreed, but the step must come again. The 組員 does not wait any more when it is called.
+   */
+  answerPermission(n: number, agree: boolean, later: (member: string, tool?: string) => boolean = () => false): string {
     const permission = this.permissions.get(n);
     if (!permission) return TEXT.permissionGone(n);
     if (agree && !permission.question?.replied) return TEXT.permissionNotAsked;
-    permission.end(agree);
-    this.goesOn();
-    return TEXT.permissionAnswered(agree);
+    this.permissions.delete(n);
+    const again = agree && later(permission.member, permission.tool);
+    permission.end(agree && !again);
+    this.goesOn({ member: permission.member });
+    return again ? TEXT.permissionLater(permission.member) : TEXT.permissionAnswered(agree);
   }
 
   /** This 組員 was stopped: nobody needs an answer for it any more. */
@@ -117,7 +143,8 @@ export class TeamQuestions<Talk> {
     for (const permission of [...this.permissions.values()]) {
       if (permission.member !== member) continue;
       permission.end(false);
-      if (this.open && permission.question === this.open && this.open.member === undefined) this.end();
+      const others = [...this.permissions.values()].some(({ question }) => question === this.open);
+      if (this.open && permission.question === this.open && this.open.member === undefined && !others) this.end();
     }
     if (this.open?.member === member) this.end();
   }
@@ -134,3 +161,6 @@ export class TeamQuestions<Talk> {
     this.open = null;
   }
 }
+
+/** Is this question for `member`? Yes also when one of them is not known. */
+const isFor = (question: { member?: string }, member?: string) => question.member === undefined || member === undefined || question.member === member;

@@ -120,10 +120,15 @@ export const TEXT = {
   questionTimeout: (question: string, about: number) =>
     `【夥伴通知。第 ${about} 則的問題「${question}」過了 10 分鐘，老師沒有回答，所以當作不同意。不要做那一步，也不要再問。用 say（done，about ${about}）告訴老師沒有做。老師其實回答過時，不用理這則。】`,
   /** `question`: from permissionQuestion(). `step`: what the 組員 wants to do. */
-  permissionNeeded: (request: number, member: string, step: string, question: string) =>
-    `【夥伴通知。權限請求 ${request}：組員 ${member} 停在這一步等老師：${step}。${question}先用 say（question）問老師，說出這一步要做什麼。讀了老師的回答，再用 answer_permission（request ${request}）回答。】`,
+  permissionNeeded: (request: number, member: string, step: string, question: string, note: string) =>
+    `【夥伴通知。權限請求 ${request}：組員 ${member} 停在這一步等老師：${step}。${question}先用 say（question）問老師，說出這一步要做什麼。讀了老師的回答，再用 answer_permission（request ${request}）回答。問的時候，member 填 ${member}。${note}】`,
   permissionNotAsked: "沒有允許：你還沒有問老師，或老師在問題以後還沒有說話。先用 say（question）問，等老師回答。不能代替老師回答。",
   permissionGone: (request: number) => `沒有權限請求 ${request}：已經回答過、等太久，或組員不需要了。`,
+  /** The step uses the 畫面, or 3 others work. So it does not run at once. */
+  permissionLater: (member: string) =>
+    `老師的同意已經記下，但是組員 ${member} 這一次先不做，因為它等老師的時候，視窗的內容可能變了，或別的事還在做。用 SendMessage 叫它再做一次同一步；那一步用到視窗時，先重新讀取視窗。內容和老師同意的一樣時才做，不用再問老師。不一樣時，要它停下來告訴你。`,
+  /** `things`: they waited for a place. */
+  placeFree: (things: string[]) => `現在有空位，排隊的事可以派了：${things.map((thing) => `「${thing}」`).join("、")}。`,
   permissionAnswered: (agree: boolean) => (agree ? "已經允許這一次，組員會接著做。" : "已經告訴組員不能做這一步。"),
   noSuchMessage: (about: number, last: number) => `沒有念：沒有第 ${about} 則，最新的是第 ${last} 則。用對的編號再說一次。`,
   startSaidBefore: "沒有念：這一則已經說過開始了。不要重說，等做完再說結果。",

@@ -22,6 +22,8 @@ export interface ToolGateState {
   refuse?(tool: string, by: string, input: StepInput, id: string): string | null;
   /** A step that could run is over. */
   over?(tool: string, by: string, ok: boolean, id: string, input: StepInput): void;
+  /** The steps of `by` must not run yet: too many others work. */
+  waits?(by: string): boolean;
   /** Only one 組員 at a time uses the 畫面. Without it, there is only one that works. */
   screen?: ScreenTurn;
 }
@@ -60,7 +62,7 @@ const FRONT_TOOLS = new Set([
   // They can open a new Chrome window.
   ...["tabs_context_mcp", "tabs_create_mcp"].map((tool) => `mcp__claude-in-chrome__${tool}`),
 ]);
-const usesScreen = (tool: string) => switchForTool(tool) === "desktop" || FRONT_TOOLS.has(tool);
+export const usesScreen = (tool: string) => switchForTool(tool) === "desktop" || FRONT_TOOLS.has(tool);
 /** A 確認點 or a 反問. The answer of the teacher can change the later steps of the batch. */
 const ASK_TEACHER = "mcp__vans__ask_teacher";
 /** Only the 組長 reads the answer of the teacher, so no subagent can register a 同意. */
@@ -202,6 +204,7 @@ export class ToolGate {
     // At once, also while the teacher did not answer yet.
     if (before.some((s) => s.tool === ASK_TEACHER)) return TEXT.afterAskTeacher;
     if (before.some(({ state }) => state === "open")) return "wait";
+    if (this.state.waits?.(request.by)) return "wait";
     const screen = usesScreen(request.tool) ? this.state.screen : undefined;
     if (usesScreen(request.tool) && this.state.dictating()) return "wait";
     const turn = screen?.ask(request.by, request.tool) ?? null;

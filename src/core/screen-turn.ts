@@ -63,9 +63,17 @@ export class ScreenTurn {
     this.running.add(id);
   }
 
+  /** Give it to this 組員 when nobody has it. Returns if it has it now. */
+  takeFree(member: string): boolean {
+    if (this.holder !== null && this.holder !== member) return false;
+    this.take(member);
+    return true;
+  }
+
   /** This step is over. */
   over(member: string, id: string, tool: string, ok: boolean): void {
-    if (!this.running.delete(id)) return;
+    this.running.delete(id);
+    if (this.holder !== member) return;
     this.usedAt = this.clock.now();
     if (ok && readsWindow(tool)) this.unread.delete(member);
     this.watch();
