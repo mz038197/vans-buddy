@@ -149,6 +149,10 @@ export const TEXT = {
   /** The 組長 wants to register a 同意 after that, and the teacher said nothing new. */
   cannotRegister: (why: string) => `夥伴擋住這一步，所以沒有登記：${why}以前的同意都不算了。先用 say（question）再問老師，老師回答以後才登記。`,
   wordsLost: (words: string) => `老師說了「${words}」，但是 Claude Code 出錯，你可能沒有讀到。`,
+  /** stopWhich did not reach the 組長. */
+  stopLost: "老師說停，但是有好幾件事，夥伴不知道要停哪一件，所以一件都沒有停；Claude Code 又出錯，你可能沒有讀到通知。",
+  /** The 組長 read stopWhich, but the 通話 was over. */
+  stopUnanswered: "老師說停，但是通話已經結束，還沒有回答要停哪一件。",
   permissionAnswered: (agree: boolean) => (agree ? "已經允許這一次，組員會接著做。" : "已經告訴組員不能做這一步。"),
   noSuchMessage: (about: number, last: number) => `沒有念：沒有第 ${about} 則，最新的是第 ${last} 則。用對的編號再說一次。`,
   /** 開新對話 came, so nobody wants it any more. */

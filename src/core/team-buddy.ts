@@ -85,8 +85,11 @@ interface Member {
  * `said`: it has something that the teacher said.
  */
 interface Prompt { readonly kind: "message" | "notice" | "allStopped"; readonly tells: Stopped[]; readonly said?: Said; stopped: boolean }
-/** Something that the teacher said in `talk`. It can be 「不要」 or 「停」. `lost`: for the 組長 when it could not read it. Without it, there are no new words. */
-interface Said { readonly talk: Talk | null; readonly lost?: string }
+/**
+ * Something that the teacher said in `talk`. It can be 「不要」 or 「停」. `lost`: for the 組長 when it could not read it. Without it, there are no new words.
+ * `onRead`: the turn of the 組長 that read it is over, and the steps that wait for it did not go on yet.
+ */
+interface Said { readonly talk: Talk | null; readonly lost?: string; onRead?(): void }
 /** What was stopped, for the 組長 and for the teacher. `member`: null when it did not start yet. */
 interface Stopped { member: string | null; thing: string; steps: number; tools: string[] }
 /** A message that the 組長 got. */
@@ -643,8 +646,14 @@ export class TeamBuddy {
   /** `waiting`: none works, and these wait for an answer. */
   private askWhich(waiting?: [id: string, member: Member][]) {
     this.asksWhich = true;
-    const things = [...(waiting ?? this.busy).map(([id, { thing }]) => TEXT.memberAtWork(thing, id)), ...this.starting.map(({ thing }) => TEXT.memberAtWork(thing, null))];
-    void this.notify(TEXT.stopWhich(things, this.sent.length, waiting !== undefined));
+    const { talk } = this;
+    const members = waiting ?? this.busy;
+    const things = [...members.map(([id, { thing }]) => TEXT.memberAtWork(thing, id)), ...this.starting.map(({ thing }) => TEXT.memberAtWork(thing, null))];
+    // Without a 通話, nobody can answer until the next one. The 組員 do not wait so long, but what needs a 同意 must not run after 「停」.
+    const onRead = () => {
+      if (this.talk !== talk && !members.some(([, { state }]) => state === "stopped")) this.agreedNoMore(TEXT.stopUnanswered);
+    };
+    void this.notify(TEXT.stopWhich(things, this.sent.length, waiting !== undefined), "notice", [], { talk, lost: TEXT.stopLost, onRead });
   }
 
   /** From now on, nothing of these 組員 runs, and nobody asks or agrees for them. */
@@ -760,7 +769,10 @@ export class TeamBuddy {
       const { ends } = this;
       await this.ports.agent.prompt(text, { onStep: () => {}, onNarration: () => {} }, DEFAULT_LANGUAGE);
       // The 組長 does one turn after the other. A cancelled prompt can be over before the turns in front of it.
-      if (!prompt.stopped) this.endsRead = ends;
+      if (!prompt.stopped) {
+        this.endsRead = ends;
+        said?.onRead?.();
+      }
     } catch (err) {
       // Before the steps that wait go on.
       if (said?.lost && !prompt.stopped) this.agreedNoMore(said.lost);

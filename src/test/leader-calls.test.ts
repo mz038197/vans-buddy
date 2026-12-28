@@ -836,6 +836,123 @@ test("老師說「全部停」或開新對話，那一則才結束或出錯：�
   }
 });
 
+// ---- 「停」不知道要停哪一件，就掛斷 ----
+
+/** m1 and m2 work without the 畫面, and m1 may delete. The teacher said 「停」 and hung up: at once, or when the 組長 has the notice already. */
+async function hungUpStop({ atOnce = true, fails = false } = {}) {
+  const w = await inCall([...ONE_THING, ...teacherSays(6000, ["停"])]);
+  await w.to(3500);
+  startMember(w, "m1", "刪除舊名單");
+  startMember(w, "m2", "查天氣");
+  assert.equal(await registers(w, "r1"), null);
+  const fail = fails ? failsLater(w) : () => {};
+  if (!fails) w.agent.hold();
+  await w.to(atOnce ? 7300 : 9000);
+  if (!fails) assert.equal(w.agent.prompts.length, atOnce ? 1 : 2);
+  w.buddy.click();
+  await w.pass();
+  assert.deepEqual(w.agent.stopped, []);
+  if (!fails) assert.match(w.agent.prompts[1], /老師說停，但是有好幾件在做/);
+  return { ...w, fail };
+}
+
+test("老師說「停」就掛斷，組長要問停哪一件：步驟先等；沒有人回答時，同意過的刪除不做，別的照做；下次通話回答以後才能再登記", async () => {
+  for (const [atOnce, member] of [[true, undefined], [false, "m2"]] as const) {
+    const w = await hungUpStop({ atOnce });
+    let step = await wants(w, "d1");
+    const harmless = await wants(w, "o2", "m2", "Read");
+    void w.buddy.toolGate.mayRun("start-m3", "Agent", "", { description: "印考卷" });
+    w.buddy.memberChanged("m3", true);
+    const starts = await wants(w, "o3", "m3", "Read");
+    await w.pass(60_000);
+    assert.deepEqual([step, harmless, starts], [{}, {}, {}]);
+    assert.ok(question(w, { text: "要停哪一件？", thing: "停", member }).startsWith(TEXT.questionKept));
+    w.buddy.toolGate.ended("start-m3", true);
+    w.buddy.toolGate.batchOver(["start-m3"]);
+    if (!member) {
+      // The question cancelled every 同意, and the answer to it says that the 組長 can register again.
+      assert.equal(await registers(w, "r2"), null);
+      assert.deepEqual(step, { answer: TEXT.needsConsent(["delete"]) });
+      w.buddy.toolGate.batchOver(["d1"], "m1");
+      step = await wants(w, "d1-again");
+    }
+    assert.deepEqual(step, {});
+    w.agent.release();
+    await w.pass();
+    assert.deepEqual([step, harmless, starts], [{ answer: TEXT.needsConsent(["delete"]) }, { answer: null }, { answer: null }]);
+    w.buddy.toolGate.batchOver(["d1", "d1-again"], "m1");
+    assert.deepEqual(w.agent.prompts.slice(2), [TEXT.agreedGone(TEXT.stopUnanswered)]);
+    assert.equal(await registers(w, "r3"), TEXT.cannotRegister(TEXT.stopUnanswered));
+    await w.callAgain([...frontSays(300, "關於「停」：要停哪一件？"), ...answer(5000, "停天氣，名單繼續刪")]);
+    await w.pass(9000);
+    assert.equal(await registers(w, "r4"), null);
+    assert.deepEqual(await wants(w, "d2"), { answer: null });
+  }
+});
+
+test("老師說「停」就掛斷，10 分鐘都沒有回答：沒有組員一直等，同意過的刪除還是不做", async () => {
+  const w = await hungUpStop();
+  question(w, { text: "要停哪一件？", thing: "停", member: undefined });
+  w.agent.release();
+  await w.pass(MINUTES_10 + 100);
+  assert.equal(w.agent.prompts.at(-1), TEXT.questionTimeout("要停哪一件？", 1));
+  assert.equal(await registers(w, "r2"), TEXT.cannotRegister(TEXT.stopUnanswered));
+  assert.deepEqual(await wants(w, "d1"), { answer: TEXT.needsConsent(["delete"]) });
+  assert.deepEqual(await wants(w, "o2", "m2", "Read"), { answer: null });
+});
+
+test("老師說「停」就掛斷，組長從前面的話知道是哪一件，自己停了它：另一件照同意過的做", async () => {
+  const w = await hungUpStop();
+  const step = await wants(w, "d1");
+  w.buddy.stopMember("m2");
+  assert.deepEqual(step, {});
+  w.agent.release();
+  await w.pass();
+  assert.deepEqual(step, { answer: null });
+  assert.equal(w.agent.prompts.length, 2);
+});
+
+test("老師說「停」就掛斷，組長沒有讀到通知：同意過的刪除不做，別的照做，組長知道老師說過停", async () => {
+  const w = await hungUpStop({ fails: true });
+  const [step, harmless] = [await wants(w, "d1"), await wants(w, "o2", "m2", "Read")];
+  assert.deepEqual([step, harmless], [{}, {}]);
+  w.fail();
+  await w.pass();
+  assert.deepEqual([step, harmless], [{ answer: TEXT.needsConsent(["delete"]) }, { answer: null }]);
+  assert.deepEqual(w.agent.prompts.slice(1), [TEXT.agreedGone(TEXT.stopLost)]);
+});
+
+test("說「停」以後還在通話中，組長正要問停哪一件：步驟不用等，同意也還在", async () => {
+  const w = await inCall([...ONE_THING, ...teacherSays(6000, ["停"])]);
+  await w.to(3500);
+  startMember(w, "m1", "刪除舊名單");
+  startMember(w, "m2", "查天氣");
+  assert.equal(await registers(w, "r1"), null);
+  w.agent.hold();
+  await w.to(9000);
+  assert.deepEqual(await wants(w, "d1"), { answer: null });
+  w.buddy.toolGate.ended("d1", true);
+  w.agent.release();
+  await w.pass();
+  assert.deepEqual(await wants(w, "d2"), { answer: null });
+  assert.equal(w.agent.prompts.length, 2);
+});
+
+test("「停」的通知還沒讀完，老師就按「全部停止」或開新對話：在等的步驟不做，新的組員不用等，也能登記", async () => {
+  for (const renew of [true, false]) {
+    const w = await hungUpStop();
+    const step = await wants(w, "d1");
+    if (renew) await w.buddy.newConversation();
+    else w.buddy.stopAll();
+    w.agent.release();
+    await w.pass(100);
+    assert.deepEqual(step, { answer: TEXT.stepsStopped });
+    startMember(w, "n1", "新的事");
+    assert.equal(await registers(w, "r2"), null);
+    assert.deepEqual(await wants(w, "o1", "n1", OPEN), { answer: null });
+  }
+});
+
 test("掛斷時沒有晚到的話：步驟不用等", async () => {
   const w = await hungUpLate(ONE_THING);
   assert.deepEqual(await wants(w, "d1"), { answer: null });
