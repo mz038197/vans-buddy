@@ -652,9 +652,10 @@ export class TeamBuddy {
     if (last && !last.complete) this.stopWhenSaid(talk, last);
     this.reports.disconnected();
     const waits = this.questions.unheard ? "question" : this.reports.count ? "result" : undefined;
-    this.questions.disconnected();
     this.talk = null;
-    const wordsLost = talk.connected?.messages.close();
+    // The last words can be the answer to a question of this 通話.
+    talk.connected?.messages.close();
+    this.questions.disconnected();
     if (talk.connected) {
       const { at } = talk.connected;
       this.conversation.add(talk.transcript.dialogue(CALL_LIMITS.lines).map(({ who, text, startMs }) => ({ who, text, at: at + startMs })));
@@ -664,8 +665,7 @@ export class TeamBuddy {
     void talk.call.end();
     // What the teacher did not hear to its end waits now. Without a connected 通話, its sound came already.
     this.look.ring(talk.connected ? waits : undefined);
-    if (wordsLost) this.look.show(TEXT.lastWordsLost);
-    else this.look.render();
+    this.look.render();
   }
 
   /** What the 組長 writes in its turn goes nowhere: it speaks only with say(). */

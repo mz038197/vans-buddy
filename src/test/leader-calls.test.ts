@@ -333,16 +333,45 @@ test("新的通話可以說「剛剛那個」：組長還是同一個，前台�
   assert.equal(linesOf(await w.callAgain())[0], "teacher: 幫我打開講義");
 });
 
-test("派工的話還沒有送給組長就掛斷：不做，老師看得到；已經送出的不顯示", async () => {
-  const w = await inCall(ONE_THING);
-  await w.to(2700);
-  w.buddy.click();
-  assert.equal(w.bubble(), TEXT.lastWordsLost);
-  await w.pass(6000);
-  assert.equal(w.bubble(), null);
-  assert.deepEqual(w.agent.prompts, []);
-  const sent = await hungUp();
-  assert.equal(sent.bubble(), null);
+// ---- 掛斷以前最後說的話 ----
+
+/** Message 1 went out at 3200. These words came after it, and they wait for their time when the teacher hangs up. */
+const LATE_NO = [...ONE_THING, ...teacherSays(2000, ["但是不要寄給小明"], { lateMs: 200 })];
+/** The same, but too late for a rest of the sentence before it. So it needs another reason. */
+const ANSWERED = [...ONE_THING, ...teacherSays(5000, ["但是不要寄給小明"], { lateMs: 200 })];
+
+test("掛斷時還在等的話馬上送給組長：晚到的後半、前台回應過的、派工的都一樣；沒有新的字的派工也送；對話框不說沒有做", async () => {
+  for (const [script, atMs, last] of [
+    [LATE_NO, 3500, /^老師：但是不要寄給小明\n【第 2 則。上一句晚到的後半】$/],
+    [[...ANSWERED, ...frontSays(6500, "好。")], 7000, /^老師：但是不要寄給小明\n前台：好。\n【第 2 則。沒有派工/],
+    [[...ANSWERED, ...delegation(6500, "b")], 6600, /^老師：但是不要寄給小明\n【第 2 則。派工：前台認為現在有事要做】$/],
+    [[...ONE_THING, ...delegation(6500, "b")], 6600, /^【第 2 則。派工.*沒有新的字】$/],
+  ] as const) {
+    const w = await inCall([...script]);
+    await w.to(atMs);
+    assert.equal(w.agent.prompts.length, 1);
+    w.buddy.click();
+    await w.pass();
+    assert.match(w.agent.prompts[1] ?? "", last);
+    assert.equal(w.bubble(), null);
+    await w.pass(6000);
+    assert.equal(w.agent.prompts.length, 2);
+    // No 派工 of a 通話 that is over.
+    assert.ok(!w.said().some((s) => s.delegation === "b"));
+  }
+});
+
+test("掛斷時沒有理由送的話，例如講課，還是不送；「全部停」以前說的也不送", async () => {
+  const talk = await inCall([...ONE_THING, ...teacherSays(6000, ["同學們翻到第三頁"])]);
+  await talk.to(9000);
+  talk.buddy.click();
+  await talk.pass(6000);
+  assert.equal(talk.agent.prompts.length, 1);
+  const stop = await inCall([...ANSWERED, ...frontSays(6500, "好。"), ...teacherSays(7000, ["全部停"], { lateMs: 100 })]);
+  await stop.to(7700);
+  stop.buddy.click();
+  await stop.pass(6000);
+  assert.ok(!stop.agent.prompts.slice(1).some((text) => text.startsWith("老師：")));
 });
 
 // ---- 開新對話 ----
