@@ -73,17 +73,18 @@ export class TeamMessages {
     return waiting;
   }
 
+  /** The 通話 is over. What has a reason to go out goes now, because nothing comes after it. */
   close(): void {
-    this.clock.clearTimeout(this.timer);
+    this.check(true);
   }
 
-  private check() {
+  private check(atOnce = false) {
     this.clock.clearTimeout(this.timer);
     const lines = this.unsent();
     const next = this.next(lines);
     if (!next) return;
     const wait = next.at - this.now();
-    if (wait > 0) return void (this.timer = this.clock.setTimeout(() => this.check(), wait));
+    if (wait > 0 && !atOnce) return void (this.timer = this.clock.setTimeout(() => this.check(), wait));
     this.sentPieces = this.transcript.pieceCount;
     this.sentEndMs = Math.max(this.sentEndMs, ...lines.filter(isTeacher).map((line) => line.endMs));
     const delegation = this.dispatch?.id;

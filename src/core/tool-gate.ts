@@ -22,8 +22,8 @@ export interface ToolGateState {
   refuse?(tool: string, by: string, input: StepInput, id: string): string | null;
   /** A step that could run is over. */
   over?(tool: string, by: string, ok: boolean, id: string, input: StepInput): void;
-  /** The steps of `by` must not run yet: too many others work. */
-  waits?(by: string): boolean;
+  /** Only with `screen`. true: the steps of `by` must not run yet. A text: this step must not run at all, and why. The gate asks it again while the step waits. */
+  waits?(by: string): boolean | string;
   /** Only one 組員 at a time uses the 畫面. Without it, there is only one that works. */
   screen?: ScreenTurn;
 }
@@ -213,7 +213,9 @@ export class ToolGate {
     // All earlier results are here. With `screen`, a step can still wait after this, and the 同意 can go in that time. So this comes again each time.
     const { blocked, result } = this.permit(step, request);
     if (blocked === null && screen) {
-      if (this.state.waits?.(request.by) || (onScreen && this.state.dictating())) return "wait";
+      const waits = this.state.waits?.(request.by);
+      if (typeof waits === "string") return waits;
+      if (waits || (onScreen && this.state.dictating())) return "wait";
       const turn = onScreen ? screen.ask(request.by, request.tool) : null;
       if (turn !== null) return turn;
       if (onScreen) screen.begins(request.by, step.id);

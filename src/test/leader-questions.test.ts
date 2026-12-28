@@ -165,6 +165,20 @@ test("問題還沒念完時說的話，組長看得出來；念完以後說的�
   assert.ok(w.agent.prompts[2].startsWith("老師：可以寄\n"), w.agent.prompts[2]);
 });
 
+test("前台念完問題接著念結果，老師這時回答：沒有記號，也在同一口氣念時也一樣；問題還沒念完時說的才有", async () => {
+  const read = "關於寄成績單，要寄給 30 位家長嗎？";
+  const endMs = 5500 + read.length * 150;
+  for (const pauseMs of [300, 1000])
+    for (const [saidMs, early] of [[endMs - 900, true], [endMs + pauseMs + 600, false]] as const) {
+      const w = await inCall([...MAIL, ...frontSays(5500, read), ...frontSays(endMs + pauseMs, "今天台北是晴天，氣溫二十五度，不會下雨。"), ...answer(saidMs, "可以啊")]);
+      await w.to(5000);
+      w.buddy.say(question("要寄給 30 位家長嗎？"));
+      await w.to(16_000);
+      assert.equal(w.agent.prompts.length, 2);
+      assert.ok(w.agent.prompts[1].includes(`\n老師${early ? "（前台還在說話時）" : ""}：可以啊\n`), w.agent.prompts[1]);
+    }
+});
+
 // ---- a 權限開關 is off ----
 
 const BASH = { tool: "Bash", title: "date", options: [{ optionId: "no", kind: "reject_once" as const }, { optionId: "yes", kind: "allow_once" as const }] };

@@ -206,7 +206,7 @@ test("沒有這一則，或通話結束了：不念，並告訴組長", async ()
   await w.to(4000);
   assert.equal(w.buddy.say({ kind: "done", text: "好了", about: 2 }), TEXT.noSuchMessage(2, 1));
   w.buddy.click();
-  assert.equal(w.buddy.say({ kind: "done", text: "好了", about: 1 }), TEXT.callIsOver);
+  assert.equal(w.buddy.say({ kind: "other", text: "好了", about: 1 }), TEXT.callIsOver);
   assert.deepEqual(w.said(), [{ text: "", delegation: "a" }]);
 });
 
