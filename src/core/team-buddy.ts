@@ -3,17 +3,20 @@
 // VC-653 adds the questions of the 組長, VC-654 「停」, and VC-655 three things at a time with one 畫面. VC-656 adds what
 // happens after 掛斷, the next 通話 and 開新對話. VC-657 adds the other things that CallBuddy can do in a 通話.
 import { reasonOf, type CommandEnd } from "./call-commands";
+import { CallDictation } from "./call-dictation";
 import { CallGuard } from "./call-guard";
 import { WaitingReports } from "./call-reports";
 import { CALL_LIMITS, Conversation } from "./conversation";
+import type { Recording } from "./dictation";
 import { Dispatches } from "./dispatches";
 import { HANG_UP, STOP, STOP_ALL } from "./fixed-phrases";
 import { endForFront, forFront, teamFrontInstructions } from "./front";
+import type { HeardWords } from "./heard";
 import { IdleRule } from "./idle-rule";
-import { DEFAULT_LANGUAGE } from "./language";
+import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
 import type { PermissionAsk } from "./permissions";
 import type { AgentPort, Call, CallBuddyPorts, CallEvent } from "./ports";
-import { failure, fixed, ofEnd } from "./privacy";
+import { around, failure, fixed, ofEnd, type Output, secret } from "./privacy";
 import { needsRead, readsWindow, ScreenTurn } from "./screen-turn";
 import type { StepInput } from "./step-check";
 import { TeamLook } from "./team-look";
@@ -70,6 +73,12 @@ interface Talk {
   /** The last 「停」 or 「全部停」. */
   lastStop: { untilMs: number; all: boolean };
 }
+/**
+ * A text for the 前台 that waits for the end of a 聽寫. `until`: when nobody needs it any more.
+ * "newer": there is a newer text about the same message. "call": the 通話 is over; then the bubble shows it.
+ * "said": never, so the next 通話 says it.
+ */
+interface Unsaid { words: Output; about?: Sent; until: "newer" | "call" | "said" }
 /** A 組員 that the 組長 started. */
 interface Member {
   /** `called`: the 組長 gave it a message after its work was over, and nothing told yet that it works again. `stopped` stays for good. */
@@ -172,7 +181,13 @@ export class TeamBuddy {
   private ready: Promise<void> = Promise.resolve();
   readonly toolGate: ToolGate;
   private readonly screen: ScreenTurn;
+  /** From the press of a 聽寫 until its text is pasted. */
   private dictation = false;
+  private readonly dictations: CallDictation;
+  /** The last value that the 20 秒 rule knows. */
+  private recording = false;
+  /** What the 前台 must say after the 聽寫, oldest first. The open question comes after them. */
+  private unsaid: Unsaid[] = [];
   /** The computer sleeps, or goes to sleep now. */
   private asleep = false;
   private hearing = true;
@@ -184,25 +199,30 @@ export class TeamBuddy {
         void this.notify(text);
       },
       onAsk: (named) => {
-        if (this.talk) this.sayTo(this.talk, forFront.question(named));
+        if (this.talk) this.sayNow(this.talk, fixed(forFront.question(named)));
       },
       onChange: () => this.look.render(),
+      quiet: () => this.quiet,
     });
     this.reports = new WaitingReports<Sent>(ports.clock, {
       onSay: (message, text) => {
-        if (this.talk) this.sayTo(this.talk, text.full, message);
+        if (this.talk) this.sayTo(this.talk, text, message, "said");
       },
       onRead: () => {},
-      mustWait: () => this.questions.unread,
+      mustWait: () => this.quiet || this.questions.unread,
       privacyMode: () => false,
     });
     this.look = new TeamLook(ports.clock, ports.view, {
       call: () => this.talk && { connectedAt: this.talk.connected?.at ?? null },
       dictating: () => this.dictation,
-      dictation: () => null,
+      dictation: () => this.dictations.look,
       working: () => this.busy.length > 0,
       question: () => this.questions.waiting,
       results: () => this.reports,
+    });
+    this.dictations = new CallDictation(ports, {
+      changed: () => this.dictationChanged(),
+      translationFailed: () => this.look.showForDictation(TEXT.translationFailed),
     });
     this.screen = new ScreenTurn(ports.clock, () => this.toolGate.check());
     // The 組員 work on after the turn of the 組長, so the gate never hears of the end of a turn here.
@@ -241,11 +261,15 @@ export class TeamBuddy {
     return (this.ready = this.ports.agent.start());
   }
 
-  /** Start a 通話, or end the one that is on. */
+  /** Start a 通話, or end the one that is on. A 聽寫 of the 耳機鍵 without a 通話 ends first: in a noisy room it does not end by itself. */
   click(): void {
-    if (this.talk) return this.endCall();
-    // The 前台 reads the 待回報 first.
-    const opening = this.reports.opening(this.questions.opening());
+    if (this.talk) this.endCall();
+    else if (!this.dictations.stop()) this.startCall();
+  }
+
+  private startCall() {
+    // The 前台 reads the 待回報 first. During a 聽寫 the 通話 starts in silence, and after it the 前台 gets them one by one.
+    const opening = this.dictation ? undefined : this.reports.opening(this.questions.opening());
     const open = [...[...this.busy, ...this.asking].map(([, one]) => one), ...this.starting.filter((one) => !one.stopped)].flatMap(({ thing }) => (thing ? [{ goal: thing, running: true }] : []));
     const history = this.conversation.forCall(open, opening, false);
     const call = this.ports.call.start((event) => {
@@ -270,6 +294,7 @@ export class TeamBuddy {
     const idle = new IdleRule(this.ports.clock, () => this.endCall());
     const talk: Talk = { call, transcript, dispatches, idle, guard: null, connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false } };
     this.talk = talk;
+    if (this.recording) idle.pause("dictation");
     if (!this.hearing) call.setHearing(false);
     this.look.callStarts();
   }
@@ -329,10 +354,66 @@ export class TeamBuddy {
     return TEXT.stoppedByLeader(tellMember(stopped), this.talk?.connected != null, this.placeFree());
   }
 
-  /** A 聽寫 of the teacher starts or is over. Steps that use the 畫面 wait for it. */
+  /** A 聽寫 of the teacher starts, or its text is pasted. Until then the 前台 hears nothing, and steps that use the 畫面 wait. */
   dictating(on: boolean): void {
     this.dictation = on;
+    this.updateHearing();
+    this.look.ring();
     this.toolGate.check();
+    this.look.render();
+  }
+
+  /** The 20 秒 rule waits only until the release. */
+  private dictationChanged() {
+    const { recording, active } = this.dictations;
+    if (recording !== this.recording) {
+      this.recording = recording;
+      if (recording) this.talk?.idle.pause("dictation");
+      else this.talk?.idle.resume("dictation");
+    }
+    this.dictating(active);
+  }
+
+  /** The teacher pressed the 耳機鍵 two times: 聽寫. */
+  dictate(): void {
+    this.dictations.start();
+  }
+
+  wakeKeyDown(): void {
+    this.dictations.keyDown();
+  }
+
+  wakeKeyUp(): void {
+    if (this.dictations.keyUp()) this.click();
+    this.sayUnsaid(); // After the click: a tap can end the 通話.
+  }
+
+  wakeKeyLost(): void {
+    this.dictations.keyLost();
+    this.sayUnsaid();
+    this.look.keyLost(TEXT.wakeKeyLost);
+  }
+
+  earphoneKeyLost(): void {
+    this.look.keyLost(TEXT.earphoneKeyLost);
+  }
+
+  speechEnded(): void {
+    this.dictations.speechEnded();
+  }
+
+  async recorded(recording: Recording): Promise<void> {
+    await this.dictations.recorded(recording);
+    this.sayUnsaid();
+  }
+
+  /** A new 夥伴語言 applies to the next 聽寫. */
+  languageChanged(language: BuddyLanguage): void {
+    this.dictations.language = language;
+  }
+
+  heardWordsChanged(words: HeardWords): void {
+    this.dictations.endPhrases = words.endPhrases;
   }
 
   private updateHearing() {
@@ -456,7 +537,10 @@ export class TeamBuddy {
     }
     message.spoke = true;
     if (kind === "start") message.started = true;
-    this.sayTo(talk, kind === "start" ? forFront.narration(text) : text, message);
+    if (kind === "start") {
+      this.sayTo(talk, secret(forFront.narration(text)), message, "newer");
+      this.look.starts(secret(text));
+    } else this.sayTo(talk, secret(text), message, "call");
     return TEXT.saidIt;
   }
 
@@ -481,8 +565,8 @@ export class TeamBuddy {
     message.spoke = true;
     const named = TEXT.questionAbout(thing, text);
     const putOff = this.questions.asked(talk?.connected ? { talk, askedMs: talk.connected.now() } : null, { about, text, named, member });
-    if (talk) this.sayTo(talk, forFront.question(named), message);
-    else {
+    if (talk && !this.quiet) this.sayNow(talk, fixed(forFront.question(named)), message);
+    if (!talk) {
       this.look.clearNotice();
       this.look.ring("question");
       this.look.render();
@@ -493,12 +577,12 @@ export class TeamBuddy {
   /** A thing is over. The teacher hears it now or in the next 通話. `name`: the thing. Returns what the 組長 must know. */
   private tellResult(message: Sent, name: string, end: CommandEnd): string {
     name ||= TEXT.someThing;
-    this.reports.add(message, name, end);
+    this.reports.add(message, name, end, this.dictation);
     this.conversation.ended(name, end, this.ports.clock.now());
     message.spoke = true;
     const { talk } = this;
     if (talk?.connected) {
-      this.sayTo(talk, endForFront(end).full, message);
+      this.sayTo(talk, endForFront(end), message, "said");
       this.look.show(ofEnd(end), !end.ok, true);
       return TEXT.saidIt;
     }
@@ -509,10 +593,35 @@ export class TeamBuddy {
     return TEXT.resultKept;
   }
 
-  /** The 前台 of a connected 通話 gets words to say. `about`: the message that they belong to. Only its own 通話 knows its 派工. */
-  private sayTo(talk: Talk, words: string, about?: Sent) {
+  /** The 前台 of a connected 通話 gets words to say, or after the 聽寫 when one goes on. `about`: the message that they belong to. */
+  private sayTo(talk: Talk, words: Output, about: Sent | undefined, until: Unsaid["until"]) {
+    if (!this.dictation) return this.sayNow(talk, words, about);
+    this.unsaid = this.unsaid.filter((one) => one.until !== "newer" || !about || one.about !== about);
+    this.unsaid.push({ words, about, until });
+  }
+
+  /** The only way for words to the 前台. Only its own 通話 knows a 派工. */
+  private sayNow(talk: Talk, words: Output, about?: Sent) {
     if (talk.connected) talk.saidAt.push(talk.connected.now());
-    talk.call.say(words, talk === about?.talk ? about.delegation : undefined);
+    talk.call.say(words.full, talk === about?.talk ? about.delegation : undefined);
+  }
+
+  /** The 前台 must not get a new text to say now. */
+  private get quiet(): boolean {
+    return this.dictation || this.unsaid.length > 0;
+  }
+
+  /** The 聽寫 is over: say what waited, and the question last. */
+  private sayUnsaid() {
+    const { talk } = this;
+    if (!talk?.connected || this.dictation) return;
+    const waited = this.unsaid.splice(0);
+    for (const { words, about, until } of waited) {
+      if (until === "said" && about) this.reports.told(about);
+      this.sayNow(talk, words, about);
+    }
+    // The 20 秒 count from the release, and the paste can come late. Do not hang up before the 前台 speaks.
+    if (this.questions.speakAgain() || waited.length) talk.idle.restart();
   }
 
   /** A 權限開關 is off, and a 組員 needs it. The 組長 asks the teacher. `member`: its agentId. Resolves with the optionId of the answer. */
@@ -760,7 +869,11 @@ export class TeamBuddy {
     if (!talk?.connected) return;
     const goOn = [...this.busy.map(([, one]) => one), ...this.starting.filter((one) => !one.stopped)].map(({ thing }) => thing).filter(Boolean);
     const where = stopped.map((one) => TEXT.stoppedThing(one.thing, howFar(one))).join("") || noMember;
-    this.sayTo(talk, forFront.stopped(TEXT.stopped + where + (goOn.length ? TEXT.othersGoOn(goOn) : "")));
+    const words = { full: TEXT.stopped + where + (goOn.length ? TEXT.othersGoOn(goOn) : ""), hidden: TEXT.stopped };
+    // What starts or waits is old now.
+    this.unsaid = this.unsaid.filter(({ until }) => until !== "newer");
+    this.sayTo(talk, around(words, forFront.stopped), undefined, "newer");
+    this.look.show(words);
   }
 
   /** The only way out of a 通話. A lost connection is the same as 掛斷: the 組員 go on. `problem`: what the teacher must know. */
@@ -789,7 +902,11 @@ export class TeamBuddy {
     void talk.call.end();
     // What the teacher did not hear to its end waits now. Without a connected 通話, its sound came already.
     this.look.ring(talk.connected ? waits : undefined);
+    // The 待回報 keep the results and the question, and the bubble has the rest.
+    const toShow = this.unsaid.filter(({ until }) => until === "call").at(-1);
+    this.unsaid = [];
     if (problem !== undefined) this.look.show(fixed(problem), true);
+    else if (toShow) this.look.show(toShow.words);
     else this.look.render();
   }
 
@@ -934,12 +1051,15 @@ export class TeamBuddy {
   private placeChanged() {
     while (this.held.length && this.atWork - this.held.length < MAX_MEMBERS) this.held.shift();
     this.toolGate.check();
+    if (!this.busy.length && !this.starting.length) this.look.workIsOver();
+    else this.look.render();
   }
 
   /** In a 通話 the teacher hears it, one time. Returns what the 組長 must know. */
   private waits(thing: string): string {
     const { talk } = this;
-    if (talk?.connected && !this.waitingThings.has(thing)) this.sayTo(talk, forFront.waits(TEXT.thingWaits(thing)));
+    const words = { full: forFront.waits(TEXT.thingWaits(thing)), hidden: forFront.waits(TEXT.thingWaits("")) };
+    if (talk?.connected && !this.waitingThings.has(thing)) this.sayTo(talk, words, undefined, "newer");
     this.waitingThings.add(thing);
     return TEXT.membersFull;
   }
