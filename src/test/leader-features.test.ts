@@ -46,18 +46,6 @@ test("講課的話裡有「掛斷」時不掛斷，有派工時照樣送給組�
   assert.match(w.agent.prompts[0], /^老師：把電話掛斷的動畫打開\n/);
 });
 
-test("前台 20 秒沒說話也沒做事，通話就結束，組員照樣做；前台說話、派工都重新算", async () => {
-  const w = await inCall([...ONE_THING, ...frontSays(12_000, "好的。")]);
-  await w.to(5000);
-  startMember(w, "m1", "打開講義");
-  await w.to(12_000 + 450 + 19_900);
-  assert.equal(w.calls.started[0].endCalls, 0);
-  await w.to(12_000 + 450 + 20_100);
-  assert.equal(w.calls.started[0].endCalls, 1);
-  assert.deepEqual(w.agent.stopped, []);
-  assert.equal(done(w, "講義打開了。", "m1"), TEXT.resultKept);
-});
-
 test("接通時響一聲並顯示通話時間；掛斷後收起來", async () => {
   const w = await inCall(EMPTY);
   assert.deepEqual([w.f.view.state, w.f.view.bubble], ["connecting", TEXT.connecting]);
@@ -239,17 +227,19 @@ test("聽寫中開始通話：前台聽不到，也不先念待回報；貼上�
   assert.deepEqual(call.said.map((s): string => s.text), [ASKED, "結果：關於「打開講義」：講義打開了。"]);
 });
 
-test("短按喚醒鍵是通話，不是聽寫；聽寫 60 秒通話不結束，放開後 20 秒沒有動作才結束", async () => {
+test("聽寫後安靜半分鐘，短按喚醒鍵仍能掛斷，再短按就開始通話", async () => {
   const w = await inCall(EMPTY);
   await w.to(1000);
   w.buddy.wakeKeyDown();
   await w.pass(50_000);
   w.buddy.wakeKeyUp();
   await w.buddy.recorded(audio());
-  await w.pass(19_800);
+  await w.pass(30_000);
   assert.equal(w.calls.started[0].endCalls, 0);
-  await w.pass(400);
+  w.buddy.wakeKeyDown();
+  w.buddy.wakeKeyUp();
   assert.equal(w.calls.started[0].endCalls, 1);
+  await w.buddy.recorded(audio());
   w.buddy.wakeKeyDown();
   w.buddy.wakeKeyUp();
   assert.equal(w.calls.started.length, 2);

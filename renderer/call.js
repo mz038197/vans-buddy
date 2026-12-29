@@ -36,7 +36,6 @@ const call = {
     gate.connect(out);
     setGate();
     if (microphone) ctx.createMediaStreamSource(microphone).connect(gate);
-    watchSound(ctx, gate, (on, at) => emit({ type: "sound", who: "teacher", on, at }));
 
     pc = new RTCPeerConnection();
     pc.addTrack(out.stream.getAudioTracks()[0], out.stream);

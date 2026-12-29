@@ -6,13 +6,13 @@ import { TEXT } from "../core/text";
 import { LEAD_RULES, teamSession } from "../main/team-rules";
 import type { FakeStep } from "./fake-acp-agent";
 import { delegation, teacherSays } from "./fake-call";
-import { atWork, inCall, longWork, ONE_THING, OPEN, start, staysOn } from "./fake-team";
+import { atWork, inCall, longWork, ONE_THING, OPEN, start } from "./fake-team";
 
 const HANG_UP: FakeStep = { tool: "mcp__vans__hang_up" };
 
 test("老師用別的說法要掛電話時，夥伴不自己掛：原話交給組長，由組長決定", async () => {
   for (const words of ["那你幫我掛掉一下", "好了，今天就到這裡，掰掰", "幫我掛掉那個程式"]) {
-    const w = await inCall([...teacherSays(1000, [words]), ...delegation(3500, "h"), ...staysOn(60_000)]);
+    const w = await inCall([...teacherSays(1000, [words]), ...delegation(3500, "h")]);
     await w.to(9000);
     assert.equal(w.calls.started[0].endCalls, 0, words);
     assert.equal(w.agent.prompts.length, 1, words);
@@ -22,7 +22,7 @@ test("老師用別的說法要掛電話時，夥伴不自己掛：原話交給�
 
 test("組長掛斷：通話馬上結束一次，記錄寫出原因；沒有通話時，組長知道不用掛", async () => {
   const answers: string[] = [];
-  const w = await inCall([...teacherSays(1000, ["那你幫我掛掉一下"]), ...delegation(3500, "h"), ...staysOn(60_000)], (_, buddy) => void answers.push(buddy.hangUp(), buddy.hangUp()));
+  const w = await inCall([...teacherSays(1000, ["那你幫我掛掉一下"]), ...delegation(3500, "h")], (_, buddy) => void answers.push(buddy.hangUp(), buddy.hangUp()));
   await w.to(9000);
   assert.equal(w.calls.started[0].endCalls, 1);
   assert.equal(w.f.view.state, "idle");
@@ -31,7 +31,7 @@ test("組長掛斷：通話馬上結束一次，記錄寫出原因；沒有通�
 });
 
 test("組長用 hang_up 工具掛斷，關卡讓它過，組員照樣做完；組員不能用這個工具", async (t) => {
-  const w = await atWork(t, { prompts: [[[start("m1", [HANG_UP], [longWork("講義", 1500)], [longWork("下一步", 50)])]], [[HANG_UP]]] }, [...ONE_THING, ...teacherSays(8000, ["那你幫我掛掉一下"]), ...delegation(10_500, "h"), ...staysOn(60_000)]);
+  const w = await atWork(t, { prompts: [[[start("m1", [HANG_UP], [longWork("講義", 1500)], [longWork("下一步", 50)])]], [[HANG_UP]]] }, [...ONE_THING, ...teacherSays(8000, ["那你幫我掛掉一下"]), ...delegation(10_500, "h")]);
   await w.until(() => w.told().includes(TEXT.memberCannotHangUp));
   assert.equal(w.calls.started[0].endCalls, 0);
   await w.until(() => w.started.includes("講義"));
@@ -45,7 +45,7 @@ test("組長用 hang_up 工具掛斷，關卡讓它過，組員照樣做完；�
 
 test("說要掛電話以後馬上說「停」，組長讀停的通知時用 hang_up：照樣掛斷；其他工具照舊被擋", async (t) => {
   const prompts: FakeStep[][][] = [[[{ tool: "ToolSearch", ms: 600 }]], [[HANG_UP], [start("m1", [{ tool: OPEN }])]]];
-  const w = await atWork(t, { prompts }, [...teacherSays(5500, ["那你幫我掛掉一下"]), ...delegation(8000, "h"), ...teacherSays(9500, ["停"]), ...staysOn(60_000)]);
+  const w = await atWork(t, { prompts }, [...teacherSays(5500, ["那你幫我掛掉一下"]), ...delegation(8000, "h"), ...teacherSays(9500, ["停"])]);
   await w.pass(2500);
   await w.until(() => w.ran().includes("ToolSearch"));
   await w.pass(3000);

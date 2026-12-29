@@ -17,7 +17,7 @@ const stepper = (clock: FakeClock) => async (ms: number) => {
 };
 
 /**
- * A 通話 that is connected now. The 前台 speaks all the time, so the 20 秒 rule does not end it.
+ * A 通話 that is connected now.
  * `expiresAfterMs`: from now to the end that OpenAI gives.
  */
 async function inCall({ expiresAfterMs }: { expiresAfterMs?: number } = {}) {
@@ -33,7 +33,6 @@ async function inCall({ expiresAfterMs }: { expiresAfterMs?: number } = {}) {
   await pass(1700);
   const call = f.calls.started[0];
   call.emit({ type: "connected", ...(expiresAfterMs !== undefined && { expiresAt: now() + expiresAfterMs }) });
-  call.emit({ type: "sound", who: "front", on: true });
   return { ...f, buddy, call, pass, sleep };
 }
 
@@ -157,7 +156,6 @@ async function throughRouter() {
   await flush();
   emit({ type: "connected" });
   emit({ type: "data", event: { type: "session.started", session: { id: "s", expires_at: 7200 } }, at: 0 });
-  emit({ type: "sound", who: "front", on: true, at: 0 });
   return { ...f, buddy, replies, did, emit, pass, count: (route: string) => routes.filter((r) => r === route).length };
 }
 

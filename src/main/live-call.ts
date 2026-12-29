@@ -1,6 +1,6 @@
 // The `call` port of the 新版 (ADR 0011): the router starts and ends a 通話, and the 通話頁 carries the sound and the
 // events between the 夥伴 and OpenAI. One rule is above the others: a 通話 that started must end, because it costs money.
-import { type Call, type CallEvent, type CallPort, CallRefused, type CallSetup, type Clock, type Speaker, type VideoSource } from "../core/ports";
+import { type Call, type CallEvent, type CallPort, CallRefused, type CallSetup, type Clock, type VideoSource } from "../core/ports";
 import type { CallVoice } from "../core/call-voice";
 import { SILENCE_MS } from "../core/call-guard";
 import { TEXT } from "../core/text";
@@ -29,7 +29,7 @@ export type PageEvent =
   | { type: "data"; event: LiveEvent; at: number }
   /** The 視訊 of this screen stopped by itself. */
   | { type: "videoLost"; screen: string }
-  | { type: "sound"; who: Speaker; on: boolean; at: number };
+  | { type: "sound"; who: "front"; on: boolean; at: number };
 
 /** The 通話頁: a window that nobody sees, with the microphone and the WebRTC connection of one 通話. */
 export interface CallPage {

@@ -55,7 +55,7 @@ const openingOf = ({ setup }: { setup: CallSetup }) => setup.opening ?? "";
 
 // ---- 掛斷以後 ----
 
-test("掛斷後指令繼續做；做完只有一聲提示音和文字，沒有說話，麥克風沒有打開，文字一直在", async () => {
+test("掛斷後指令繼續做；做完只有一聲提示音和文字，15 秒後收起文字，下一通先念", async () => {
   const t = await inCall();
   await t.pass(4000);
   t.buddy.click();
@@ -63,23 +63,42 @@ test("掛斷後指令繼續做；做完只有一聲提示音和文字，沒有�
   await t.agent.reply("三角形畫好了。");
   assert.deepEqual(t.log, ["cue:start", "cue:result"]);
   assert.deepEqual({ ...t.view }, { state: "idle", bubble: DRAWN });
-  await t.pass(3_600_000);
+  await t.pass(14_999);
   assert.equal(t.view.bubble, DRAWN);
+  await t.pass(1);
+  assert.equal(t.view.bubble, null);
   assert.deepEqual(t.call.said, []);
   assert.deepEqual(t.spoken, []);
   assert.equal(t.calls.started.length, 1);
   assert.deepEqual(t.log, ["cue:start", "cue:result"]);
+  assert.ok(openingOf(await t.callAgain()).includes(DRAWN));
 });
 
-test("沒有做成時也一樣：先顯示出錯，之後文字還在", async () => {
+test("新結果從顯示時重新算 15 秒，兩件都留到下一通", async () => {
+  const t = await inCall([...asks(500, "畫一個三角形", "a"), ...asks(3500, "把音量調小", "b")]);
+  await t.pass(7000);
+  t.buddy.click();
+  await t.agent.reply("三角形畫好了。");
+  await t.pass(10_000);
+  await t.agent.reply("音量調小了。");
+  await t.pass(14_999);
+  assert.equal(t.view.bubble, `${QUIETER}｜另外有 1 件結果等著告訴你`);
+  await t.pass(1);
+  assert.equal(t.view.bubble, null);
+  const opening = openingOf(await t.callAgain());
+  assert.ok(opening.includes(DRAWN));
+  assert.ok(opening.includes(QUIETER));
+});
+
+test("沒有做成時也一樣：先顯示出錯，15 秒後收起文字", async () => {
   const t = await inCall();
   await t.pass(4000);
   t.buddy.click();
   await t.agent.fail("找不到檔案");
   const bubble = "關於「畫一個三角形」：找不到檔案";
   assert.deepEqual({ ...t.view }, { state: "error", bubble });
-  await t.pass(60_000);
-  assert.deepEqual({ ...t.view }, { state: "idle", bubble });
+  await t.pass(15_000);
+  assert.deepEqual({ ...t.view }, { state: "idle", bubble: null });
   assert.deepEqual(t.cues(), ["cue:start", "cue:result"]);
   assert.ok(openingOf(await t.callAgain()).endsWith(`1. 沒有做成：${bubble}`));
 });
@@ -92,21 +111,21 @@ test("問題和結果的提示音不同", async () => {
   await flush();
   assert.deepEqual(t.cues(), ["cue:start", "cue:question"]);
   assert.deepEqual({ ...t.view }, { state: "confirming", bubble: `關於「畫一個三角形」：${QUESTION}` });
-  await t.pass(600_100); // no answer in 10 minutes
+  await t.pass(30_000);
+  assert.equal(t.view.bubble, `關於「畫一個三角形」：${QUESTION}`);
+  await t.pass(570_100); // no answer in 10 minutes
   await t.agent.reply("沒有刪除。");
   assert.deepEqual(t.cues().slice(2), ["cue:result"]);
   assert.deepEqual(t.spoken, []);
 });
 
-test("通話因為斷線、當掉或 20 秒結束時，規則一樣", async () => {
-  for (const way of ["lost", "dead", "quiet"]) {
+test("通話因為斷線或當掉結束時，規則一樣", async () => {
+  for (const way of ["lost", "dead"]) {
     const t = await inCall();
     await t.pass(4000);
     if (way === "lost") t.call.emit({ type: "ended", problem: "通話中斷了。" });
-    if (way === "dead") t.call.emit({ type: "sound", who: "front", on: true }); // so that the 20 秒 rule waits
     if (way === "dead") t.call.failReport = "沒有網路";
     if (way === "dead") await t.pass(50_000);
-    if (way === "quiet") await t.pass(20_000);
     assert.equal(t.call.endCalls, 1, way);
     await t.agent.reply("三角形畫好了。");
     await t.pass(10_000);
@@ -201,6 +220,7 @@ test("前台一直沒有念：每件只再請它一次，掛斷以後還是待�
   const next = await t.callAgain();
   await t.pass(20_100);
   assert.deepEqual(next.said, [{ text: `結果：${DRAWN}` }]);
+  t.buddy.click();
   assert.equal(next.endCalls, 1);
   assert.equal(t.view.bubble, DRAWN);
 });

@@ -13,7 +13,7 @@ import { buddyFolderPaths, ensureBuddyFolder } from "../main/buddy-folder";
 import { LiveCalls, type CallPage } from "../main/live-call";
 import { loggedAgent } from "../main/logged-agent";
 import { BUDDY_RULES, ensureWorkspace, TEAM_WORKSPACE_RULES } from "../main/workspace";
-import { delegation, frontSays, frontSaysWithEcho, inAnyOrder, makeCallFakes, MESSY, sound, teacherSays, type TimedEvent } from "./fake-call";
+import { delegation, frontSays, frontSaysWithEcho, inAnyOrder, makeCallFakes, MESSY, teacherSays, type TimedEvent } from "./fake-call";
 import { FakeLead } from "./fake-lead";
 import { FakeAgent, flush } from "./fakes";
 
@@ -258,7 +258,7 @@ test("前一次通話的指令在新的通話中做完：新的前台說結果�
 test("每一種亂的通話：沒有派工就不做事，有派工也最多做一次", async () => {
   for (const [name, script] of Object.entries(MESSY))
     for (const seed of [1, 2, 3]) {
-      const t = await inCall(inAnyOrder([...script, ...sound("teacher", 0, 400)], seed));
+      const t = await inCall(inAnyOrder(script, seed));
       await t.pass(9000);
       const work = script.filter(({ event }) => event.type === "delegation").length;
       assert.ok(t.buddy.history().length <= Math.min(work, 1), `${name} ${seed}`);

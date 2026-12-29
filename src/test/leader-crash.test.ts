@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { TEXT } from "../core/text";
 import { delegation, teacherSays } from "./fake-call";
 import type { FakeStep } from "./fake-acp-agent";
-import { ask, atWork, DELETE, inCall, longWork, ONE_THING, OPEN, register, say, startThing, staysOn } from "./fake-team";
+import { ask, atWork, DELETE, inCall, longWork, ONE_THING, OPEN, register, say, startThing } from "./fake-team";
 
 /** What ends: the connection program and Claude Code with it, or only Claude Code. */
 const ENDS = [["連線程式結束", "exit"], ["只有 Claude Code 不見了", "gone"]] as const;
@@ -16,7 +16,7 @@ const inLead = (how: "exit" | "gone"): FakeStep => ({ tool: "ToolSearch", how })
 const GONE_LATER: FakeStep = { tool: "ToolSearch", how: "gone", ms: 100 };
 const isGone = (w: Awaited<ReturnType<typeof atWork>>) => new Promise((resolve) => setTimeout(resolve, 300)).then(() => assert.ok(w.ran().includes("ToolSearch")));
 /** The teacher asks for a new thing, a long time after the first one. */
-const NEXT_THING = [...ONE_THING, ...teacherSays(30_000, ["把音量調小"]), ...delegation(32_000, "b"), ...staysOn(45_000)];
+const NEXT_THING = [...ONE_THING, ...teacherSays(30_000, ["把音量調小"]), ...delegation(32_000, "b")];
 const spoken = (w: Awaited<ReturnType<typeof atWork>>) => w.said().filter(({ text }) => text);
 
 for (const [what, how] of ENDS) {

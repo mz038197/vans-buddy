@@ -117,18 +117,6 @@ test("PowerPoint 出錯時，不再換一次也不交給大腦，因為可能已
   assert.deepEqual(t.buddy.history(), []);
 });
 
-test("換頁讓 20 秒重新算；換頁以後沒有事，通話照樣自己結束", async () => {
-  const t = await inCall([...said(500, "下一頁"), ...delegation(1500)]);
-  let turned = (_: boolean) => {};
-  t.slides.answer = () => new Promise((resolve) => (turned = resolve));
-  await t.pass(5000);
-  turned(true);
-  await t.pass(19_900); // 23.4 seconds after the 派工
-  assert.equal(t.call.endCalls, 0);
-  await t.pass(200);
-  assert.equal(t.call.endCalls, 1);
-});
-
 test("換頁時通話結束了：舊的通話不再說話，也不動下一個通話；沒有放映時照樣交給大腦", async () => {
   for (const show of [true, false]) {
     const t = await inCall([...said(500, "下一頁"), ...delegation(1500)]);
@@ -140,8 +128,8 @@ test("換頁時通話結束了：舊的通話不再說話，也不動下一個�
     t.buddy.click();
     await t.pass(10_000);
     turned(show);
-    await t.pass(11_800); // 20 seconds after the second 通話 connected
-    assert.equal(t.calls.started[1].endCalls, 1);
+    await t.pass(11_800);
+    assert.equal(t.calls.started[1].endCalls, 0);
     assert.deepEqual(t.call.said, []);
     assert.deepEqual(t.agent.prompts, show ? [] : ["下一頁"]);
   }

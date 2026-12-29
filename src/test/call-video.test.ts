@@ -8,7 +8,7 @@ import { TEXT } from "../core/text";
 import { LEAD_RULES, MEMBER_RULES, teamSession } from "../main/team-rules";
 import { delegation, makeCallFakes, sound, teacherSays, type TimedEvent } from "./fake-call";
 import type { FakeStep } from "./fake-acp-agent";
-import { atWork, inCall, ONE_THING, OPEN, start, staysOn } from "./fake-team";
+import { atWork, inCall, ONE_THING, OPEN, start } from "./fake-team";
 
 const ONE: VideoSource = { id: "11", name: "螢幕 1", place: "左上角 (0, 0)，1920×1080" };
 const TWO: VideoSource = { id: "22", name: "螢幕 2", place: "左上角 (1920, 0)，2880×1800" };
@@ -17,7 +17,7 @@ const STOP_VIDEO: FakeStep = { tool: "mcp__vans__stop_video" };
 
 /** A 通話 that is connected, and that sends screen 2. */
 async function sending(script: TimedEvent[] = []) {
-  const w = await inCall([...script, ...staysOn(60_000)]);
+  const w = await inCall(script);
   await w.to(100);
   w.buddy.video.send(TWO);
   await w.pass();
@@ -28,7 +28,7 @@ async function sending(script: TimedEvent[] = []) {
 // ---- 選螢幕 ----
 
 test("每次通話開始時視訊都關著：老師選了螢幕才送，真的送出才有紅框和文字，前台也知道看得到了", async () => {
-  const w = await inCall(staysOn(60_000));
+  const w = await inCall([]);
   await w.to(5000);
   const call = w.calls.started[0];
   assert.deepEqual(call.videoLog, []);
@@ -104,7 +104,7 @@ test("從選單停止：馬上停，紅框和文字消失，前台知道現在�
 });
 
 test("螢幕還在準備時停止：晚到的螢幕不算，不出現紅框", async () => {
-  const w = await inCall(staysOn(60_000));
+  const w = await inCall([]);
   await w.to(100);
   const call = w.calls.started[0];
   let opened = () => {};
@@ -137,7 +137,7 @@ test("隱私模式：打開時視訊馬上停，通話繼續；開著時不能�
 });
 
 test("螢幕打不開或中途不見：視訊停止，對話框說原因，通話用聲音繼續", async () => {
-  const w = await inCall(staysOn(60_000));
+  const w = await inCall([]);
   await w.to(100);
   const call = w.calls.started[0];
   call.opensVideo = () => Promise.reject(new Error("螢幕打不開"));
@@ -169,7 +169,7 @@ test("換到打不開的螢幕：前台知道看不到了", async () => {
   assert.match(w.call.told.at(-1)!, /看不到/);
 });
 
-test("通話結束時視訊一定停止：掛斷、斷線、開新對話、20 秒沒有動作；下一通也是關著的", async () => {
+test("通話結束時視訊一定停止：掛斷、斷線、開新對話；下一通也是關著的", async () => {
   const ends: ((w: Awaited<ReturnType<typeof sending>>) => unknown)[] = [
     (w) => w.buddy.click(),
     (w) => w.call.emit({ type: "ended", problem: "通話中斷了。" }),
@@ -185,12 +185,13 @@ test("通話結束時視訊一定停止：掛斷、斷線、開新對話、20 �
     assert.deepEqual(next.videoLog, []);
     assert.equal(w.buddy.video.chosen, null);
   }
-  const quiet = await inCall([]);
-  await quiet.to(100);
-  quiet.buddy.video.send(TWO);
-  await quiet.to(21_000);
-  assert.deepEqual(quiet.f.videoShown, ["螢幕 2", null]);
-  assert.equal(quiet.calls.started[0].endCalls, 1);
+});
+
+test("前台安靜半分鐘，通話和視訊都繼續", async () => {
+  const w = await sending();
+  await w.pass(30_000);
+  assert.deepEqual(w.screens, ["螢幕 2"]);
+  assert.equal(w.call.endCalls, 0);
 });
 
 // ---- 用說的停止 ----
@@ -208,7 +209,7 @@ test("老師說不要再看時，夥伴不自己停：每一種說法都原樣�
 
 test("組長停止傳螢幕：馬上停，紅框消失，前台知道看不到了，也不用再等這個派工；通話繼續", async () => {
   const answers: string[] = [];
-  const w = await inCall([...teacherSays(1000, ["不要看了"]), ...delegation(2500, "v"), ...staysOn(60_000)], (_, buddy) => void answers.push(buddy.stopVideo(), buddy.stopVideo()));
+  const w = await inCall([...teacherSays(1000, ["不要看了"]), ...delegation(2500, "v")], (_, buddy) => void answers.push(buddy.stopVideo(), buddy.stopVideo()));
   await w.to(100);
   w.buddy.video.send(TWO);
   await w.to(9000);
@@ -222,7 +223,7 @@ test("組長停止傳螢幕：馬上停，紅框消失，前台知道看不到�
 });
 
 test("組長用 stop_video 工具停止，關卡讓它過；組員不能用", async (t) => {
-  const w = await atWork(t, { prompts: [[[start("m1", [STOP_VIDEO])]], [[STOP_VIDEO]]] }, [...ONE_THING, ...teacherSays(8000, ["可以了，先別看我的螢幕"]), ...delegation(10_500, "v"), ...staysOn(60_000)]);
+  const w = await atWork(t, { prompts: [[[start("m1", [STOP_VIDEO])]], [[STOP_VIDEO]]] }, [...ONE_THING, ...teacherSays(8000, ["可以了，先別看我的螢幕"]), ...delegation(10_500, "v")]);
   w.buddy.video.send(TWO);
   await w.until(() => w.told().includes(TEXT.memberCannotStopVideo));
   assert.deepEqual(w.calls.started[0].videoLog, ["send 螢幕 2"]);
@@ -238,7 +239,7 @@ for (const [when, prompts] of [
   ["讀停的通知時", [[[{ tool: "ToolSearch", ms: 600 }]], [[STOP_VIDEO], [start("m1", [{ tool: OPEN }])]]]],
 ] as const) {
   test(`說「不要看了」以後馬上說「停」，組長在${when}用 stop_video：影像照樣停；其他工具照舊被擋`, async (t) => {
-    const w = await atWork(t, { prompts: prompts as unknown as FakeStep[][][] }, [...teacherSays(6500, ["不要看了"]), ...delegation(8000, "v"), ...teacherSays(9500, ["停"]), ...staysOn(60_000)]);
+    const w = await atWork(t, { prompts: prompts as unknown as FakeStep[][][] }, [...teacherSays(6500, ["不要看了"]), ...delegation(8000, "v"), ...teacherSays(9500, ["停"])]);
     w.buddy.video.send(TWO);
     await w.pass(2500);
     await w.until(() => w.ran().includes("ToolSearch"));

@@ -12,7 +12,6 @@ import { HANG_UP, STOP, STOP_ALL } from "./fixed-phrases";
 import { endForFront, forFront, frontInstructions } from "./front";
 import type { HeardWords } from "./heard";
 import { CommandHistory, type CommandRecord } from "./history";
-import { IdleRule } from "./idle-rule";
 import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
 import { DEFAULT_PERMISSION_SWITCHES, permissionRules, type PermissionAsk, type PermissionSwitches } from "./permissions";
 import type { Call, CallBuddyPorts, CallEvent, PageTurn } from "./ports";
@@ -68,8 +67,6 @@ interface Talk {
   frontSpeaks: boolean;
   /** Finds the 派工 for 「開新對話」. The 組長 gets all others. */
   readonly dispatches: Dispatches;
-  /** Ends it when the 前台 does nothing for 20 seconds. */
-  readonly idle: IdleRule;
   /** Reports it to the router while it is connected, and ends it when it is dead. */
   guard: CallGuard | null;
   /** When the 前台 got words to say: from the 組長, or why Claude Code failed. */
@@ -224,8 +221,6 @@ export class TeamBuddy implements BuddyCore {
   /** From the press of a 聽寫 until its text is pasted. */
   private dictation = false;
   private readonly dictations: CallDictation;
-  /** The last value that the 20 秒 rule knows. */
-  private recording = false;
   /** What the 前台 must say after the 聽寫, oldest first. The open question comes after them. */
   private unsaid: Unsaid[] = [];
   /** The computer sleeps, or goes to sleep now. */
@@ -266,7 +261,7 @@ export class TeamBuddy implements BuddyCore {
       results: () => this.reports,
     });
     this.dictations = new CallDictation(ports, {
-      changed: () => this.dictationChanged(),
+      changed: () => this.dictating(this.dictations.active),
       translationFailed: () => this.look.showForDictation(TEXT.translationFailed),
     });
     this.screen = new ScreenTurn(ports.clock, () => this.toolGate.check());
@@ -384,14 +379,12 @@ export class TeamBuddy implements BuddyCore {
       onPageTurn: (id, to, sentence) => void this.turnPage(talk, id, to, sentence),
       onOther: decided,
     });
-    const idle = new IdleRule(this.ports.clock, () => this.endCall(undefined, "the 前台 did nothing for 20 seconds"));
     const video = new CallVideo(call, this.ports.view, {
       onChange: () => this.look.render(),
       onProblem: (problem) => this.look.show(fixed(problem), true),
     });
-    const talk: Talk = { call, language, transcript, dispatches, idle, video, guard: null, connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false } };
+    const talk: Talk = { call, language, transcript, dispatches, video, guard: null, connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false } };
     this.talk = talk;
-    if (this.recording) idle.pause("dictation");
     if (!this.hearing) call.setHearing(false);
     this.look.callStarts();
   }
@@ -609,17 +602,6 @@ export class TeamBuddy implements BuddyCore {
     this.look.ring();
     this.toolGate.check();
     this.look.render();
-  }
-
-  /** The 20 秒 rule waits only until the release. */
-  private dictationChanged() {
-    const { recording, active } = this.dictations;
-    if (recording !== this.recording) {
-      this.recording = recording;
-      if (recording) this.talk?.idle.pause("dictation");
-      else this.talk?.idle.resume("dictation");
-    }
-    this.dictating(active);
   }
 
   /** The teacher pressed the 耳機鍵 two times: 聽寫. */
@@ -924,8 +906,7 @@ export class TeamBuddy implements BuddyCore {
       if (until === "said" && about) this.reports.told(about);
       this.sayNow(talk, words, about);
     }
-    // The 20 秒 count from the release, and the paste can come late. Do not hang up before the 前台 speaks.
-    if (this.questions.speakAgain() || waited.length) talk.idle.restart();
+    this.questions.speakAgain();
   }
 
   /** A 權限開關 is off, and a 組員 needs it. The 組長 asks the teacher. `member`: its agentId. Resolves with the optionId of the answer. */
@@ -1054,7 +1035,6 @@ export class TeamBuddy implements BuddyCore {
       talk.connected = { messages, now, at: connectedAt };
       // The sound tells the teacher that the 前台 hears now.
       this.look.connected();
-      talk.idle.restart();
       talk.guard = new CallGuard(this.ports.clock, talk.call, event.expiresAt, (problem) => this.endCall(problem));
       const connected = { transcript: talk.transcript, now, frontSpeaks: () => talk.frontSpeaks };
       this.questions.connected(talk, connected);
@@ -1067,17 +1047,11 @@ export class TeamBuddy implements BuddyCore {
       // New words can show that it was no 「不要」.
       this.toolGate.check();
       if (event.who !== "front") return;
-      talk.idle.restart();
       this.frontSpoke();
     } else if (event.type === "sound") {
-      // A sound of the teacher can be the lecture, noise or the speaker, so it can only make the end of the 20 秒 rule a little later.
-      if (event.who !== "front") return talk.idle.teacherSound(event.on);
       talk.frontSpeaks = event.on;
-      if (event.on) return talk.idle.pause("front");
-      talk.idle.resume("front");
-      this.frontSpoke();
+      if (!event.on) this.frontSpoke();
     } else if (event.type === "delegation") {
-      talk.idle.restart();
       if (talk.dispatches.has(event.id)) return;
       talk.connected?.messages.dispatched(event.id);
       talk.dispatches.add(event.id, event.atMs);
@@ -1100,7 +1074,6 @@ export class TeamBuddy implements BuddyCore {
     }
     if (this.talk !== talk) return;
     talk.call.say("", delegation);
-    talk.idle.restart();
   }
 
   /** The 前台 said something, or its voice stopped. */
@@ -1252,7 +1225,6 @@ export class TeamBuddy implements BuddyCore {
     }
     talk.dispatches.close();
     talk.transcript.close();
-    talk.idle.close();
     talk.guard?.close();
     this.look.callIsOver();
     // Only now: the last message for the 組長 tells what the 前台 saw.

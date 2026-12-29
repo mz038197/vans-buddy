@@ -208,12 +208,6 @@ test("假通話：夥伴說話後 0.2 到 0.4 秒，老師那邊出現一樣的�
   assert.ok(echo.at - front.endMs >= 200 && echo.at - front.endMs <= 400);
 });
 
-test("假通話：接通以前就有雜音", () => {
-  const got = arrivals(MESSY.noiseBeforeConnected);
-  assert.deepEqual(got.map(({ event }) => event.type), ["sound", "sound", "connected"]);
-  assert.ok(got[0].at < 0);
-});
-
 test("假通話：先說「好」，2 到 4 秒後才說結果", () => {
   const got = arrivals(MESSY.okThenResult);
   const [work] = delegationsOf(got);

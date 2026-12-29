@@ -13,7 +13,7 @@ import { teamAgentOptions } from "../main/team-session";
 import { teamTools } from "../main/teacher-tools";
 import { ToolGateHook } from "../main/tool-gate-hook";
 import type { FakeStep, LeadScript } from "./fake-acp-agent";
-import { delegation, type FakeCalls, makeCallFakes, sound, teacherSays, type TimedEvent } from "./fake-call";
+import { delegation, type FakeCalls, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
 import { FakeAgent, flush } from "./fakes";
 
 export const say = (kind: string, text: string, about = 1): FakeStep => ({ tool: "mcp__vans__say", input: { kind, text, about } });
@@ -33,9 +33,6 @@ export const longWork = (name: string, ms = 400): FakeStep => ({ tool: LONG, inp
 export const OPEN = "mcp__vans__open_file";
 export const DELETE: FakeStep = { tool: "Bash", input: { command: "rm 舊名單.txt" } };
 export const ONE_THING = [...teacherSays(500, ["幫我打開講義"]), ...delegation(2600, "a")];
-
-/** The 前台 makes a short sound now and then, so the 20 秒 rule does not end the 通話 before `untilMs`. */
-export const staysOn = (untilMs: number): TimedEvent[] => Array.from({ length: Math.ceil(untilMs / 15_000) }, (_, i) => sound("front", i * 15_000 + 10_000, i * 15_000 + 10_100)).flat();
 
 /** All that the 夥伴 has around it, without Claude Code. `script`: the 通話. */
 function teamFakes(script: TimedEvent[]) {

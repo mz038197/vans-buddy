@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { TEXT } from "../core/text";
 import { LEAD_RULES } from "../main/team-rules";
 import { delegation, type FakeCall, frontSays, frontSaysWithEcho, teacherSays } from "./fake-call";
-import { atWork, DELETE, inCall, longWork, ONE_THING, OPEN, register, say, startThing, staysOn, stopMember, tell } from "./fake-team";
+import { atWork, DELETE, inCall, longWork, ONE_THING, OPEN, register, say, startThing, stopMember, tell } from "./fake-team";
 
 type Words = Awaited<ReturnType<typeof inCall>>;
 /** Message 1 is 「幫我打開講義」, and 組員 m1 does it. The teacher hung up. */
@@ -38,7 +38,7 @@ test("掛斷以後組員繼續做；做完只有一聲結果的提示音和文�
   assert.deepEqual(w.cues, ["result"]);
   assert.equal(w.bubble(), DONE);
   await w.pass(3_600_000);
-  assert.equal(w.bubble(), DONE);
+  assert.equal(w.bubble(), null);
   assert.deepEqual(w.cues, ["result"]);
   assert.deepEqual(w.said(), [{ text: "", delegation: "a" }]);
   assert.equal(w.calls.started.length, 1);
@@ -83,7 +83,10 @@ test("通話中的結果，前台沒有念完就掛斷：響一聲，留到下�
       // First the reason, for 8 seconds.
       if (lost) assert.equal(w.bubble(), "通話中斷了。");
       if (lost) await w.pass(8000);
+      await w.pass(14_900);
       assert.equal(w.bubble(), waits ? "關於「幫我打開講義」：講義打開了。" : null);
+      await w.pass(100);
+      assert.equal(w.bubble(), null);
       assert.equal(waitingOf(await w.callAgain()), waits ? "1. 結果：關於「幫我打開講義」：講義打開了。" : "");
     }
 });
@@ -166,6 +169,7 @@ test("掛斷以後的問題：響問題的提示音，顯示文字，不說話�
   const w = await hungUp();
   assert.equal(question(w), TEXT.questionKept);
   assert.deepEqual(w.cues, ["question"]);
+  await w.pass(30_000);
   assert.equal(w.bubble(), ASKED);
   assert.deepEqual(w.said().filter((s) => s.text), []);
   assert.equal(question(w, { text: "哪裡的天氣？", thing: "查天氣", member: "m2" }), TEXT.questionWaits("要寄給 30 位家長嗎？", 1));
@@ -198,7 +202,7 @@ test("掛斷時還開著的問題在下次通話照樣有效，10 分鐘照算�
   await w.pass(1000);
   question(w);
   await w.pass(5 * 60_000);
-  const next = await w.callAgain([...frontSays(500, ASKED), ...staysOn(MINUTES_10)]);
+  const next = await w.callAgain(frontSays(500, ASKED));
   await w.pass(5000);
   // Another question does not take its place.
   assert.equal(question(w, { text: "哪裡的天氣？", thing: "查天氣", member: "m2" }), TEXT.questionWaits("要寄給 30 位家長嗎？", 1));
@@ -1067,7 +1071,7 @@ test("說「停」就掛斷，下次通話才說新的話：能再登記；很�
     w.buddy.click();
     assert.deepEqual(await wants(w, "f1", "m2", "mcp__agent-desktop__desktop_focus_window", {}), { answer: null });
     w.buddy.toolGate.ended("f1", true);
-    await w.callAgain(isNew ? answer(500, "名單可以刪") : [...teacherSays(500, ["同學看這裡"]), ...teacherSays(130_000, ["停"]), ...delegation(132_500, "b"), ...staysOn(135_000)]);
+    await w.callAgain(isNew ? answer(500, "名單可以刪") : [...teacherSays(500, ["同學看這裡"]), ...teacherSays(130_000, ["停"]), ...delegation(132_500, "b")]);
     await w.pass(isNew ? 4000 : 135_000);
     assert.match(w.agent.prompts.at(-1)!, isNew ? /^老師：名單可以刪\n/ : /^老師：停\n/);
     assert.deepEqual(w.agent.stopped, isNew ? [] : ["m2"]);

@@ -1,10 +1,8 @@
-// 新版（通話）: the teacher says 「掛斷」 or 「先這樣」 , or the 前台 does nothing for 20 seconds (VC-340). In a messy 假通話.
+// 新版（通話）: the teacher says 「掛斷」 or 「先這樣」 in a noisy call (VC-340).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createBuddy } from "../core/buddy-core";
-import { IdleRule } from "../core/idle-rule";
-import { delegation, frontSays, frontSaysWithEcho, inAnyOrder, makeCallFakes, sound, teacherSays, type TimedEvent } from "./fake-call";
-import { FakeClock } from "./fakes";
+import { delegation, frontSays, frontSaysWithEcho, inAnyOrder, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
 
 /** Start a 通話 that is connected now, and that gets the events of `script`. */
 function inCall(script: TimedEvent[] = []) {
@@ -108,112 +106,8 @@ test("老師先說「掛斷」，前台跟著說「掛斷」，照樣結束", ()
   assert.equal(endsWithin([...teacherSays(1000, ["掛斷"]), ...frontSays(1100, "掛斷了。")]), true);
 });
 
-// ---- 20 秒沒事 ----
-
-test("接通後前台 20 秒沒說話也沒做事，通話就結束", () => {
-  const { clock, view, call } = inCall();
-  clock.advance(19_999);
-  assert.equal(view.state, "in-call");
-  clock.advance(1);
-  assert.equal(view.state, "idle");
-  assert.equal(view.bubble, null);
-  assert.equal(call.endCalls, 1);
-  clock.advance(60_000);
-  assert.equal(call.endCalls, 1);
-});
-
-test("麥克風一直有聲音，老師也一直講課，但是前台沒有動作：最多多等 10 秒，30 秒結束", () => {
-  const lecture = Array.from({ length: 12 }, (_, i) => teacherSays(i * 2500, ["我們來看", "這個圖"])).flat();
-  const { clock, call } = inCall([...sound("teacher", 0, 60_000), ...lecture]);
-  clock.advance(29_999);
-  assert.equal(call.endCalls, 0);
-  clock.advance(1);
-  assert.equal(call.endCalls, 1);
-});
-
-/** When does the 通話 end, in ms after it connected? */
-function endsAt(script: TimedEvent[]): number {
-  const { clock, call } = inCall(script);
-  let ms = 0;
-  for (; !call.endCalls && ms < 60_000; ms += 100) clock.advance(100);
-  return ms;
-}
-
-test("第 18 秒開始說、第 22 秒說完、第 24 秒派工：不掛斷，從派工重新算 20 秒", () => {
-  assert.equal(endsAt([...sound("teacher", 18_000, 22_000), ...delegation(24_000)]), 44_000);
-});
-
-test("第 18 秒開始說、第 22 秒說完，但是沒有派工：安靜 3 秒後掛斷", () => {
-  assert.equal(endsAt(sound("teacher", 18_000, 22_000)), 25_000);
-});
-
-test("第 19 秒剛說完、第 21 秒派工：不掛斷，從派工重新算 20 秒", () => {
-  assert.equal(endsAt([...sound("teacher", 17_000, 19_000), ...delegation(21_000)]), 41_000);
-});
-
-test("老師說話很早就結束：照舊 20 秒掛斷", () => {
-  assert.equal(endsAt(sound("teacher", 5000, 17_000)), 20_000);
-});
-
-test("多等的時候前台開口：不掛斷，從前台說完重新算 20 秒", () => {
-  assert.equal(endsAt([...sound("teacher", 18_000, 22_000), ...frontSays(23_000, "打開了。")]), 43_600);
-});
-
-test("20 秒從前台說完，或從派工算起；前台說很久時不算", () => {
-  const long = "三".repeat(200); // 30 seconds
-  for (const [name, script, last] of [
-    ["說話", frontSays(15_000, "打開了。"), 15_600],
-    ["說很久", frontSays(5000, long), 35_000],
-    ["派工", delegation(12_000), 12_000],
-  ] as [string, TimedEvent[], number][]) {
-    const { clock, call } = inCall(script);
-    clock.advance(last + 19_999);
-    assert.equal(call.endCalls, 0, name);
-    clock.advance(1);
-    assert.equal(call.endCalls, 1, name);
-  }
-});
-
-test("一直有動作的長通話不會被結束", () => {
-  const script = Array.from({ length: 360 }, (_, i) => (i % 2 ? frontSays(i * 19_000, "好。") : delegation(i * 19_000))).flat();
-  const { clock, view, call } = inCall(inAnyOrder(script, 7));
-  clock.advance(359 * 19_000);
-  assert.equal(view.state, "in-call");
-  assert.equal(call.endCalls, 0);
-});
-
-test("上一次通話的時間和沒說完的話，不影響下一次通話", () => {
-  const { buddy, clock, view, calls } = inCall(teacherSays(1000, ["掛斷"]));
-  clock.advance(2400); // 「掛斷」 came, but its sentence is not complete yet
-  calls.plan = { connectMs: 1700 };
-  buddy.click();
-  buddy.click();
-  clock.advance(1700 + 19_999);
-  assert.equal(view.state, "in-call");
-  clock.advance(1);
-  assert.equal(view.state, "idle");
-  assert.deepEqual(calls.started.map((c) => c.endCalls), [1, 1]);
-});
-
-test("20 秒規則可以暫停；每個原因都放開後，重新算 20 秒", () => {
-  const clock = new FakeClock();
-  let over = 0;
-  const rule = new IdleRule(clock, () => over++);
-  rule.restart();
-  clock.advance(15_000);
-  rule.pause("dictation");
-  clock.advance(60_000);
-  // The 前台 speaks and stops during the 聽寫. The 聽寫 still goes on.
-  rule.pause("front");
-  rule.resume("front");
-  rule.restart();
-  clock.advance(60_000);
-  assert.equal(over, 0);
-  rule.resume("dictation");
-  clock.advance(19_999);
-  assert.equal(over, 0);
-  clock.advance(1);
-  assert.equal(over, 1);
+test("前台安靜半分鐘，通話繼續", () => {
+  assert.equal(endsWithin([], 30_000), false);
 });
 
 // ---- buddy.log ----
@@ -229,7 +123,6 @@ test("每次掛斷，記錄多一行原因；沒有老師說的話", () => {
   assert.deepEqual(reasons([], ({ buddy }) => buddy.click("earphone key")), ["call ends: earphone key"]);
   assert.deepEqual(reasons([], ({ buddy }) => (buddy.wakeKeyDown(), buddy.wakeKeyUp())), ["call ends: wake key"]);
   assert.deepEqual(reasons(teacherSays(1000, ["先這樣。"]), ({ clock }) => clock.advance(5000)), ["call ends: the teacher said it"]);
-  assert.deepEqual(reasons([], ({ clock }) => clock.advance(20_000)), ["call ends: the 前台 did nothing for 20 seconds"]);
   assert.deepEqual(reasons([], ({ buddy }) => void buddy.newConversation()), ["call ends: new conversation"]);
   assert.deepEqual(reasons([], ({ call }) => call.emit({ type: "ended", problem: "通話斷線了" })), ["call ends: 通話斷線了"]);
   assert.deepEqual(reasons([], ({ call }) => call.emit({ type: "ended" })), ["call ends: the 夥伴 ends"]);

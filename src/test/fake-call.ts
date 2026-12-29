@@ -1,7 +1,7 @@
 // The 假通話: a test writes events with times, and the fake clock sends them.
 // The shapes and the times come from the real 通話 of VC-329 (its comment 「給正式版用的經驗」). The sentences are made up.
 // A clean 假通話 hid two bugs there, so start from MESSY or from the builders below, not from one tidy event.
-import type { Call, CallBuddyPorts, CallEvent, CallPort, CallSetup, Clock, PageTurn, Slides, Speaker, VideoSource } from "../core/ports";
+import type { Call, CallBuddyPorts, CallEvent, CallPort, CallSetup, Clock, PageTurn, Slides, VideoSource } from "../core/ports";
 import { makeFakes } from "./fakes";
 
 /** How the next 通話 goes. */
@@ -127,7 +127,7 @@ export function teacherSays(startMs: number, pieces: string[], { blanks = true, 
   }
   // The last blank ends after the voice, so the end of the last event is not the end of the sentence.
   if (blanks) piece(" ", t, t + 400);
-  return [...sound("teacher", startMs, t), ...out];
+  return out;
 }
 
 /** The 前台 says one sentence. Its words come when its voice starts. */
@@ -144,7 +144,6 @@ export function frontSaysWithEcho(startMs: number, text: string, afterMs = 300):
   const endMs = startMs + text.length * CHARACTER_MS;
   return [
     ...frontSays(startMs, text),
-    ...sound("teacher", startMs, endMs),
     { at: endMs + afterMs, event: { type: "words", who: "teacher", text, startMs, endMs } },
   ];
 }
@@ -154,7 +153,7 @@ export function delegation(at: number, id = `work-${at}`): TimedEvent[] {
   return [{ at, event: { type: "delegation", id, atMs: at } }];
 }
 
-export function sound(who: Speaker, from: number, to: number): TimedEvent[] {
+export function sound(who: "front", from: number, to: number): TimedEvent[] {
   return [
     { at: from, event: { type: "sound", who, on: true } },
     { at: to, event: { type: "sound", who, on: false } },
@@ -178,9 +177,8 @@ export const MESSY = {
   halfWidthComma: [...teacherSays(500, ["夥伴", ",停"]), ...delegation(2600)],
   fullStopFirst: [...teacherSays(500, ["。夥伴", "停"]), ...delegation(2600)],
   lateWords: [...teacherSays(500, ["夥伴，把音量", "調小"], { lateMs: 2500 }), ...delegation(2400)],
-  noWords: [...sound("teacher", 500, 1700), ...delegation(2500)],
+  noWords: delegation(2500),
   twoDelegations: [...teacherSays(500, ["夥伴，把", "燈箱關掉"]), ...delegation(2800), ...delegation(3300)],
   echo: frontSaysWithEcho(1000, "好。"),
-  noiseBeforeConnected: sound("teacher", -900, -200),
   okThenResult: [...teacherSays(300, ["夥伴，畫一個", "三角形"]), ...delegation(2700), ...frontSays(3300, "好。"), ...frontSays(5200, "三角形畫好了。")],
 } satisfies Record<string, TimedEvent[]>;
