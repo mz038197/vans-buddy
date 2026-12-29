@@ -1,7 +1,7 @@
 // 新版（通話）: 隱私模式 (VC-348). The test plays the 大腦 with `agent`, and looks at all that the 前台 gets and the bubble shows.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createBuddy } from "../core/buddy-core";
+import { TeamBuddy } from "../core/team-buddy";
 import { delegation, type FakeCall, frontSays, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
 import { FakeLead } from "./fake-lead";
 import { audio, flush } from "./fakes";
@@ -17,7 +17,7 @@ const CONTENT = /王小明|成績|60|音量/;
 async function inCall(script: TimedEvent[] = asks(500, OPEN, "a"), privacyMode = true) {
   const agent = new FakeLead();
   const f = makeCallFakes({ agent, transcript: "今天交作業", call: { connectMs: 1700, script } });
-  const buddy = createBuddy(true, f.ports);
+  const buddy = new TeamBuddy(f.ports);
   agent.leads(buddy);
   const privacy = (on: boolean) => buddy.settingsChanged({ privacyMode: on });
   privacy(privacyMode);

@@ -284,7 +284,7 @@ test("onMember：組長在沒有 prompt 時做的步驟也回報；組長寫的�
   assert.deepEqual(narrations, []);
 });
 
-test("沒有 onMember 時（現在的新版和舊版），不宣告 subagents，prompt 等組員做完才結束", async (t) => {
+test("沒有 onMember 時，不宣告 subagents，prompt 等組員做完才結束", async (t) => {
   const ended: boolean[] = [];
   const { agent, sent } = makeAgent("ok", { onToolEnd: (_id, ok) => ended.push(ok) }, oneMember([[{ tool: "Read", ms: 50 }]]));
   t.after(() => agent.close());

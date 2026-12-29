@@ -1,13 +1,13 @@
 // 新版（通話）: the teacher says 「掛斷」 or 「先這樣」 in a noisy call (VC-340).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createBuddy } from "../core/buddy-core";
+import { TeamBuddy } from "../core/team-buddy";
 import { delegation, frontSays, frontSaysWithEcho, inAnyOrder, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
 
 /** Start a 通話 that is connected now, and that gets the events of `script`. */
 function inCall(script: TimedEvent[] = []) {
   const f = makeCallFakes({ call: { connectMs: 1700, script } });
-  const buddy = createBuddy(true, f.ports);
+  const buddy = new TeamBuddy(f.ports);
   buddy.click();
   f.clock.advance(1700);
   return { ...f, buddy, call: f.calls.started[0] };

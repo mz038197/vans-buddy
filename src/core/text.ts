@@ -1,15 +1,11 @@
 // The 夥伴's own text: fixed sentences, error messages, menus and the settings window. It is always 繁體中文:
 // the 夥伴語言 changes only 聽寫 and what Claude Code says in a 指令 (GLOSSARY).
 // Not here: the 夥伴 tab group name 「夥伴 時:分」 and the zh-TW Chrome text (buddy-tab.ts); the words that the
-// teacher says (呼叫詞, 結尾口令, 插話, 確認點 answers); the text for Claude Code.
+// teacher says (結尾口令, 固定規則); the text for Claude Code.
 
 import type { PermissionSwitch } from "./permissions";
-import type { Sentence } from "./ports";
 import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
 import type { ConfirmedAction } from "./teacher-question";
-
-/** A sentence of the 夥伴's own text: it is 繁體中文 in every 夥伴語言. */
-export const ownSentence = (text: string): Sentence => ({ text, language: DEFAULT_LANGUAGE });
 
 const ACTION_NAMES: Record<ConfirmedAction, string> = { pay: "付款", send: "送出", delete: "刪除", close: "關閉" };
 const actionNames = (actions: readonly ConfirmedAction[]) => actions.map((action) => ACTION_NAMES[action]).join("、");
@@ -29,7 +25,6 @@ export const TEXT = {
   newConversationDone: "好，開始新的對話。",
   wakeKeyLost: "喚醒鍵停止運作了，請重新啟動夥伴。",
   earphoneKeyLost: "耳機鍵停止運作了，請重新啟動夥伴。",
-  switchQuestion: "要中止目前的工作，改做新的指令嗎？",
   /** The words of 隱私模式. */
   privateDone: "完成",
   privateFailed: "失敗",
@@ -47,7 +42,7 @@ export const TEXT = {
   /** The 確認點 question when a switched-off 權限開關 is needed. */
   permissionQuestion: (label: string) => `「${label}」被關掉了，要臨時允許一次嗎？`,
   unknownTool: "這個工具",
-  // ---- 通話 (新版) ----
+  // ---- 通話 ----
   connecting: "正在接通…",
   inCall: (time: string) => `通話中 ${time}`,
   // The 視訊 (ADR 0011).
@@ -255,7 +250,6 @@ export const TEXT = {
   // ---- error messages ----
   desktopUnavailable: (error: string) => `agent-desktop 無法使用，夥伴不能操作畫面：${error}`,
   claudeCodeFailed: (reason: string) => `Claude Code 連線失敗：${reason}`,
-  claudeCodeError: (failure: string) => `Claude Code 出錯：${failure}`,
   newConversationFailed: (reason: string) => `開新對話失敗：${reason}`,
   claudeCodeNotReady: "Claude Code 還沒準備好",
   claudeCodeCannotStart: (message: string) => `Claude Code 無法啟動：${message}`,
@@ -272,9 +266,6 @@ export const TEXT = {
   routerStatus: (status: number, body: string) => `router 回應 ${status}：${body}`,
   translationNotJson: "router 的翻譯回覆不是 JSON",
   emptyTranslation: "router 的翻譯回覆沒有譯文",
-  judgmentNotJson: "router 的判斷回覆不是 JSON",
-  noVerdict: "router 的判斷回覆不是 agree、disagree 或 unclear",
-  emptyCallWords: "呼叫詞不能是空的，請至少填一個。",
   endPhraseTwice: (word: string) => `「${word}」放在兩個結尾口令裡，請只放在一個。`,
   noEncryption: "這台電腦不能加密儲存金鑰，請改用環境變數 VCR_API_KEY。",
   startFailed: "夥伴無法啟動",
@@ -293,29 +284,26 @@ export const TEXT = {
       loading: "讀取中…",
       keyLabel: "輸入新的金鑰（加密存在這台電腦）",
       save: "儲存",
-      newVersionTitle: "新版",
-      newVersion: " 新版（通話）",
-      newVersionHint: "打開後，按一下喚醒鍵、耳機鍵或夥伴圖案就開始通話。再按一下喚醒鍵或夥伴圖案就結束。按住喚醒鍵說話，或按兩下耳機鍵，是聽寫，不用說呼叫詞。改了以後，重新開啟夥伴才生效。",
+      callTitle: "通話",
       callVoice: "夥伴的聲音",
       callVoiceBailin: "中文女聲",
       callVoiceTanyang: "中文男聲",
       callVoiceMarin: "OpenAI 預設的聲音（講中文可能有口音）",
-      callVoiceHint: "新版（通話）用的聲音。從下一次通話開始生效，正在進行的通話不會變。",
+      callVoiceHint: "通話用的聲音。從下一次通話開始生效，正在進行的通話不會變。",
       wakeKeyTitle: "喚醒鍵",
-      wakeKeyHint: "按住說話、放開結束，或短按一下、說完自動結束。以呼叫詞開頭是指令，其他的話打到游標位置。說的是另一種語言時，夥伴先翻成夥伴語言再打。",
+      wakeKeyHint: "按一下開始通話，再按一下結束。按住說話、放開結束，是聽寫：夥伴把你說的話打到游標位置。說的是另一種語言時，夥伴先翻成夥伴語言再打。點一下夥伴圖案，也會開始或結束通話。",
       detect: "偵測按鍵",
       useKey: "設成喚醒鍵",
       clearKey: "取消喚醒鍵",
       earphoneKey: " 用耳機鍵喚醒夥伴",
-      earphoneKeyHint: "開啟後，YouTube 等播放器收不到耳機和鍵盤的播放鍵。",
+      earphoneKeyHint: "開啟後，按一下開始通話；按兩下開始聽寫，說完自動結束。通話中夥伴收不到耳機鍵，要結束時，請按喚醒鍵或點夥伴圖案。YouTube 等播放器收不到耳機和鍵盤的播放鍵。",
       desktopTitle: "操作畫面",
       cursorOverlay: " 夥伴操作畫面時顯示虛擬游標（cursor overlay）",
       languageTitle: "夥伴語言",
-      languageHint: "聽寫會翻成這個語言。呼叫詞和結尾口令照你說的原文判斷，兩種語言都可以。",
-      heardWordsTitle: "呼叫詞與結尾口令",
+      languageHint: "聽寫會翻成這個語言。結尾口令照你說的原文判斷，兩種語言都可以。",
+      heardWordsTitle: "結尾口令",
       heardWordsHint:
-        "以呼叫詞開頭的話是指令，其他的話是聽寫。聽寫以結尾口令結束時，夥伴做那個動作。結尾口令前面要停頓一下（例如「今天交作業，送出」），否則是內文。每一欄可以填好幾個詞，用逗號分開。結尾口令的欄位清空時，那個動作關閉。從下一次聽取開始生效。",
-      callWords: "呼叫詞",
+        "聽寫以結尾口令結束時，夥伴做那個動作。結尾口令前面要停頓一下（例如「今天交作業，送出」），否則是內文。每一欄可以填好幾個詞，用逗號分開。欄位清空時，那個動作關閉。從下一次聽寫開始生效。",
       endSend: "送出（貼上後按 Enter）",
       endNewLine: "換行（貼上後按 Shift+Enter）",
       endClear: "清掉（不貼上）",
@@ -325,9 +313,8 @@ export const TEXT = {
       shortcutsHint: "說出名稱，夥伴就直接打開對應的網址或檔案。夥伴不會自己改這份清單。",
       addShortcut: "新增捷徑",
       saveShortcuts: "儲存捷徑",
-      outputTitle: "隱私與語音",
+      outputTitle: "隱私",
       privacyMode: " 隱私模式（對話框與語音只說「完成」或「失敗」）",
-      voiceReplies: " 念出一般回覆（確認點的問題一定會念出）",
       picturesTitle: "夥伴的圖案",
       picturesHint: "只能用 PNG。沒有設定圖的狀態使用主圖案。",
       historyTitle: "指令紀錄（最近 20 個，結束夥伴後清空）",
@@ -345,7 +332,7 @@ export const TEXT = {
     stopDetect: "停止偵測",
     detecting: "偵測中…請按簡報筆上的一個按鍵。",
     lastSeen: "最近按下：{key}",
-    heardWordsSaved: "已儲存。下一次聽取開始使用。",
+    heardWordsSaved: "已儲存。下一次聽寫開始使用。",
     shortcutName: "名稱，例如 課程網站",
     shortcutTarget: "網址或檔案路徑",
     remove: "刪除",

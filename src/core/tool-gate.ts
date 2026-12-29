@@ -1,4 +1,4 @@
-// The 工具關卡 of the 新版 (ADR 0010): Claude Code asks it before each step (tool call), so a rule here does not depend on the model.
+// The 工具關卡 (ADR 0010): Claude Code asks it before each step (tool call), so a rule here does not depend on the model.
 // The 夥伴核心 adds one more rule (ToolGateState.refuse): what the 組長 and the 組員 may do.
 // A batch is what Claude Code sends in one message. The gate has three rules:
 // - When a step of a batch did not work, the later steps of that batch do not run.

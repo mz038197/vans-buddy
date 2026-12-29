@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { AgentDesktop, DESKTOP_DISALLOWED_TOOLS, type Runner } from "../main/agent-desktop";
 import { SettingsStore } from "../main/settings";
-import { ensureWorkspace } from "../main/workspace";
+import { MEMBER_RULES } from "../main/team-rules";
 
 const EXE = "C:\\app\\agent-desktop-win32-x64.exe";
 const HOME = "C:\\Users\\teacher\\.vansbuddy\\agent-desktop";
@@ -126,13 +126,11 @@ test("cursor overlay 預設開啟；關掉後存在設定 JSON，下次啟動沿
   assert.equal(new SettingsStore(dir).load().cursorOverlay, false);
 });
 
-test("CLAUDE.md 寫明工具使用順序與「大視窗先讀骨架」的規則", () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "ws-test-"));
-  const rules = readFileSync(path.join(ensureWorkspace(dir), "CLAUDE.md"), "utf8");
-  assert.match(rules, /專用工具.*UI 元素.*截圖與滑鼠/s);
-  assert.match(rules, /骨架/);
-  assert.match(rules, /skeleton/);
-  assert.match(rules, /root/);
+test("組員的規則寫明工具使用順序與「大視窗先讀骨架」的規則", () => {
+  assert.match(MEMBER_RULES, /專用工具.*UI 元素.*截圖與滑鼠/s);
+  assert.match(MEMBER_RULES, /骨架/);
+  assert.match(MEMBER_RULES, /skeleton/);
+  assert.match(MEMBER_RULES, /root/);
 });
 
 test("指令 port：跑一個 agent-desktop 指令，回傳它的 data；不需要先準備 session", async () => {

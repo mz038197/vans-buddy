@@ -1,7 +1,7 @@
 // 新版（通話）: one 對話 over many 通話, and 開新對話 (VC-346). The test plays the 大腦, with `agent` as the 組長.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createBuddy } from "../core/buddy-core";
+import { TeamBuddy } from "../core/team-buddy";
 import type { CallSetup } from "../core/ports";
 import { type CallPage, LiveCalls } from "../main/live-call";
 import { delegation, frontSays, frontSaysWithEcho, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
@@ -12,7 +12,7 @@ import { FakeAgent, flush } from "./fakes";
 async function inCall(script: TimedEvent[] = []) {
   const agent = new FakeLead();
   const f = makeCallFakes({ agent, call: { connectMs: 1700, script } });
-  const buddy = createBuddy(true, f.ports);
+  const buddy = new TeamBuddy(f.ports);
   agent.leads(buddy);
   void buddy.start();
   await flush();
@@ -239,7 +239,7 @@ test("Claude Code 打不開新對話：說明原因，之後的指令照樣做",
 test("Claude Code 還沒準備好時也能開新對話：等著的指令不做，也不多開一個 session", async () => {
   const agent = new FakeAgent();
   const f = makeCallFakes({ agent, call: { connectMs: 1700, script: asks(500, "畫一個三角形", "a") } });
-  const buddy = createBuddy(true, f.ports);
+  const buddy = new TeamBuddy(f.ports);
   void buddy.start();
   await flush();
   buddy.click();
@@ -258,7 +258,7 @@ test("重新開啟夥伴就是空的對話，說過的話不在 buddy.log", asyn
   t.buddy.click();
   assert.equal(linesOf(await t.callAgain()).length, 2);
   assert.doesNotMatch(t.logLines.join("\n"), /水果/);
-  const again = createBuddy(true, t.ports);
+  const again = new TeamBuddy(t.ports);
   again.click();
   assert.deepEqual(linesOf(t.calls.started.at(-1)!), []);
 });

@@ -1,4 +1,4 @@
-// Wires the look of the 夥伴, 隱私模式, the voice setting and the menu
+// Wires the look of the 夥伴, 隱私模式 and the menu
 // to the 夥伴核心, the settings JSON, the 夥伴 page and the settings window.
 import { BrowserWindow, dialog, ipcMain, Menu, type Tray } from "electron";
 import path from "node:path";
@@ -32,7 +32,6 @@ const lookSettings = (s: Settings) => ({
   picture: s.picture,
   statePictures: s.statePictures,
   privacyMode: s.privacyMode,
-  voiceReplies: s.voiceReplies,
 });
 
 export function wireLook({ root, buddy, settings, screens, buddyWindow, tray, picture, actions }: LookWiring): void {
@@ -43,20 +42,14 @@ export function wireLook({ root, buddy, settings, screens, buddyWindow, tray, pi
   const sendLook = () => buddyWindow.webContents.send("buddy:look", loadLook(settings.load(), defaults));
 
   const { video } = buddy;
-  const menu = (cameras: VideoSource[] = []) => {
-    const sources = video ? [...screens.list(), ...cameras] : [];
-    return Menu.buildFromTemplate(buddyMenu({ ...actions, setPrivacyMode }, settings.load().privacyMode, video && { sources, control: video }));
-  };
-  // With 視訊, the menu follows the 通話 and the screens of this moment, so the tray gets a new one at each right click.
-  const refreshMenu = () => {
-    if (!video) tray.setContextMenu(menu());
-  };
-  if (video) tray.on("right-click", async () => tray.popUpContextMenu(menu(await video.cameras())));
+  const menu = (cameras: VideoSource[]) =>
+    Menu.buildFromTemplate(buddyMenu({ ...actions, setPrivacyMode }, settings.load().privacyMode, { sources: [...screens.list(), ...cameras], control: video }));
+  // The menu follows the 通話 and the screens of this moment, so the tray gets a new one at each right click.
+  tray.on("right-click", async () => tray.popUpContextMenu(menu(await video.cameras())));
 
-  // Tell the 夥伴核心, the tray and every open settings window about a change.
+  // Tell the 夥伴核心 and every open settings window about a change.
   const changed = (next: Settings) => {
-    buddy.settingsChanged({ privacyMode: next.privacyMode, voiceReplies: next.voiceReplies });
-    refreshMenu();
+    buddy.settingsChanged({ privacyMode: next.privacyMode });
     for (const w of BrowserWindow.getAllWindows()) w.webContents.send("settings:changed", lookSettings(next));
   };
   function setPrivacyMode(on: boolean) {
@@ -67,14 +60,13 @@ export function wireLook({ root, buddy, settings, screens, buddyWindow, tray, pi
   buddyWindow.webContents.on("did-finish-load", sendLook);
   ipcMain.on("buddy:menu", async () => {
     picture.menuOpened();
-    menu(await video?.cameras()).popup({ window: buddyWindow, callback: () => picture.menuClosed() });
+    menu(await video.cameras()).popup({ window: buddyWindow, callback: () => picture.menuClosed() });
   });
 
   ipcMain.handle("settings:look", () => lookSettings(settings.load()));
-  ipcMain.handle("settings:set-output", (_e, patch: { privacyMode?: unknown; voiceReplies?: unknown }) => {
+  ipcMain.handle("settings:set-output", (_e, patch: { privacyMode?: unknown }) => {
     const clean: Partial<Settings> = {};
     if (typeof patch?.privacyMode === "boolean") clean.privacyMode = patch.privacyMode;
-    if (typeof patch?.voiceReplies === "boolean") clean.voiceReplies = patch.voiceReplies;
     const next = settings.update(clean);
     changed(next);
     return lookSettings(next);

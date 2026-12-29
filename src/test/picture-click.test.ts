@@ -1,14 +1,14 @@
 // The left click that closes the menu of the 夥伴 must not hang up (VC-660). On Windows it also reaches the 夥伴圖案 under the pointer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createBuddy } from "../core/buddy-core";
+import { TeamBuddy } from "../core/team-buddy";
 import { PictureClick } from "../main/picture-click";
 import { makeCallFakes } from "./fake-call";
 
 /** A connected 通話, with the 夥伴圖案 and its menu. */
 function inCall() {
   const f = makeCallFakes();
-  const buddy = createBuddy(true, f.ports);
+  const buddy = new TeamBuddy(f.ports);
   const picture = new PictureClick(f.clock, () => buddy.click("picture"), f.ports.log);
   const click = (holdMs = 80) => {
     picture.pressed();

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { createBuddy } from "../core/buddy-core";
+import { TeamBuddy } from "../core/team-buddy";
 import type { HelperProcess } from "../main/helper-process";
 import { PowerPointSlides } from "../main/slides";
 import { delegation, frontSays, frontSaysWithEcho, inAnyOrder, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
@@ -16,7 +16,7 @@ const said = (startMs: number, ...pieces: string[]) => teacherSays(startMs, piec
 async function inCall(script: TimedEvent[]) {
   const agent = new FakeLead();
   const f = makeCallFakes({ agent, call: { connectMs: 1700, script } });
-  const buddy = createBuddy(true, f.ports);
+  const buddy = new TeamBuddy(f.ports);
   agent.leads(buddy);
   void buddy.start();
   await flush();

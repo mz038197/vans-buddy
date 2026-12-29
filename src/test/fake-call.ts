@@ -14,7 +14,7 @@ export interface CallPlan {
 /** `at`: when the event arrives, in milliseconds after `connected`. A negative time is before it. */
 export interface TimedEvent { at: number; event: CallEvent }
 
-/** The fakes of fakes.ts plus the 假通話, for a test of the 新版. */
+/** The fakes of fakes.ts plus the 假通話. */
 export function makeCallFakes({ call = {}, ...opts }: Parameters<typeof makeFakes>[0] & { call?: CallPlan } = {}) {
   const f = makeFakes(opts);
   const calls = new FakeCalls(f.clock, call);

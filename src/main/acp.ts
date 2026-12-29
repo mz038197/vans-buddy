@@ -157,7 +157,7 @@ export class AcpAgent implements AgentPort {
     }
   }
 
-  /** Maybe Claude Code is gone and the adapter, another process, works on. Without onExit (the old version), it is an error as any other. */
+  /** Maybe Claude Code is gone and the adapter, another process, works on. Without onExit, it is an error as any other. */
   private promptFailed(sessionId: string, err: Error, progress: AgentProgress): never {
     if (!this.opts.onExit || !(err instanceof AdapterError)) throw err;
     const notSent = err.code === SESSION_NOT_FOUND || err.message.includes(SESSION_ENDED);

@@ -4,16 +4,18 @@ import assert from "node:assert/strict";
 import { buddyMenu } from "../main/menu";
 
 const noop = () => {};
-const actions = { openSettings: noop, setPrivacyMode: (_on: boolean) => {}, newConversation: noop, quit: noop };
+const actions = { stopAll: noop, openSettings: noop, setPrivacyMode: (_on: boolean) => {}, newConversation: noop, quit: noop };
 
-test("選單有：設定、隱私模式、開新對話、結束", () => {
-  const labels = buddyMenu(actions, false).filter((i) => i.label).map((i) => i.label);
-  assert.deepEqual(labels, ["設定", "隱私模式", "開新對話", "結束"]);
+const noVideo = { sources: [], control: { canSend: false, chosen: null, cameras: async () => [], send: noop, stop: noop } };
+
+test("選單有：全部停止、傳視訊、設定、隱私模式、開新對話、結束", () => {
+  const labels = buddyMenu(actions, false, noVideo).filter((i) => i.label).map((i) => i.label);
+  assert.deepEqual(labels, ["全部停止", "傳視訊", "設定", "隱私模式", "開新對話", "結束"]);
 });
 
 test("隱私模式是勾選項目，顯示目前的狀態；點一下就切換", () => {
   let set: boolean | null = null;
-  const items = buddyMenu({ ...actions, setPrivacyMode: (on) => (set = on) }, true);
+  const items = buddyMenu({ ...actions, setPrivacyMode: (on) => (set = on) }, true, noVideo);
   const privacy = items.find((i) => i.label === "隱私模式")!;
   assert.equal(privacy.type, "checkbox");
   assert.equal(privacy.checked, true);
@@ -21,7 +23,7 @@ test("隱私模式是勾選項目，顯示目前的狀態；點一下就切換",
   assert.equal(set, false);
 });
 
-// ---- 傳視訊 (VC-765). The old version has none: the first test has its whole menu. ----
+// ---- 傳視訊 (VC-765) ----
 
 const SCREENS = [
   { id: "11", name: "螢幕 1", place: "" },

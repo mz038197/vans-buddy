@@ -1,5 +1,4 @@
-// What both 夥伴核心 share: one listening with the microphone, and the 聽寫 from its audio to the paste.
-// The two cores have different keys, cues and looks, so those are not here.
+// One listening with the microphone, and the 聽寫 from its audio to the paste. The keys, cues and looks are in call-dictation.ts.
 import type { Heard } from "./heard";
 import { needsTranslation, type BuddyLanguage } from "./language";
 import type { BuddyPorts, OpenWindow } from "./ports";
@@ -88,48 +87,44 @@ export class Listening {
   }
 
   /**
-   * The words of the audio, with the one prompt of every listening (呼叫詞 and open windows), in the 夥伴語言 of the listening.
-   * `fromRest`: the audio of a listening from rest; its words must not be logged. Rejects when it fails.
+   * The words of the audio, with the one prompt of every listening (open windows), in the 夥伴語言 of the listening.
+   * They must not go into buddy.log. Rejects when it fails.
    */
-  async words(recording: Recording, callWords: readonly string[], fromRest = false): Promise<string> {
+  async words(recording: Recording): Promise<string> {
     const { language } = this;
-    const prompt = transcriptionPrompt(language, callWords, await this.windows);
-    const request = { audio: recording.data, mime: recording.mime, prompt, language, ...(fromRest ? { fromRest: true as const } : {}) };
+    const prompt = transcriptionPrompt(language, await this.windows);
+    const request = { audio: recording.data, mime: recording.mime, prompt, language };
     return (await this.ports.transcriber.transcribe(request)).trim();
   }
 }
 
 /**
- * How a listening from rest ended. `failed`: nothing was pasted; `why` is for the log and never has the words.
- * `command`: the teacher said a 指令 (only with a 呼叫詞). `done`: the 聽寫 is over, pasted or discarded.
+ * How a 聽寫 ended. `failed`: nothing was pasted; `why` is for the log and never has the words. `done`: it is over, pasted or discarded.
  */
 export type DictationEnd =
   | { kind: "failed"; why: string }
-  | { kind: "command"; text: string }
   | { kind: "done"; translationFailed: boolean };
 
 /**
- * From the audio of a listening from rest to the paste. `sort` finds the 結尾口令 (and the 呼叫詞) in the words as heard.
+ * From the audio of a listening from rest to the paste. `sort` finds the 結尾口令 in the words as heard.
  * The 夥伴 translates only the text that stays, and only when it is not in the 夥伴語言 yet. It never rejects.
  */
 export async function dictate(
   ports: BuddyPorts,
   listening: Listening,
   recording: Recording,
-  callWords: readonly string[],
   sort: (text: string) => Heard,
 ): Promise<DictationEnd> {
   const problem = listening.problem(recording);
   if (problem !== null) return { kind: "failed", why: problem };
   let text: string;
   try {
-    text = await listening.words(recording, callWords, true);
+    text = await listening.words(recording);
   } catch (err) {
     return { kind: "failed", why: `transcription failed: ${reason(err)}` };
   }
   const heard = sort(text);
-  if (heard.kind === "nothing") return { kind: "failed", why: text ? "only the call word" : "empty transcription" };
-  if (heard.kind === "command") return heard;
+  if (heard.kind === "nothing") return { kind: "failed", why: text ? "only punctuation" : "empty transcription" };
   if (heard.kind === "discard") return { kind: "done", translationFailed: false };
   const { text: pasteText, failed } = await inLanguage(ports, heard.text, listening.language);
   try {

@@ -1,8 +1,7 @@
 // A 組長 that the test plays: each message of the 通話 is one thing, and the test says when it starts and how it ends.
 // For the tests of what the 夥伴 does around the work: 待回報, 隱私模式, 聽寫, the 對話 and the words that reach the 組長.
-import type { BuddyCore } from "../core/buddy-core";
 import type { AgentProgress } from "../core/ports";
-import { TeamBuddy } from "../core/team-buddy";
+import type { TeamBuddy } from "../core/team-buddy";
 import type { BuddyLanguage } from "../core/language";
 import { FakeAgent, flush } from "./fakes";
 
@@ -18,8 +17,7 @@ export class FakeLead extends FakeAgent {
   /** The notices of the 夥伴. */
   readonly notices: string[] = [];
 
-  leads(buddy: BuddyCore): void {
-    if (!(buddy instanceof TeamBuddy)) throw new Error("the old core has no 組長");
+  leads(buddy: TeamBuddy): void {
     this.buddy = buddy;
   }
 

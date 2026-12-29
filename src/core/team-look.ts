@@ -1,9 +1,12 @@
 // What the 夥伴 shows, and how the teacher learns without a 通話 that something waits (ADR 0008): one sound and a text in the bubble.
-import { BUBBLE_MS, ERROR_MS } from "./buddy";
 import type { BuddyState, CallBuddyPorts, Clock, Cue } from "./ports";
 import { fixed, type Output, shown } from "./privacy";
 import { TEXT } from "./text";
 
+/** A normal bubble hides itself after this time. */
+const BUBBLE_MS = 5000;
+/** An error stays on screen for this time. */
+const ERROR_MS = 8000;
 const RESULT_MS = 15_000;
 
 /** What the look comes from. */

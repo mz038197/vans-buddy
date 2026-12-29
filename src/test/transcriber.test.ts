@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loggedTranscriber, RouterTranscriber } from "../main/transcriber";
+import { RouterTranscriber } from "../main/transcriber";
 
 function fakeFetch(reply: { status: number; body: unknown }) {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -55,17 +55,6 @@ test("router 一直不回應時，超過時間上限就失敗，不會一直等"
     new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)))) as typeof globalThis.fetch;
   const t = new RouterTranscriber({ baseUrl: "https://router.test", apiKey: () => "k", fetch, timeoutMs: 20 });
   await assert.rejects(t.transcribe({ audio: new Uint8Array([1]), mime: "audio/webm", prompt: "", language: "zh-TW" }), /逾時/);
-});
-
-test("buddy.log：回答和插話的轉錄記開始、結束與失敗原因；從休息開始的聽取不記，失敗原因只由夥伴核心記一行", async () => {
-  const lines: string[] = [];
-  const failing = { transcribe: async () => { throw new Error("連線逾時"); } };
-  const t = loggedTranscriber((line: string) => void lines.push(line), failing);
-  await assert.rejects(t.transcribe({ audio: new Uint8Array([1]), mime: "audio/webm", prompt: "", language: "zh-TW", fromRest: true }), /連線逾時/);
-  assert.deepEqual(lines, []);
-  await assert.rejects(t.transcribe({ audio: new Uint8Array([1]), mime: "audio/webm", prompt: "", language: "zh-TW" }), /連線逾時/);
-  assert.equal(lines.length, 2);
-  assert.match(lines[1]!, /^transcribe failed \d+ms: 連線逾時$/);
 });
 
 test("夥伴語言是 English 時，沒有 API Key 的錯誤訊息仍是繁體中文", async () => {

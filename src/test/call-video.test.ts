@@ -2,11 +2,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { frontInstructions } from "../core/front";
-import { createBuddy } from "../core/buddy-core";
 import type { VideoSource } from "../core/ports";
 import { TEXT } from "../core/text";
 import { LEAD_RULES, MEMBER_RULES, teamSession } from "../main/team-rules";
-import { delegation, makeCallFakes, sound, teacherSays, type TimedEvent } from "./fake-call";
+import { delegation, sound, teacherSays, type TimedEvent } from "./fake-call";
 import type { FakeStep } from "./fake-acp-agent";
 import { atWork, inCall, ONE_THING, OPEN, start } from "./fake-team";
 
@@ -68,7 +67,7 @@ test("傳到一半選另一個螢幕：先停掉前一個，再送新的；選�
   assert.match(w.call.told[1], /螢幕 1/);
 });
 
-test("還沒接通、沒有通話時不能傳；舊版沒有視訊", async () => {
+test("還沒接通、沒有通話時不能傳", async () => {
   const w = await inCall([]);
   await w.to(-500);
   assert.equal(w.buddy.video.canSend, false);
@@ -81,7 +80,6 @@ test("還沒接通、沒有通話時不能傳；舊版沒有視訊", async () =>
   w.buddy.video.send(TWO);
   await w.pass();
   assert.deepEqual(w.f.videoShown, []);
-  assert.equal(createBuddy(false, makeCallFakes().ports).video, undefined);
 });
 
 // ---- 停止 ----

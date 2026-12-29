@@ -90,22 +90,19 @@ test("系統不能加密時拒絕儲存金鑰，不留下明文", () => {
   assert.deepEqual(readdirSync(dir), []);
 });
 
-test("外觀、隱私模式與語音回覆存在設定 JSON，下次啟動沿用", () => {
+test("外觀與隱私模式存在設定 JSON，下次啟動沿用", () => {
   const dir = tempDir();
   const first = new SettingsStore(dir).load();
   assert.equal(first.privacyMode, false);
-  assert.equal(first.voiceReplies, true);
   assert.equal(first.picture, null);
   assert.deepEqual(first.statePictures, {});
   new SettingsStore(dir).update({
     privacyMode: true,
-    voiceReplies: false,
     picture: "C:\\pics\\cat.png",
     statePictures: { listening: "C:\\pics\\cat-ear.png" },
   });
   const next = new SettingsStore(dir).load();
   assert.equal(next.privacyMode, true);
-  assert.equal(next.voiceReplies, false);
   assert.equal(next.picture, "C:\\pics\\cat.png");
   assert.deepEqual(next.statePictures, { listening: "C:\\pics\\cat-ear.png" });
 });
@@ -140,4 +137,16 @@ test("不合理的按鍵代碼當作沒有設定", () => {
   const store = new SettingsStore(tempDir());
   assert.equal(store.setWakeKey(300), null);
   assert.equal(store.setWakeKey(1.5), null);
+});
+
+test("舊設定檔照常打開：舊版的欄位不讀也不轉換；再存設定以後，「新版（通話）」和「語音回覆」的值還在", () => {
+  const dir = tempDir();
+  const file = path.join(dir, "settings.json");
+  writeFileSync(file, JSON.stringify({ wakeKey: 0x22, newVersion: false, voiceReplies: false, heardWords: { callWords: ["小助手"], endPhrases: { send: ["發射"], newLine: [], clear: ["清掉"] } } }));
+  const store = new SettingsStore(dir);
+  assert.equal(store.load().wakeKey, 0x22);
+  assert.deepEqual(store.load().heardWords, { endPhrases: { send: ["發射"], newLine: [], clear: ["清掉"] } });
+  store.update({ privacyMode: true });
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  assert.deepEqual([saved.newVersion, saved.voiceReplies, saved.privacyMode], [false, false, true]);
 });

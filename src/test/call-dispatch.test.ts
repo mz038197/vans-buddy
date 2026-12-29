@@ -1,18 +1,17 @@
 // 新版（通話）: a 派工 goes from the words of the teacher to the 大腦, and the 前台 says the result (VC-342). In a messy 假通話.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createBuddy } from "../core/buddy-core";
+import { TeamBuddy } from "../core/team-buddy";
 import type { BuddyLanguage } from "../core/language";
 import type { AgentPort } from "../core/ports";
 import { AcpAgent } from "../main/acp";
 import { buddyFolderPaths, ensureBuddyFolder } from "../main/buddy-folder";
 import { LiveCalls, type CallPage } from "../main/live-call";
 import { loggedAgent } from "../main/logged-agent";
-import { BUDDY_RULES, ensureWorkspace, TEAM_WORKSPACE_RULES } from "../main/workspace";
+import { TEAM_WORKSPACE_RULES } from "../main/workspace";
 import { delegation, frontSays, frontSaysWithEcho, inAnyOrder, makeCallFakes, MESSY, teacherSays, type TimedEvent } from "./fake-call";
 import { FakeLead } from "./fake-lead";
 import { FakeAgent, flush } from "./fakes";
@@ -21,7 +20,7 @@ import { FakeAgent, flush } from "./fakes";
 async function inCall(script: TimedEvent[] = [], { ready = true, language = "zh-TW" as BuddyLanguage } = {}) {
   const agent = new FakeLead();
   const f = makeCallFakes({ agent, call: { connectMs: 1700, script } });
-  const buddy = createBuddy(true, f.ports);
+  const buddy = new TeamBuddy(f.ports);
   agent.leads(buddy);
   buddy.languageChanged(language);
   void buddy.start();
@@ -183,26 +182,20 @@ test("真的通話程式把前台的指示交給 router", async (t) => {
 });
 
 /** The connection to Claude Code of the app, with the fake ACP agent behind it. */
-async function appAgent(t: TestContext, newVersion: boolean) {
+async function appAgent(t: TestContext) {
   const acp = new AcpAgent({ command: process.execPath, args: [path.join(__dirname, "fake-acp-agent.js")], cwd: tmpdir() });
   t.after(() => acp.close());
-  const agent: AgentPort = loggedAgent(() => {}, acp, newVersion);
+  const agent: AgentPort = loggedAgent(() => {}, acp);
   await agent.start();
   return agent;
 }
 
-test("真的連線程式：新版把夥伴語言交給 Claude Code，所以 English 有旁白和結果；舊版照舊", async (t) => {
-  const run = async (newVersion: boolean) => {
-    const narrations: string[] = [];
-    const agent = await appAgent(t, newVersion);
-    const result = await agent.prompt("draw a picture (English)", { onStep: () => {}, onNarration: (n) => void narrations.push(n) }, "en");
-    return { result, narrations };
-  };
-  const now = await run(true);
-  assert.equal(now.result, "Done. The 長方形 is red.");
-  assert.ok(now.narrations.length > 0);
-  const old = await run(false);
-  assert.notEqual(old.result, now.result);
+test("真的連線程式：把夥伴語言交給 Claude Code，所以 English 有旁白和結果", async (t) => {
+  const narrations: string[] = [];
+  const agent = await appAgent(t);
+  const result = await agent.prompt("draw a picture (English)", { onStep: () => {}, onNarration: (n) => void narrations.push(n) }, "en");
+  assert.equal(result, "Done. The 長方形 is red.");
+  assert.ok(narrations.length > 0);
 });
 
 // ---- Claude Code 還沒準備好 ----
@@ -233,7 +226,7 @@ test("Claude Code 不能啟動時，前台說沒有做成和原因，後面的�
 test("不在通話中時看得到準備中；準備好就回到待命", async () => {
   const agent = new FakeAgent();
   const f = makeCallFakes({ agent });
-  void createBuddy(true, f.ports).start();
+  void new TeamBuddy(f.ports).start();
   await flush();
   assert.equal(f.view.state, "starting");
   await agent.ready();
@@ -267,14 +260,10 @@ test("每一種亂的通話：沒有派工就不做事，有派工也最多做�
 
 // ---- 規則檔 ----
 
-test("新版關著時，規則檔和以前一模一樣", (t) => {
+test("夥伴資料夾的規則檔只說規則在別的地方", (t) => {
   const home = mkdtempSync(path.join(tmpdir(), "vans-buddy-test-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const folder = buddyFolderPaths(home);
   ensureBuddyFolder(folder, path.join(home, "none"));
-  const file = path.join(folder.workspace, "CLAUDE.md");
-  // The hash of the file before the 新版 (commit 3170581).
-  assert.equal(createHash("sha256").update(readFileSync(file)).digest("hex"), "a76b44ec5bc5273ba6da6fc96a9c2bd420dfcc382bdd9c711ec6096c6fe684b2");
-  ensureWorkspace(folder.workspace, TEAM_WORKSPACE_RULES);
-  assert.equal(readFileSync(file, "utf8"), TEAM_WORKSPACE_RULES);
+  assert.equal(readFileSync(path.join(folder.workspace, "CLAUDE.md"), "utf8"), TEAM_WORKSPACE_RULES);
 });

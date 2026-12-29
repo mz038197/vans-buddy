@@ -1,13 +1,14 @@
-// 聽寫翻成夥伴語言 (VC-74): the 夥伴 finds the 呼叫詞 and the 結尾口令 in the words as heard, then translates
+// 聽寫翻成夥伴語言 (VC-74): the 夥伴 finds the 結尾口令 in the words as heard, then translates
 // only the 聽寫 text, and only when it is not in the 夥伴語言 yet. Tested at the 夥伴核心 with a fake translator port.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Buddy } from "../core/buddy";
+import { TeamBuddy } from "../core/team-buddy";
 import type { BuddyLanguage } from "../core/language";
-import { audio, makeFakes } from "./fakes";
+import { makeCallFakes } from "./fake-call";
+import { audio } from "./fakes";
 
 /** The teacher holds the 喚醒鍵, says `said`, and releases it. */
-async function speak(f: ReturnType<typeof makeFakes>, buddy: Buddy, said: string) {
+async function speak(f: ReturnType<typeof makeCallFakes>, buddy: TeamBuddy, said: string) {
   f.say(said);
   buddy.wakeKeyDown();
   f.clock.advance(1500);
@@ -15,9 +16,9 @@ async function speak(f: ReturnType<typeof makeFakes>, buddy: Buddy, said: string
   await buddy.recorded(audio());
 }
 
-function buddyIn(language: BuddyLanguage, opts: Parameters<typeof makeFakes>[0] = {}) {
-  const f = makeFakes(opts);
-  const buddy = new Buddy(f.ports);
+function buddyIn(language: BuddyLanguage, opts: Parameters<typeof makeCallFakes>[0] = {}) {
+  const f = makeCallFakes(opts);
+  const buddy = new TeamBuddy(f.ports);
   buddy.languageChanged(language);
   return { f, buddy };
 }
@@ -88,17 +89,9 @@ test("English：只說「送出」時不翻譯，只按 Enter", async () => {
   assert.deepEqual(f.pasteEnds, ["enter"]);
 });
 
-test("English：中文的呼叫詞用原文判斷，指令照原文交給 Claude Code，不翻譯", async () => {
-  const { f, buddy } = buddyIn("en");
-  await buddy.start();
-  await speak(f, buddy, "夥伴，打開記事本");
-  assert.deepEqual(f.translateCalls, []);
-  assert.deepEqual(f.agent.prompts, ["打開記事本"]);
-});
-
-test("翻譯用開始聽取時的夥伴語言", async () => {
-  const f = makeFakes({ transcript: "今天的作業是第三章。" });
-  const buddy = new Buddy(f.ports);
+test("翻譯用開始聽寫時的夥伴語言", async () => {
+  const f = makeCallFakes({ transcript: "今天的作業是第三章。" });
+  const buddy = new TeamBuddy(f.ports);
   buddy.languageChanged("en");
   buddy.wakeKeyDown();
   f.clock.advance(1500);
@@ -114,7 +107,5 @@ test("翻譯失敗時貼上原文，泡泡顯示「翻譯失敗，已貼上原�
   assert.deepEqual(f.pasted, ["今天的作業是第三章"]);
   assert.deepEqual(f.pasteEnds, ["enter"]);
   assert.equal(f.view.bubble, "翻譯失敗，已貼上原文");
-  assert.ok(f.speech.said.every((s) => s.language === "zh-TW"));
   assert.deepEqual(f.logLines, ["translation failed: router 逾時：15 秒沒有回應"]);
-  assert.equal(f.view.state, "idle");
 });
