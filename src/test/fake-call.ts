@@ -22,9 +22,14 @@ export function makeCallFakes({ call = {}, ...opts }: Parameters<typeof makeFake
   const agent = Object.assign(f.agent, { stopMember: () => {} });
   /** The name of each source that the 紅框 was for, and null for each time that it went away. */
   const videoShown: (string | null)[] = [];
+  /** The screens of the computer. A test can change the list. */
+  const screens: VideoSource[] = [
+    { id: "11", name: "螢幕 1", place: "左上角 (0, 0)，1920×1080" },
+    { id: "22", name: "螢幕 2", place: "左上角 (1920, 0)，2880×1800" },
+  ];
   const view = { ...f.ports.view, showVideo: (source: VideoSource | null) => void videoShown.push(source && source.name) };
-  const ports: CallBuddyPorts = { ...f.ports, agent, call: calls, slides, view };
-  return { ...f, ports, calls, slides, videoShown };
+  const ports: CallBuddyPorts = { ...f.ports, agent, call: calls, slides, screens: { list: () => screens }, view };
+  return { ...f, ports, calls, slides, screens, videoShown };
 }
 
 /** A slide show runs and each step works, unless the test gives another answer. */

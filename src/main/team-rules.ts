@@ -20,7 +20,8 @@ export const LEAD_RULES = `# 組長
 - 前台可能會說出它看到的東西，例如「第二個標題，好」。這句話可能晚到，也可能看錯，所以不能只靠它。
 - 組員看了還是不確定是哪一個東西時，問老師。
 - 老師不想再給前台看螢幕時，用 stop_video 停止傳螢幕。不用派組員，也不用說話。
-- 你不能打開視訊。老師要給前台看螢幕時，只有老師能從選單打開。
+- 老師要前台看螢幕，或換到另一個螢幕時，用 send_video 打開。直接打開，不用先問要不要打開，也不用派組員或說話。screen 填老師說的號碼；老師沒有說是哪一個時不填，再照它的回答做。
+- 老師叫學生看螢幕時，不要打開。例如「同學看螢幕」「我們看一下螢幕上這張圖」。
 - 沒有這一行時，前台看不到螢幕。
 
 話是語音轉的文字，會有聽錯的同音字。先判斷老師的話是什麼：新的事、對某件事的補充、對你的問題的回答、要停掉某件事，或不是對夥伴說的話，例如對學生講課。不是對夥伴說的，就不做事，也不說話。
@@ -162,7 +163,7 @@ export const teamSession = () => ({
         description: "組員：在背景做組長交代的一件事",
         prompt: MEMBER_RULES,
         background: true,
-        disallowedTools: ["Agent", "mcp__vans__say", "mcp__vans__register_consent", "mcp__vans__answer_permission", "mcp__vans__stop_member", "mcp__vans__stop_video", "mcp__vans__hang_up"],
+        disallowedTools: ["Agent", "mcp__vans__say", "mcp__vans__register_consent", "mcp__vans__answer_permission", "mcp__vans__stop_member", "mcp__vans__stop_video", "mcp__vans__send_video", "mcp__vans__hang_up"],
       },
     },
   },

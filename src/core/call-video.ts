@@ -29,8 +29,9 @@ export class CallVideo {
     return this.opening ?? this.sent;
   }
 
-  async send(source: VideoSource): Promise<void> {
-    if (this.chosen?.id === source.id) return;
+  /** Returns why it did not open, or null. Also null when the teacher stopped it or chose again: `source` tells what goes out. */
+  async send(source: VideoSource): Promise<string | null> {
+    if (this.chosen?.id === source.id) return null;
     // Also when the new one does not open: the teacher does not want the old one any more.
     this.halt();
     const mine = { ...source };
@@ -43,14 +44,18 @@ export class CallVideo {
       problem = err instanceof Error ? err.message : String(err);
     }
     // The teacher stopped it, or chose again.
-    if (this.opening !== mine) return;
-    if (problem !== null) return this.fail(problem);
+    if (this.opening !== mine) return null;
+    if (problem !== null) {
+      this.fail(problem);
+      return problem;
+    }
     this.opening = null;
     this.sent = mine;
     this.told = true;
     this.view.showVideo(mine);
     this.call.tell(seesScreen(mine.name));
     this.events.onChange();
+    return null;
   }
 
   /** The teacher does not want it any more, or 隱私模式 came. */

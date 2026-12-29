@@ -1,5 +1,5 @@
 // The tools of the 夥伴 MCP that reach the teacher. The old core has ask_teacher: a 確認點 or a 反問, and the call waits until the teacher
-// answers (or the time is over). The 新版 has the six tools of the 組長 (teamTools): it speaks, and it reads the answers itself.
+// answers (or the time is over). The 新版 has the seven tools of the 組長 (teamTools): it speaks, and it reads the answers itself.
 import { z } from "zod";
 import { SAY_KINDS, type LeadSays, type TeamBuddy } from "../core/team-buddy";
 import { answerForAgent, type ConfirmedAction, type TeacherAnswer, type TeacherQuestion } from "../core/teacher-question";
@@ -79,13 +79,27 @@ export function stopMemberTool(buddy: () => { stopMember(member: string): string
   });
 }
 
-/** For the 組長 only: stop the 視訊 (ADR 0011). No tool starts it: only the teacher does, in the menu. `buddy`: the 夥伴核心, a TeamBuddy. */
+/** For the 組長 only: stop the 視訊 (ADR 0011). `buddy`: the 夥伴核心, a TeamBuddy. */
 export function stopVideoTool(buddy: () => { stopVideo(): string }): BuddyTool {
   return defineTool({
     name: "stop_video",
-    description: "Only for the 組長: stop the 視訊, because the teacher does not want the 前台 to see the screen any more. The 通話 goes on. Nothing here can start it again.",
+    description: "Only for the 組長: stop the 視訊, because the teacher does not want the 前台 to see the screen any more. The 通話 goes on.",
     inputSchema: {},
     run: () => buddy().stopVideo(),
+  });
+}
+
+/** For the 組長 only: start the 視訊 of a screen, or change to another one (ADR 0011). `buddy`: the 夥伴核心, a TeamBuddy. */
+export function sendVideoTool(buddy: () => { sendVideo(screen?: number): Promise<string> }): BuddyTool {
+  return defineTool({
+    name: "send_video",
+    description:
+      "Only for the 組長: let the 前台 see a screen of this computer (視訊), or change to another screen, because the teacher asks for it. " +
+      "Everything on that screen goes out. Without `screen`, it opens only when the computer has one screen; else it lists the screens and opens nothing.",
+    inputSchema: {
+      screen: z.number().int().optional().describe("The number N of the screen (螢幕 N). Leave it out when the teacher did not say which one"),
+    },
+    run: ({ screen }) => buddy().sendVideo(screen),
   });
 }
 
@@ -100,7 +114,7 @@ export function hangUpTool(buddy: () => { hangUp(): string }): BuddyTool {
 }
 
 /** All tools of the 組長. */
-export const teamTools = (buddy: () => TeamBuddy): BuddyTool[] => [sayTool(buddy), registerConsentTool(() => buddy().toolGate), answerPermissionTool(buddy), stopMemberTool(buddy), stopVideoTool(buddy), hangUpTool(buddy)];
+export const teamTools = (buddy: () => TeamBuddy): BuddyTool[] => [sayTool(buddy), registerConsentTool(() => buddy().toolGate), answerPermissionTool(buddy), stopMemberTool(buddy), stopVideoTool(buddy), sendVideoTool(buddy), hangUpTool(buddy)];
 
 /** Only for the old core. */
 export function askTeacherTool(teacher: TeacherAsker): BuddyTool {
