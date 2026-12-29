@@ -193,3 +193,14 @@ test("前台派工後組長用 send_video 開鏡頭。掛斷後下一通不自�
   assert.deepEqual(next.videoLog, []);
   assert.equal(w.buddy.video.chosen, null);
 });
+
+test("從螢幕切到鏡頭時如果找不到鏡頭，就停止舊影像，只保留聲音", async () => {
+  const w = await connected(ONE);
+  await w.buddy.sendVideo(1);
+  await w.buddy.sendVideo(undefined, true);
+  assert.deepEqual(w.call.videoLog, ["send 螢幕 1", "stop"]);
+  assert.equal(w.buddy.video.chosen, null);
+  assert.match(w.call.told.at(-1)!, /看不到/);
+  assert.match(w.f.view.bubble!, /找不到/);
+  assert.equal(w.f.view.state, "in-call");
+});

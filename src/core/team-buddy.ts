@@ -585,6 +585,7 @@ export class TeamBuddy implements BuddyCore {
       const cameras = await talk.video.findCameras();
       if (!cameras || this.talk !== talk || !this.video.canSend) return TEXT.videoDropped;
       if (!cameras.length) {
+        talk.video.stop();
         this.look.show(fixed(TEXT.noCamera), true);
         return TEXT.videoFailed(TEXT.noCamera);
       }
