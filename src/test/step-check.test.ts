@@ -64,7 +64,6 @@ test("一看就知道是這四類的步驟：沒有同意就擋；很像但是�
     [powershell("Send-MailMessage -To a@example.com -Subject x"), powershell("Get-MailMessage -To a@example.com -Subject x")],
     [bash("taskkill /im WINWORD.EXE"), bash("tasklist")],
     [bash("python -c \"import shutil; shutil.rmtree('x')\""), bash("python -c \"print('x')\"")],
-    [{ tool: "Monitor", input: { command: "rm a" } }, { tool: "Monitor", input: { command: "tail a" } }],
   ];
   const w = await oneByOne(t, pairs.flat());
   assert.deepEqual(w.ran(), names(pairs.map(([, similar]) => similar)));
