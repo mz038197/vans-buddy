@@ -1,4 +1,4 @@
-// When does somebody speak? The 通話頁 uses it for both sides. The numbers come from the trial (VC-329).
+// When does the 前台 speak? The numbers come from the trial (VC-329).
 const STEP_MS = 20;
 const ON_MS = 60;
 const OFF_MS = 300;

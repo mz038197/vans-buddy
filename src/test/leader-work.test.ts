@@ -7,7 +7,7 @@ import { TEXT } from "../core/text";
 import { LEAD_RULES, MEMBER_RULES, teamSession } from "../main/team-rules";
 import { delegation, frontSays, frontSaysWithEcho, teacherSays } from "./fake-call";
 import type { FakeStep } from "./fake-acp-agent";
-import { atWork, DELETE, inCall, ONE_THING, OPEN, register, say, start, staysOn, tell } from "./fake-team";
+import { atWork, DELETE, inCall, ONE_THING, OPEN, register, say, start, tell } from "./fake-team";
 
 // ---- with a fake Claude Code ----
 
@@ -141,7 +141,7 @@ test("前台回應了老師但沒有派工：2.5 秒後送；前台的回音不�
 
 test("對學生講課：什麼都不送。之後有派工時，只送最近 2 分鐘，送過的不再送", async () => {
   const lecture = [10, 60, 130, 170].flatMap((s) => teacherSays(s * 1000, [`第${s}秒的講課`]));
-  const w = await inCall([...lecture, ...teacherSays(200_000, ["幫我打開講義"]), ...delegation(202_000), ...teacherSays(210_000, ["放大"]), ...delegation(212_000), ...staysOn(215_000)]);
+  const w = await inCall([...lecture, ...teacherSays(200_000, ["幫我打開講義"]), ...delegation(202_000), ...teacherSays(210_000, ["放大"]), ...delegation(212_000)]);
   await w.to(199_900);
   assert.deepEqual(w.agent.prompts, []);
   await w.to(215_000);
@@ -180,7 +180,7 @@ test("Claude Code 失敗時，前台念出原因也不算回應：講課的話�
 
 test("講課一直沒有停頓：也只送最近 2 分鐘的字", async () => {
   const words = Array.from({ length: 200 }, (_, i) => `字${i}，`);
-  const w = await inCall([...teacherSays(500, words, { blanks: false }), ...delegation(140_000), ...staysOn(143_000)]);
+  const w = await inCall([...teacherSays(500, words, { blanks: false }), ...delegation(140_000)]);
   await w.to(143_000);
   assert.equal(w.agent.prompts.length, 1);
   assert.doesNotMatch(w.agent.prompts[0], /字0，|字10，/);

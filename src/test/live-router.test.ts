@@ -186,18 +186,13 @@ test("通話中連線斷掉：夥伴照樣呼叫 router 的 close", async () => 
   assert.equal(w.pages[0].did.at(-1), "close");
 });
 
-test("老師說「掛斷」，或前台 20 秒沒有動作：也呼叫 router 的 close 一次", async () => {
+test("老師說「掛斷」：也呼叫 router 的 close 一次", async () => {
   const spoken = world();
   await spoken.connect();
   spoken.pages[0].data({ type: "session.input_transcript.delta", delta: "掛斷", start_ms: 500, end_ms: 900 });
   await spoken.pass(5000);
-  const quiet = world();
-  await quiet.connect();
-  await quiet.pass(21_000);
-  for (const w of [spoken, quiet]) {
-    assert.equal(w.view.state, "idle");
-    assert.equal(w.router.count(CLOSE), 1);
-  }
+  assert.equal(spoken.view.state, "idle");
+  assert.equal(spoken.router.count(CLOSE), 1);
 });
 
 test("老師在通話中換了 key：這個通話用原來的 key 結束", async () => {
@@ -355,7 +350,7 @@ test("按下後 10 秒沒有接通就停止並說原因；已經建立的通話�
 test("接通以後，10 秒的限制不再有效", async () => {
   const w = world();
   await w.connect();
-  await w.pass(15_000); // less than the 20 秒 rule
+  await w.pass(15_000);
   assert.equal(w.view.state, "in-call");
   assert.equal(w.router.count(CLOSE), 0);
 });
@@ -483,7 +478,6 @@ async function bareCall() {
 
 test("OpenAI 的事件照它的時間變成通話的事件；看不懂的事件不影響通話", async () => {
   const { page, events } = await bareCall();
-  page.emit({ type: "sound", who: "teacher", on: true, at: 900 });
   page.connect(1000, 7_200);
   page.data({ type: "session.input_transcript.delta", delta: " 開燈", start_ms: 400, end_ms: 900 }, 2900);
   page.data({ type: "session.delegation.created", offset_ms: 950, delegation: { id: "d1", target: "client" } }, 2000);
@@ -494,7 +488,6 @@ test("OpenAI 的事件照它的時間變成通話的事件；看不懂的事件�
   page.data({ type: "error", error: { code: "x" } });
   page.emit({ type: "connected" });
   assert.deepEqual(events, [
-    { type: "sound", who: "teacher", on: true },
     { type: "connected", expiresAt: 7_200_000 },
     { type: "words", who: "teacher", text: " 開燈", startMs: 400, endMs: 900 },
     { type: "delegation", id: "d1", atMs: 950 },

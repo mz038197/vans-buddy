@@ -104,12 +104,11 @@ export class TeamQuestions<Talk> {
     if (open.askedMs !== Infinity) this.events.onAsk(open.named);
   }
 
-  /** The 聽寫 is over. Returns true when the question waited for this. */
-  speakAgain(): boolean {
+  /** The 聽寫 is over. Ask the question that waited for it. */
+  speakAgain(): void {
     const { open, call } = this;
-    if (!open || !call || open.askedMs !== Infinity) return false;
+    if (!open || !call || open.askedMs !== Infinity) return;
     this.ask(open);
-    return true;
   }
 
   /** The 通話 is over. The open question waits for the next one, and its time goes on. */

@@ -4,6 +4,8 @@ import type { BuddyState, CallBuddyPorts, Clock, Cue } from "./ports";
 import { fixed, type Output, shown } from "./privacy";
 import { TEXT } from "./text";
 
+const RESULT_MS = 15_000;
+
 /** What the look comes from. */
 export interface TeamNow {
   /** The 通話 that starts or goes on, or null. `connectedAt`: null until it connects. */
@@ -38,6 +40,9 @@ export class TeamLook {
   private work: Output | null = null;
   /** The errors of the 喚醒鍵 and the 耳機鍵 that the teacher did not see yet, oldest first. */
   private readonly lostKeys: string[] = [];
+  /** The last result shown outside a 通話. Keep its identity after it disappears so a redraw cannot bring it back. */
+  private result: Output | null = null;
+  private resultTimer: unknown = null;
   /** Shows the next second of the 通話. */
   private secondTimer: unknown = null;
 
@@ -55,6 +60,9 @@ export class TeamLook {
 
   /** Nothing waits any more. */
   silence(): void {
+    this.clock.clearTimeout(this.resultTimer);
+    this.resultTimer = null;
+    this.result = null;
     this.cue = null;
   }
 
@@ -160,14 +168,29 @@ export class TeamLook {
       const time = callTime(this.clock.now() - call.connectedAt);
       return { state: "in-call", bubble: text === null ? TEXT.inCall(time) : TEXT.inCallWith(time, text) };
     }
+    const { newest } = this.now.results();
+    // A failure first appears as an error notice. Count those seconds too.
+    const visible = this.notice ? this.notice.text === newest : question === null;
+    if (newest && visible && !this.dictationNotice) this.timeResult(newest);
     const bubble = this.notice ? shown(this.notice.text, this.privacyMode) : this.waiting(question);
     if (this.notice?.error) return { state: "error", bubble };
     if (question !== null) return { state: "confirming", bubble };
     return { state: this.now.working() ? "processing" : this.now.starting() ? "starting" : "idle", bubble };
   }
 
-  /** It stays until the next 通話. A question is more important than a result. */
+  private timeResult(newest: Output) {
+    if (newest === this.result) return;
+    this.result = newest;
+    this.clock.clearTimeout(this.resultTimer);
+    this.resultTimer = this.clock.setTimeout(() => {
+      this.resultTimer = null;
+      this.render();
+    }, RESULT_MS);
+  }
+
+  /** A question stays visible even after the result disappears. */
   private waiting(question: string | null): string | null {
+    if (question === null && this.resultTimer === null) return null;
     const { count, newest } = this.now.results();
     const more = question === null ? count - 1 : count;
     const first = question ?? (newest && shown(newest, this.privacyMode));

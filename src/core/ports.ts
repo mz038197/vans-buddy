@@ -122,8 +122,8 @@ export type CallEvent =
   | { type: "connected"; expiresAt?: number }
   /** A piece of the 逐字稿, exactly as it came. It can be a part of a word, or only spaces. */
   | { type: "words"; who: Speaker; text: string; startMs: number; endMs: number }
-  /** A sound starts or stops. A sound of the teacher can be noise or the speaker, also before `connected`. Without `atMs`, the 通話 has no start yet. */
-  | { type: "sound"; who: Speaker; on: boolean; atMs?: number }
+  /** The voice of the 前台 starts or stops. Without `atMs`, the 通話 has no start yet. */
+  | { type: "sound"; who: "front"; on: boolean; atMs?: number }
   /** The 前台 gives a 派工. It has no words: they are in the 逐字稿. */
   | { type: "delegation"; id: string; atMs: number }
   /** The 視訊 of this source stopped by itself, for example because the screen is gone. `source`: its id. `problem`: the reason for the teacher. */

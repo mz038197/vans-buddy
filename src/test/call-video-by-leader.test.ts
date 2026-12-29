@@ -8,7 +8,7 @@ import { TEXT } from "../core/text";
 import { LEAD_RULES, teamSession } from "../main/team-rules";
 import type { FakeStep } from "./fake-acp-agent";
 import { delegation, teacherSays } from "./fake-call";
-import { atWork, inCall, longWork, ONE_THING, OPEN, start, staysOn } from "./fake-team";
+import { atWork, inCall, longWork, ONE_THING, OPEN, start } from "./fake-team";
 
 const ONE: VideoSource = { id: "11", name: "螢幕 1", place: "左上角 (0, 0)，1920×1080" };
 const TWO: VideoSource = { id: "22", name: "螢幕 2", place: "左上角 (1920, 0)，2880×1800" };
@@ -16,7 +16,7 @@ const sendVideo = (screen?: number): FakeStep => ({ tool: "mcp__vans__send_video
 
 /** A connected 通話 on a computer with these screens. */
 async function connected(...screens: VideoSource[]) {
-  const w = await inCall(staysOn(60_000));
+  const w = await inCall([]);
   w.f.screens.splice(0, Infinity, ...screens);
   await w.to(100);
   return { ...w, call: w.calls.started[0] };
@@ -24,7 +24,7 @@ async function connected(...screens: VideoSource[]) {
 
 test("老師用說的要給前台看螢幕時，夥伴不自己打開：原話交給組長，由組長決定", async () => {
   for (const words of ["看一下我的螢幕 2", "換到另一個螢幕", "同學看螢幕"]) {
-    const w = await inCall([...teacherSays(1000, [words]), ...delegation(3500, "v"), ...staysOn(60_000)]);
+    const w = await inCall([...teacherSays(1000, [words]), ...delegation(3500, "v")]);
     await w.to(9000);
     assert.deepEqual(w.calls.started[0].videoLog, [], words);
     assert.ok(w.agent.prompts[0].includes(`老師：${words}`), words);
@@ -106,7 +106,7 @@ test("螢幕打不開時組長知道原因；打開到一半被停掉時，組�
 });
 
 test("組長用 send_video 工具打開，關卡讓它過；組員不能用這個工具", async (t) => {
-  const w = await atWork(t, { prompts: [[[start("m1", [sendVideo(2)], [longWork("講義", 50)])]], [[sendVideo()], [sendVideo(2)]]] }, [...ONE_THING, ...teacherSays(8000, ["看一下我的螢幕 2"]), ...delegation(10_500, "v"), ...staysOn(60_000)]);
+  const w = await atWork(t, { prompts: [[[start("m1", [sendVideo(2)], [longWork("講義", 50)])]], [[sendVideo()], [sendVideo(2)]]] }, [...ONE_THING, ...teacherSays(8000, ["看一下我的螢幕 2"]), ...delegation(10_500, "v")]);
   await w.until(() => w.told().includes(TEXT.memberCannotSendVideo));
   assert.deepEqual(w.calls.started[0].videoLog, []);
   await w.until(() => w.work.done.includes("講義"));
@@ -118,7 +118,7 @@ test("組長用 send_video 工具打開，關卡讓它過；組員不能用這�
 
 test("說要看螢幕以後馬上說「停」：組長讀停的通知時不能打開", async (t) => {
   const prompts: FakeStep[][][] = [[[{ tool: "ToolSearch", ms: 600 }]], [[sendVideo(2)], [start("m1", [{ tool: OPEN }])]]];
-  const w = await atWork(t, { prompts }, [...teacherSays(5500, ["看一下我的螢幕 2"]), ...delegation(8000, "v"), ...teacherSays(9500, ["停"]), ...staysOn(60_000)]);
+  const w = await atWork(t, { prompts }, [...teacherSays(5500, ["看一下我的螢幕 2"]), ...delegation(8000, "v"), ...teacherSays(9500, ["停"])]);
   await w.pass(2500);
   await w.until(() => w.ran().includes("ToolSearch"));
   await w.pass(3000);

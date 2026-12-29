@@ -14,7 +14,7 @@ interface Take {
 }
 
 export interface CallDictationHooks {
-  /** `recording`, `active` or `look` changed. */
+  /** `active` or `look` changed. */
   changed(): void;
   /** The 夥伴 pasted the words as heard, because the translation failed. */
   translationFailed(): void;
@@ -42,10 +42,6 @@ export class CallDictation {
 
   constructor(private readonly ports: BuddyPorts, private readonly hooks: CallDictationHooks) {}
 
-  /** The microphone records for a 聽寫 now, or for a press that can still become one. */
-  get recording(): boolean {
-    return this.take !== null;
-  }
   /** A 聽寫 goes on, from the press until its text is pasted. */
   get active(): boolean {
     return this.unfinished.size > 0;

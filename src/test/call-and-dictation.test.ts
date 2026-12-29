@@ -288,7 +288,7 @@ test("聽寫失敗時，聲音也會恢復，通話繼續", async () => {
   }
 });
 
-test("通話中聽寫 60 秒，通話沒有結束；放開後再過 20 秒沒有動作才結束", async () => {
+test("通話中聽寫 60 秒，放開後安靜半分鐘，通話繼續", async () => {
   const { buddy, clock, view, call } = inCall();
   clock.advance(15_000);
   buddy.wakeKeyDown();
@@ -300,22 +300,9 @@ test("通話中聽寫 60 秒，通話沒有結束；放開後再過 20 秒沒有
   buddy.wakeKeyUp();
   assert.equal(call.endCalls, 0);
   await buddy.recorded(audio());
-  clock.advance(19_999);
+  clock.advance(30_000);
   assert.equal(view.state, "in-call");
-  clock.advance(1);
-  assert.equal(call.endCalls, 1);
-  assert.equal(view.state, "idle");
-});
-
-test("20 秒從放開算起；聽寫失敗的樣子結束時不重新算", async () => {
-  const { buddy, clock, call, hold } = inCall({ failPaste: "no window" });
-  hold(5000);
-  clock.advance(3000); // the transcription takes 3 seconds
-  await buddy.recorded(audio());
-  clock.advance(16_999);
   assert.equal(call.endCalls, 0);
-  clock.advance(1);
-  assert.equal(call.endCalls, 1);
 });
 
 test("接通以前就按住：接通後前台還是聽不到，聽寫完才聽得到", async () => {
@@ -386,7 +373,7 @@ test("大腦做指令時可以聽寫：聽寫貼上，指令繼續，結果照�
   agent.narrate("正在打開水果簡報。");
   assert.equal(view.state, "listening");
   assert.equal(view.bubble, "通話中 0:06｜正在打開水果簡報。");
-  clock.advance(29_000); // longer than the 20 秒 rule
+  clock.advance(29_000);
   buddy.wakeKeyUp();
   await buddy.recorded(audio());
   assert.deepEqual(pasted, ["今天教三角形。"]);
@@ -405,10 +392,6 @@ test("大腦做指令時可以聽寫：聽寫貼上，指令繼續，結果照�
   assert.deepEqual(call.said.slice(1), [{ text: "結果：水果簡報打開了。", delegation: "work-3400" }]);
   assert.equal(pasted.length, 2);
   assert.equal(buddy.history()[0].result, "水果簡報打開了。");
-  clock.advance(19_999);
-  assert.equal(call.endCalls, 0);
-  clock.advance(1);
-  assert.equal(call.endCalls, 1);
 });
 
 // ---- 聽寫時夥伴不說話 ----
@@ -563,21 +546,6 @@ test("聽寫時前台還在說前一句話：那不算念過結果", async () =>
     t.buddy.click();
     assert.equal(t.calls.started[1].setup.opening !== undefined, !heard);
   }
-});
-
-test("放開以後很久才貼上：有話要說時，20 秒重新算", async () => {
-  const t = await atWork();
-  t.buddy.wakeKeyDown();
-  await t.agent.reply("水果簡報打開了。");
-  await t.pass(1000);
-  t.buddy.wakeKeyUp();
-  await t.pass(19_000);
-  await t.buddy.recorded(audio());
-  assert.deepEqual(t.texts(), [RESULT]);
-  await t.pass(19_900);
-  assert.equal(t.call.endCalls, 0);
-  await t.pass(100);
-  assert.equal(t.call.endCalls, 1);
 });
 
 // ---- 按鍵的輔助程式停止 ----
