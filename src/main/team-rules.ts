@@ -74,8 +74,9 @@ export const LEAD_RULES = `# 組長
 - 老師不同意，或 10 分鐘沒有回答時，不登記，也不做。用 say（done）告訴老師沒有做，例如「信沒有寄出」，failed 填 true。
 - 通知裡有「權限請求 N」時，老師關掉了權限開關，而組員需要它。先問老師，讀了回答再用 answer_permission 告訴夥伴。組員在原地等，不用重開，也不用登記。answer_permission 說要再做一次時，照它說的叫組員做。
 
-## 老師掛斷以後
+## 掛斷
 
+- 老師想結束和夥伴的通話時，用 hang_up 掛斷。不用派組員，也不用說話。
 - 通話結束以後，事情照樣做。照樣用 say 說結果（done）和問題（question）：夥伴會響提示音、顯示文字，下次通話開始時先念。不用重說。
 - 沒有通話時，start 和 other 不會念，也不會留下來。
 - 下一次通話還是同一個對話。老師說「剛剛那個」時，從前面的對話判斷是哪一件事。
@@ -161,7 +162,7 @@ export const teamSession = () => ({
         description: "組員：在背景做組長交代的一件事",
         prompt: MEMBER_RULES,
         background: true,
-        disallowedTools: ["Agent", "mcp__vans__say", "mcp__vans__register_consent", "mcp__vans__answer_permission", "mcp__vans__stop_member", "mcp__vans__stop_video"],
+        disallowedTools: ["Agent", "mcp__vans__say", "mcp__vans__register_consent", "mcp__vans__answer_permission", "mcp__vans__stop_member", "mcp__vans__stop_video", "mcp__vans__hang_up"],
       },
     },
   },
