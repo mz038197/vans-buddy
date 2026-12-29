@@ -279,6 +279,22 @@ test("「不要看了」的派工晚一點才來，視訊已經停了：也不�
   }
 });
 
+test("同一句「不要看了」來了兩個派工：兩個都不告訴組長；後面另外說的事照樣給組長", async () => {
+  const lecture = teacherSays(1000, ["我們今天講迴圈"]);
+  for (const before of [[], lecture]) {
+    for (const [first, second] of [[6000, 6500], [6500, 7000], [7000, 8400]]) {
+      const w = await sending([...before, ...noMore(7000), ...delegation(first, "v"), ...delegation(second, "v2")]);
+      await w.to(14_000);
+      assert.deepEqual(w.agent.prompts, [], `${first} ${second}`);
+      assert.deepEqual(w.call.said.map((one) => one.delegation).sort(), ["v", "v2"]);
+    }
+  }
+  const more = await sending([...noMore(7000), ...delegation(6500, "v"), ...teacherSays(7500, ["幫我打開講義"]), ...delegation(8600, "w")]);
+  await more.to(14_000);
+  assert.equal(more.agent.prompts.length, 1);
+  assert.match(more.agent.prompts[0], /老師：幫我打開講義/);
+});
+
 test("視訊開著時，別的派工照樣給組長，最多等大約 2 秒", async () => {
   const lecture = teacherSays(1000, ["我們今天講迴圈"]);
   const asked = await sending([...lecture, ...teacherSays(5000, ["把這個改成紅色"]), ...delegation(6500)]);
