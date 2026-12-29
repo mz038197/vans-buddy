@@ -241,6 +241,62 @@ test("視訊剛停，老師又說一次「不要看了」：也不經過組長�
   assert.equal(menu.agent.prompts.length, 1);
 });
 
+/** 「不要看了」 from 5000 to 6000. `at`: when its words arrive. */
+const noMore = (at: number, text = "不要看了", startMs = 5000, endMs = 6000): TimedEvent[] => [{ at, event: { type: "words", who: "teacher", text, startMs, endMs } }];
+
+test("「不要看了」的字晚到：通知以後不到大約 2 秒時不告訴組長，超過時告訴（ADR 0012）", async () => {
+  // The 派工 comes at 6500.
+  for (const lateMs of [-300, 0, 300, 900, 1300, 1500, 1900]) {
+    const w = await sending([...noMore(6500 + lateMs), ...delegation(6500, "v")]);
+    await w.to(14_000);
+    assert.deepEqual(w.call.videoLog, ["send 螢幕 2", "stop"], `${lateMs}`);
+    assert.deepEqual(w.agent.prompts, [], `${lateMs}`);
+    assert.deepEqual(w.call.said, [{ text: "", delegation: "v" }], `${lateMs}`);
+  }
+  const late = await sending([...noMore(8700), ...delegation(6500, "v")]);
+  await late.to(14_000);
+  assert.deepEqual(late.call.videoLog, ["send 螢幕 2", "stop"]);
+  assert.equal(late.agent.prompts.length, 1);
+  assert.match(late.agent.prompts[0], /老師沒有新的字/);
+});
+
+test("「不要看了」以前只是講課：派工和講課的話都不給組長，字晚到時也一樣", async () => {
+  for (const lateMs of [-300, -50, 0, 300, 700, 900, 1500, 1900]) {
+    const w = await sending([...teacherSays(1000, ["我們今天講迴圈"]), ...noMore(6500 + lateMs), ...delegation(6500, "v")]);
+    await w.to(14_000);
+    assert.deepEqual(w.call.videoLog, ["send 螢幕 2", "stop"], `${lateMs}`);
+    assert.deepEqual(w.agent.prompts, [], `${lateMs}`);
+    assert.deepEqual(w.call.said, [{ text: "", delegation: "v" }], `${lateMs}`);
+  }
+});
+
+test("「不要看了」的派工晚一點才來，視訊已經停了：也不告訴組長", async () => {
+  for (const at of [7500, 8000, 8900]) {
+    const w = await sending([...noMore(6400), ...delegation(at, "v")]);
+    await w.to(14_000);
+    assert.deepEqual(w.agent.prompts, [], `${at}`);
+    assert.deepEqual(w.call.said, [{ text: "", delegation: "v" }], `${at}`);
+  }
+});
+
+test("視訊開著時，別的派工照樣給組長，最多等大約 2 秒", async () => {
+  const lecture = teacherSays(1000, ["我們今天講迴圈"]);
+  const asked = await sending([...lecture, ...teacherSays(5000, ["把這個改成紅色"]), ...delegation(6500)]);
+  await asked.to(8000);
+  assert.equal(asked.agent.prompts.length, 1);
+  assert.match(asked.agent.prompts[0], /我們今天講迴圈[^]*把這個改成紅色/);
+  // The words never come, or the teacher talks on.
+  const talksOn = Array.from({ length: 12 }, (_, i) => noMore(5900 + i * 500, "然後", 5000 + i * 500, 5500 + i * 500)).flat();
+  for (const words of [[], talksOn]) {
+    const w = await sending([...lecture, ...words, ...delegation(6500)]);
+    await w.to(8400);
+    assert.deepEqual(w.agent.prompts, []);
+    await w.to(8800);
+    assert.equal(w.agent.prompts.length, 1);
+    assert.match(w.agent.prompts[0], /我們今天講迴圈/);
+  }
+});
+
 test("用說的不能打開視訊：「看螢幕 2」交給組長，不送影像", async () => {
   const w = await inCall([...teacherSays(1000, ["看螢幕 2"]), ...delegation(2800), ...staysOn(20_000)]);
   await w.to(9000);

@@ -1021,6 +1021,7 @@ export class TeamBuddy implements BuddyCore {
           this.tellNotAgreed();
         },
         awaitsAnswer: (startMs) => this.questions.awaitsAnswer(talk, startMs),
+        maybeStopsVideo: () => talk.video.onOrJustStopped,
       });
       talk.connected = { messages, now, at: connectedAt };
       // The sound tells the teacher that the 前台 hears now.
@@ -1095,7 +1096,7 @@ export class TeamBuddy implements BuddyCore {
     if (!talk.video.onOrJustStopped || !sentence.says(STOP_VIDEO)) return;
     talk.video.stop();
     talk.videoStops.add(sentence.startMs);
-    talk.connected?.messages.leaveOut(sentence);
+    talk.connected?.messages.leaveOut(sentence, () => talk.dispatches.update());
   }
 
   /**

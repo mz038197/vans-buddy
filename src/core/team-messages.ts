@@ -22,6 +22,8 @@ const WINDOW_MS = 120_000;
 const SETTLE_MS = 600;
 /** But a 派工 waits at most this long. */
 const LIMIT_MS = 2000;
+/** The owner of the 派工 decides at the same limit, so a 派工 that can be for 「不要看了」 waits a little longer for that. */
+const DECIDE_MS = 100;
 /** The 前台 answered, and still there is no 派工. */
 const NO_DISPATCH_MS = 2500;
 /** A 派工 comes at most this long after the last word that it is for (VC-329). */
@@ -56,13 +58,14 @@ export class TeamMessages {
    * `onReplaced`: a newer 派工 came before the message of this one, so one message is for both. Or drop() came.
    * `onMaybeEcho`: a 派工 was maybe for a sentence that the echo rule left out, and no message tells of it.
    * `awaitsAnswer`: can words from this time be the answer that the 組長 waits for?
+   * `maybeStopsVideo`: can the teacher say 「不要看了」 about the 視訊 now?
    */
   constructor(
     private readonly clock: Clock,
     private readonly transcript: Transcript,
     private readonly now: () => number,
     private readonly saidAt: readonly number[],
-    private readonly events: { onMessage(message: TeamMessage): void; onReplaced(delegation: string): void; onMaybeEcho(): void; awaitsAnswer(startMs: number): boolean },
+    private readonly events: { onMessage(message: TeamMessage): void; onReplaced(delegation: string): void; onMaybeEcho(): void; awaitsAnswer(startMs: number): boolean; maybeStopsVideo(): boolean },
   ) {}
 
   /** New words are in the 逐字稿. */
@@ -83,9 +86,13 @@ export class TeamMessages {
     this.check();
   }
 
-  /** The 夥伴 did this sentence itself, without a 派工. When one comes for it, take() gets it. */
-  leaveOut(sentence: TeacherSentence): void {
+  /**
+   * The 夥伴 did this sentence itself, without a 派工. When one comes for it, take() gets it. `findDispatch` looks for one that is here
+   * already. It runs before the next message: without this sentence, that 派工 would go out alone or with a lecture.
+   */
+  leaveOut(sentence: TeacherSentence, findDispatch: () => void): void {
     this.leftOut.push(sentence);
+    findDispatch();
     this.check();
   }
 
@@ -227,6 +234,8 @@ export class TeamMessages {
     const dispatch = this.dispatches.at(-1);
     if (dispatch) {
       const limit = dispatch.at + LIMIT_MS;
+      // Its words can still come. If they are 「不要看了」, the lecture before them must not go out.
+      if (this.undecided.has(dispatch.id) && this.events.maybeStopsVideo()) return { reason: "dispatch", at: limit + DECIDE_MS };
       return { reason: "dispatch", at: first ? Math.min(limit, Math.max(dispatch.at, this.wordsAt) + SETTLE_MS) : limit };
     }
     if (!first) return null;
