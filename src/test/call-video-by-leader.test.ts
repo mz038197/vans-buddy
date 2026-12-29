@@ -1,0 +1,137 @@
+// 新版（通話）: the teacher opens or changes the 視訊 in any words (ADR 0011 「視訊」, VC-771). The 前台 gives a 派工, and the 組長 opens it with a tool.
+// Everything is fake: the 通話, the 組長 and the screens. No image goes anywhere.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { frontInstructions } from "../core/front";
+import type { VideoSource } from "../core/ports";
+import { TEXT } from "../core/text";
+import { LEAD_RULES, teamSession } from "../main/team-rules";
+import type { FakeStep } from "./fake-acp-agent";
+import { delegation, teacherSays } from "./fake-call";
+import { atWork, inCall, longWork, ONE_THING, OPEN, start, staysOn } from "./fake-team";
+
+const ONE: VideoSource = { id: "11", name: "螢幕 1", place: "左上角 (0, 0)，1920×1080" };
+const TWO: VideoSource = { id: "22", name: "螢幕 2", place: "左上角 (1920, 0)，2880×1800" };
+const sendVideo = (screen?: number): FakeStep => ({ tool: "mcp__vans__send_video", input: screen === undefined ? {} : { screen } });
+
+/** A connected 通話 on a computer with these screens. */
+async function connected(...screens: VideoSource[]) {
+  const w = await inCall(staysOn(60_000));
+  w.f.screens.splice(0, Infinity, ...screens);
+  await w.to(100);
+  return { ...w, call: w.calls.started[0] };
+}
+
+test("老師用說的要給前台看螢幕時，夥伴不自己打開：原話交給組長，由組長決定", async () => {
+  for (const words of ["看一下我的螢幕 2", "換到另一個螢幕", "同學看螢幕"]) {
+    const w = await inCall([...teacherSays(1000, [words]), ...delegation(3500, "v"), ...staysOn(60_000)]);
+    await w.to(9000);
+    assert.deepEqual(w.calls.started[0].videoLog, [], words);
+    assert.ok(w.agent.prompts[0].includes(`老師：${words}`), words);
+  }
+});
+
+test("組長打開指定的螢幕：影像送出以後才回答，紅框出現，前台知道看得到了；再換到另一個", async () => {
+  const w = await connected(ONE, TWO);
+  let opened = () => {};
+  w.call.opensVideo = () => new Promise((resolve) => (opened = resolve));
+  let answer: string | null = null;
+  void w.buddy.sendVideo(2).then((text) => (answer = text));
+  await w.pass();
+  assert.equal(answer, null);
+  assert.deepEqual(w.f.videoShown, []);
+  opened();
+  await w.pass();
+  assert.equal(answer, TEXT.videoSent("螢幕 2"));
+  assert.deepEqual(w.f.videoShown, ["螢幕 2"]);
+  assert.match(w.call.told[0], /螢幕 2/);
+
+  w.call.opensVideo = async () => {};
+  assert.equal(await w.buddy.sendVideo(1), TEXT.videoSent("螢幕 1"));
+  assert.deepEqual(w.call.videoLog, ["send 螢幕 2", "stop", "send 螢幕 1"]);
+  assert.deepEqual(w.f.videoShown, ["螢幕 2", null, "螢幕 1"]);
+  // The one that it sends already.
+  assert.equal(await w.buddy.sendVideo(1), TEXT.videoSent("螢幕 1"));
+  assert.equal(w.call.videoLog.length, 3);
+});
+
+test("沒說哪一個：只有一個螢幕時直接打開；有兩個時不打開，組長看到每一個螢幕、它的位置和正在傳哪一個", async () => {
+  const one = await connected(ONE);
+  assert.equal(await one.buddy.sendVideo(), TEXT.videoSent("螢幕 1"));
+  assert.deepEqual(one.call.videoLog, ["send 螢幕 1"]);
+
+  const two = await connected(ONE, TWO);
+  const first = await two.buddy.sendVideo();
+  assert.deepEqual(two.call.videoLog, []);
+  for (const part of ["螢幕 1（主要", ONE.place, "螢幕 2", TWO.place, "問老師"]) assert.ok(first.includes(part), part);
+  assert.doesNotMatch(first, /正在傳/);
+  await two.buddy.sendVideo(2);
+  assert.match(await two.buddy.sendVideo(), /螢幕 2（[^）]*\)[^）]*，正在傳）/);
+  assert.deepEqual(two.call.videoLog, ["send 螢幕 2"]);
+});
+
+test("沒有這個號碼的螢幕：不打開，正在傳的照樣傳", async () => {
+  const w = await connected(ONE, TWO);
+  await w.buddy.sendVideo(2);
+  for (const n of [0, 3]) assert.match(await w.buddy.sendVideo(n), /螢幕 1（主要/);
+  assert.deepEqual(w.call.videoLog, ["send 螢幕 2"]);
+});
+
+test("隱私模式開著：不打開，前台和對話框說為什麼；沒有通話時也不打開", async () => {
+  const w = await connected(ONE);
+  w.buddy.settingsChanged({ privacyMode: true });
+  assert.equal(await w.buddy.sendVideo(1), TEXT.videoIsPrivate);
+  assert.deepEqual(w.call.videoLog, []);
+  assert.deepEqual(w.call.said.map(({ text }) => text), [`沒有做成：${TEXT.privateNoVideo}`]);
+  assert.ok(w.f.view.bubble!.endsWith(TEXT.privateNoVideo));
+  w.buddy.settingsChanged({ privacyMode: false });
+  w.buddy.click();
+  assert.equal(await w.buddy.sendVideo(1), TEXT.noCallForVideo);
+  assert.deepEqual(w.call.videoLog, []);
+});
+
+test("螢幕打不開時組長知道原因；打開到一半被停掉時，組長知道沒有打開", async () => {
+  const w = await connected(ONE);
+  w.call.opensVideo = () => Promise.reject(new Error("螢幕打不開"));
+  assert.equal(await w.buddy.sendVideo(1), TEXT.videoFailed("螢幕打不開"));
+  assert.match(w.f.view.bubble!, /螢幕打不開/);
+
+  let opened = () => {};
+  w.call.opensVideo = () => new Promise((resolve) => (opened = resolve));
+  const answer = w.buddy.sendVideo(1);
+  w.buddy.video.stop();
+  opened();
+  assert.equal(await answer, TEXT.videoDropped);
+  assert.deepEqual(w.f.videoShown, []);
+});
+
+test("組長用 send_video 工具打開，關卡讓它過；組員不能用這個工具", async (t) => {
+  const w = await atWork(t, { prompts: [[[start("m1", [sendVideo(2)], [longWork("講義", 50)])]], [[sendVideo()], [sendVideo(2)]]] }, [...ONE_THING, ...teacherSays(8000, ["看一下我的螢幕 2"]), ...delegation(10_500, "v"), ...staysOn(60_000)]);
+  await w.until(() => w.told().includes(TEXT.memberCannotSendVideo));
+  assert.deepEqual(w.calls.started[0].videoLog, []);
+  await w.until(() => w.work.done.includes("講義"));
+  await w.pass(5000);
+  await w.until(() => w.told().includes(TEXT.videoSent("螢幕 2")));
+  assert.deepEqual(w.calls.started[0].videoLog, ["send 螢幕 2"]);
+  assert.ok(teamSession().claudeOptions.agents.member.disallowedTools.includes("mcp__vans__send_video"));
+});
+
+test("說要看螢幕以後馬上說「停」：組長讀停的通知時不能打開", async (t) => {
+  const prompts: FakeStep[][][] = [[[{ tool: "ToolSearch", ms: 600 }]], [[sendVideo(2)], [start("m1", [{ tool: OPEN }])]]];
+  const w = await atWork(t, { prompts }, [...teacherSays(5500, ["看一下我的螢幕 2"]), ...delegation(8000, "v"), ...teacherSays(9500, ["停"]), ...staysOn(60_000)]);
+  await w.pass(2500);
+  await w.until(() => w.ran().includes("ToolSearch"));
+  await w.pass(3000);
+  await w.until(() => w.order().filter((x) => x === "over").length === 2);
+  assert.match(w.prompts()[1], /老師說停/);
+  assert.ok(!w.ran().includes("mcp__vans__send_video"));
+  assert.deepEqual(w.calls.started[0].videoLog, []);
+});
+
+test("說明：老師要給前台看螢幕時前台一定派工，對學生說的不算；組長直接打開，看不出是哪一個才問", () => {
+  const front = frontInstructions("zh-TW");
+  for (const part of ["老師要你看螢幕，或換到另一個螢幕時，不管怎麼說，都一定要派工", "不要說你沒辦法", "老師叫學生看螢幕時，不是要你看"]) assert.ok(front.includes(part), part);
+  assert.ok(!front.includes("選「傳視訊」"));
+  for (const part of ["用 send_video 打開", "不用先問要不要打開", "老師叫學生看螢幕時，不要打開"]) assert.ok(LEAD_RULES.includes(part), part);
+  assert.ok(!LEAD_RULES.includes("你不能打開視訊"));
+});

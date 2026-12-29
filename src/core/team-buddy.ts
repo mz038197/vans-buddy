@@ -41,10 +41,11 @@ const ANSWER_PERMISSION = "mcp__vans__answer_permission";
 const REGISTER_CONSENT = "mcp__vans__register_consent";
 const STOP_MEMBER = "mcp__vans__stop_member";
 const STOP_VIDEO = "mcp__vans__stop_video";
+const SEND_VIDEO = "mcp__vans__send_video";
 const END_CALL = "mcp__vans__hang_up";
 /** The only tools of the 組長: it does not work on the computer itself. */
 const FIND_TOOL = "ToolSearch";
-const LEAD_TOOLS = new Set(["Agent", "SendMessage", FIND_TOOL, "mcp__vans__say", REGISTER_CONSENT, ANSWER_PERMISSION, STOP_MEMBER, STOP_VIDEO, END_CALL]);
+const LEAD_TOOLS = new Set(["Agent", "SendMessage", FIND_TOOL, "mcp__vans__say", REGISTER_CONSENT, ANSWER_PERMISSION, STOP_MEMBER, STOP_VIDEO, SEND_VIDEO, END_CALL]);
 const START_MEMBER = "Agent";
 const CALL_MEMBER = "SendMessage";
 const SAY = "mcp__vans__say";
@@ -566,11 +567,32 @@ export class TeamBuddy implements BuddyCore {
     return TEXT.stoppedByLeader(tellMember(stopped), this.talk?.connected != null, this.placeFree());
   }
 
-  /** The 組長 understood that the teacher does not want the 前台 to see the screen any more. It can only stop the 視訊, never start it. Returns what the 組長 must know. */
+  /** The 組長 understood that the teacher does not want the 前台 to see the screen any more. Returns what the 組長 must know. */
   stopVideo(): string {
     if (this.video.chosen === null) return TEXT.videoIsOff;
     this.video.stop();
     return TEXT.videoStopped;
+  }
+
+  /**
+   * The 組長 understood that the teacher wants the 前台 to see a screen. `screen`: its number in the menu. Without it, only the one screen of the computer opens.
+   * Resolves with what the 組長 must know, after the images go out.
+   */
+  async sendVideo(screen?: number): Promise<string> {
+    const { talk } = this;
+    if (!talk?.connected) return TEXT.noCallForVideo;
+    if (this.look.privacyMode) {
+      // 隱私模式 hides the words of the 組長, so the 夥伴 tells the reason itself.
+      this.sayTo(talk, fixed(forFront.failure(TEXT.privateNoVideo)), undefined, "newer");
+      this.look.show(fixed(TEXT.privateNoVideo), true);
+      return TEXT.videoIsPrivate;
+    }
+    const sources = this.ports.screens.list();
+    const source = screen === undefined && sources.length === 1 ? sources[0] : sources[(screen ?? 0) - 1];
+    if (!source) return TEXT.whichScreen(sources.map(({ id, name, place }, i) => ({ name, place, main: i === 0, sent: talk.video.source?.id === id })));
+    const problem = await talk.video.send(source);
+    if (problem !== null) return TEXT.videoFailed(problem);
+    return talk.video.chosen?.id === source.id ? TEXT.videoSent(source.name) : TEXT.videoDropped;
   }
 
   /** The 組長 understood that the teacher wants to end the 通話. The 組員 go on. Returns what the 組長 must know. */
@@ -1385,7 +1407,7 @@ export class TeamBuddy implements BuddyCore {
       // It goes on after the 組員 is done, and then the 夥伴 cannot stop it.
       if (tool === "Monitor" || ((tool === "Bash" || tool === "PowerShell") && input.run_in_background === true)) return TEXT.memberWorksInFront;
       // The 夥伴 does not hear of a subagent of a 組員, so it could not stop it.
-      return { [START_MEMBER]: TEXT.memberCannotStart, [SAY]: TEXT.memberCannotSpeak, [ANSWER_PERMISSION]: TEXT.memberCannotPermit, [STOP_MEMBER]: TEXT.memberCannotStop, [STOP_VIDEO]: TEXT.memberCannotStopVideo, [END_CALL]: TEXT.memberCannotHangUp }[tool] ?? null;
+      return { [START_MEMBER]: TEXT.memberCannotStart, [SAY]: TEXT.memberCannotSpeak, [ANSWER_PERMISSION]: TEXT.memberCannotPermit, [STOP_MEMBER]: TEXT.memberCannotStop, [STOP_VIDEO]: TEXT.memberCannotStopVideo, [SEND_VIDEO]: TEXT.memberCannotSendVideo, [END_CALL]: TEXT.memberCannotHangUp }[tool] ?? null;
     }
     // Claude Code needs a moment to end a turn that was stopped, also one without a prompt. The end of the notice shows that it is over. stop_video and hang_up may still run: they only end what the 前台 sees, or the 通話.
     if (tool !== STOP_VIDEO && tool !== END_CALL && [...this.prompts].some((prompt) => prompt.stopped || prompt.kind === "allStopped")) return TEXT.leaderStopped;

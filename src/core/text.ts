@@ -115,6 +115,17 @@ export const TEXT = {
   /** The answers to stop_video. */
   videoStopped: "已經停止傳螢幕。前台已經知道現在看不到了，所以不用再說。",
   videoIsOff: "現在沒有在傳螢幕，不用停。",
+  /** The answers to send_video. */
+  videoSent: (name: string) => `前台現在看得到${name}，也已經知道了，所以不用再說。`,
+  videoFailed: (problem: string) => `沒有打開：${problem}對話框已經顯示原因。用 say（done，failed: true）告訴老師。`,
+  videoDropped: "沒有打開：打開到一半，老師停掉了或選了別的螢幕，或通話結束了。不用再打開，也不用說話。",
+  noCallForVideo: "沒有打開：現在沒有接通的通話。不用說話。",
+  videoIsPrivate: "沒有打開：隱私模式開著。夥伴已經告訴老師原因，所以不用再說，也不用再試。",
+  /** For the teacher. */
+  privateNoVideo: "隱私模式開著，所以不能看螢幕。要先關掉隱私模式。",
+  /** No screen has the number, or there are several and the 組長 gave no number. */
+  whichScreen: (screens: { name: string; place: string; main: boolean; sent: boolean }[]) =>
+    `還沒有打開。現在的螢幕：${screens.map(({ name, place, main, sent }) => `${name}（${main ? "主要，" : ""}${place}${sent ? "，正在傳" : ""}）`).join("、")}。從老師的話看得出是哪一個時，用它的號碼再呼叫一次，例如「另一個」是沒有在傳的那一個。看不出來時不要猜，用 say（question）問老師是哪一個。`,
   /** The answers to hang_up. */
   hungUp: "通話已經結束，不用再說。組員照樣做事。",
   noCall: "現在沒有通話，不用掛斷。",
@@ -123,6 +134,7 @@ export const TEXT = {
   memberWorksInFront: "夥伴擋住這一步：組員不能在背景執行指令，請用 Bash 或 PowerShell 在前景跑，等它跑完。",
   memberCannotStop: "夥伴擋住這一步：組員不能停掉組員。有需要時告訴組長。",
   memberCannotStopVideo: "夥伴擋住這一步：組員不能停止傳螢幕。有需要時告訴組長。",
+  memberCannotSendVideo: "夥伴擋住這一步：組員不能打開傳螢幕。有需要時告訴組長。",
   memberCannotHangUp: "夥伴擋住這一步：組員不能結束通話。有需要時告訴組長。",
   leaderStopped: "夥伴擋住這一步：老師說停。這一輪先結束，不要再做。",
   memberStopped: "夥伴擋住這一步：這個組員已經停掉，不能再叫回來。老師要接著做時，用 Agent 開新的組員，告訴它做到哪裡。",

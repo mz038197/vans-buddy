@@ -6,7 +6,6 @@ import { createBuddy } from "../core/buddy-core";
 import type { VideoSource } from "../core/ports";
 import { TEXT } from "../core/text";
 import { LEAD_RULES, MEMBER_RULES, teamSession } from "../main/team-rules";
-import { teamTools } from "../main/teacher-tools";
 import { delegation, makeCallFakes, sound, teacherSays, type TimedEvent } from "./fake-call";
 import type { FakeStep } from "./fake-acp-agent";
 import { atWork, inCall, ONE_THING, OPEN, start, staysOn } from "./fake-team";
@@ -222,7 +221,7 @@ test("組長停止傳螢幕：馬上停，紅框消失，前台知道看不到�
   assert.deepEqual(answers, [TEXT.videoStopped, TEXT.videoIsOff]);
 });
 
-test("組長用 stop_video 工具停止，關卡讓它過；沒有打開的工具，組員也不能用", async (t) => {
+test("組長用 stop_video 工具停止，關卡讓它過；組員不能用", async (t) => {
   const w = await atWork(t, { prompts: [[[start("m1", [STOP_VIDEO])]], [[STOP_VIDEO]]] }, [...ONE_THING, ...teacherSays(8000, ["可以了，先別看我的螢幕"]), ...delegation(10_500, "v"), ...staysOn(60_000)]);
   w.buddy.video.send(TWO);
   await w.until(() => w.told().includes(TEXT.memberCannotStopVideo));
@@ -230,7 +229,6 @@ test("組長用 stop_video 工具停止，關卡讓它過；沒有打開的工�
   await w.pass(8000);
   await w.until(() => w.told().includes(TEXT.videoStopped));
   assert.deepEqual(w.calls.started[0].videoLog, ["send 螢幕 2", "stop"]);
-  assert.deepEqual(teamTools(() => w.buddy).map(({ name }) => name).filter((name) => name.includes("video")), ["stop_video"]);
   assert.ok(teamSession().claudeOptions.agents.member.disallowedTools.includes("mcp__vans__stop_video"));
 });
 
@@ -253,13 +251,6 @@ for (const [when, prompts] of [
     assert.deepEqual(w.ran(), ["ToolSearch", "mcp__vans__stop_video"]);
   });
 }
-
-test("用說的不能打開視訊：「看螢幕 2」交給組長，不送影像", async () => {
-  const w = await inCall([...teacherSays(1000, ["看螢幕 2"]), ...delegation(2800), ...staysOn(20_000)]);
-  await w.to(9000);
-  assert.deepEqual(w.calls.started[0].videoLog, []);
-  assert.equal(w.agent.prompts.length, 1);
-});
 
 // ---- 組長、組員和前台知道什麼 ----
 
@@ -292,7 +283,7 @@ test("老師說完馬上掛斷：最後的話也寫出是哪一個螢幕", async
 test("說明：前台只看得到老師選的螢幕，並說出看到的東西，老師不想給它看時就派工；組長叫組員先看那個螢幕，不確定就問老師；組員動手前先看", () => {
   const front = frontInstructions("zh-TW");
   for (const part of ["夥伴會告訴你什麼時候看得到、什麼時候看不到", "你不能自己打開", "說出你看到的是哪一個東西", "老師不想再給你看螢幕時，一定要派工"]) assert.ok(front.includes(part), part);
-  for (const part of ["你看不到那個螢幕", "動手以前先看那個螢幕", "不確定是哪一個東西時，問老師", "老師不想再給前台看螢幕時，用 stop_video 停止傳螢幕", "你不能打開視訊"]) assert.ok(LEAD_RULES.includes(part), part);
+  for (const part of ["你看不到那個螢幕", "動手以前先看那個螢幕", "不確定是哪一個東西時，問老師", "老師不想再給前台看螢幕時，用 stop_video 停止傳螢幕"]) assert.ok(LEAD_RULES.includes(part), part);
   for (const part of ["desktop_list_displays", "不確定是哪一個東西時，不要做"]) assert.ok(MEMBER_RULES.includes(part), part);
 });
 

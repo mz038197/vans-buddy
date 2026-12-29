@@ -35,6 +35,7 @@ import { fileLog } from "./log";
 import { PageVoice } from "./page-voice";
 import { PictureClick } from "./picture-click";
 import { flashScreen } from "./screen-flash";
+import { videoSources } from "./screens";
 import { launchHelper } from "./helper-process";
 import { PowerPointSlides } from "./slides";
 import { clipboardPaste } from "./paste";
@@ -161,6 +162,7 @@ function start() {
     },
     call: wireCalls({ apiKey: () => apiKeys.get(), clock, log, voice: settings.callVoice }),
     slides,
+    screens: { list: () => videoSources(screen.getAllDisplays(), screen.getPrimaryDisplay().id, (bounds) => screen.dipToScreenRect(null, bounds)) },
   };
   const buddy = createBuddy(newVersion, ports);
   wireWakeKey(ROOT, buddy, settings);
@@ -223,6 +225,7 @@ function start() {
     root: ROOT,
     buddy,
     settings,
+    screens: ports.screens,
     buddyWindow,
     tray,
     picture,

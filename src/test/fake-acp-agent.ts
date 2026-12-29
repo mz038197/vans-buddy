@@ -159,7 +159,7 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
     if (inside && opens && !worker?.stopped) await runBatches(sessionId, inside, id, member, opens);
     await alive(sessionId);
     let failed = how === "fails";
-    const own = /^mcp__vans__(ask_teacher|register_consent|say|answer_permission|stop_member|stop_video|hang_up|long_work)$/.exec(tool)?.[1];
+    const own = /^mcp__vans__(ask_teacher|register_consent|say|answer_permission|stop_member|stop_video|send_video|hang_up|long_work)$/.exec(tool)?.[1];
     if (own && vans.has(sessionId)) {
       const answer = await callVans(sessionId, own, step.tool_input, id).catch(async (err) => (await alive(sessionId), Promise.reject(err)));
       await alive(sessionId);

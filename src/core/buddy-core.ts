@@ -13,7 +13,7 @@ import type { ToolGate } from "./tool-gate";
 /** What the teacher used for a click. buddy.log names it when the click hangs up. */
 export type ClickSource = "picture" | "wake key" | "earphone key";
 
-/** The 視訊, for the menu. Only the menu starts it: nobody can start it with words (ADR 0011). */
+/** The 視訊, for the menu. The 組長 can also start and stop it, when the teacher asks for it (ADR 0011). */
 export interface VideoControl {
   /** A 通話 is connected, and 隱私模式 is off. */
   readonly canSend: boolean;
