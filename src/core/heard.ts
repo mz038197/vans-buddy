@@ -1,8 +1,5 @@
-// 一種聽取 (ADR 0006): what the teacher said after a listening from rest, sorted by fixed rules.
-// Pure functions, no state: the 夥伴核心 gives the words of this listening and the current setting.
-
-/** The default 呼叫詞. 「伙伴」 is how the transcription sometimes writes 「夥伴」. */
-export const DEFAULT_CALL_WORDS: readonly string[] = ["夥伴", "伙伴"];
+// 結尾口令: what the teacher said in a 聽寫, sorted by fixed rules.
+// Pure functions, no state: the 夥伴核心 gives the words of this 聽寫 and the current setting.
 
 /** What the 夥伴 does after the paste of a 聽寫 (結尾口令): press Enter or press Shift+Enter. */
 export type PasteEnd = "enter" | "shift+enter";
@@ -32,45 +29,31 @@ const END_KEYS: Record<EndAction, PasteEnd | "clear"> = { send: "enter", newLine
 /** The default 結尾口令. */
 export const DEFAULT_END_PHRASES: EndPhrases = { send: ["送出"], newLine: ["換行"], clear: ["清掉"] };
 
-/** The words that sort what the teacher said. */
+/** The words that sort what the teacher said. An old settings.json also has 呼叫詞 here; nothing reads them. */
 export interface HeardWords {
-  /** The 呼叫詞: a sentence that starts with one of them is a 指令. Never empty. */
-  callWords: readonly string[];
   /** The 結尾口令: a 聽寫 that ends with one of them after a pause gets its end action. */
   endPhrases: EndPhrases;
 }
 
-export const DEFAULT_HEARD_WORDS: HeardWords = { callWords: DEFAULT_CALL_WORDS, endPhrases: DEFAULT_END_PHRASES };
+export const DEFAULT_HEARD_WORDS: HeardWords = { endPhrases: DEFAULT_END_PHRASES };
 
 /**
  * What the teacher said:
- * - `command`: a 指令. `text` is the sentence without the 呼叫詞 and the punctuation and spaces after it.
- *   A 指令 keeps its 結尾口令: Claude Code gets it as the teacher said it.
  * - `dictation`: 聽寫. `text` is what to paste, as the transcription wrote it, without the 結尾口令 and the
  *   pause before it. A 結尾口令 with no pause before it stays in the text. `end` is the key to press after the paste. `text` is "" when the teacher said only
  *   「送出」 or 「換行」: then the 夥伴 only presses the key.
  * - `discard`: the 聽寫 ended with 「清掉」: paste nothing, press nothing.
- * - `nothing`: no words, or only the 呼叫詞.
+ * - `nothing`: no words.
  */
 export type Heard =
-  | { kind: "command"; text: string }
   | { kind: "dictation"; text: string; end?: PasteEnd }
   | { kind: "discard" }
   | { kind: "nothing" };
 
-/** Spaces, punctuation and symbols at the start of the text. */
-const LEADING = /^[\s\p{P}\p{S}]+/u;
 /** Spaces, punctuation and symbols at the end of the text. */
 const TRAILING = /[\s\p{P}\p{S}]+$/u;
 
-/** Sort the words of one listening from rest. */
-export function sortHeard(text: string, words: HeardWords = DEFAULT_HEARD_WORDS): Heard {
-  const command = withoutCallWord(text, words);
-  if (command !== null) return command ? { kind: "command", text: command } : { kind: "nothing" };
-  return sortDictation(text, words.endPhrases);
-}
-
-/** Sort the words of a 聽寫 that needs no 呼叫詞: the 新版 knows from the press that it is one. */
+/** Sort the words of a 聽寫. */
 export function sortDictation(text: string, phrases: EndPhrases): Heard {
   const dictation = text.trim();
   if (!dictation.replace(TRAILING, "")) return { kind: "nothing" };
@@ -102,19 +85,3 @@ function withEndPhrase(dictation: string, phrases: EndPhrases): Heard {
   // Remove only the pause: a closing quote before it stays in the text.
   return { kind: "dictation", text: body.slice(0, -word.length).replace(PAUSE, ""), end: action };
 }
-
-/**
- * The text after the 呼叫詞 when the text starts with one, without the spaces and punctuation around it;
- * "" when only the 呼叫詞 is there; null when the text does not start with a 呼叫詞.
- * Spaces and punctuation before the 呼叫詞 do not count.
- */
-export function withoutCallWord(text: string, words: HeardWords = DEFAULT_HEARD_WORDS): string | null {
-  const start = text.replace(LEADING, "");
-  const word = longestFirst(words.callWords).find((w) => w && start.startsWith(w));
-  if (word === undefined) return null;
-  const rest = start.slice(word.length).replace(LEADING, "").trimEnd();
-  return rest.replace(TRAILING, "") ? rest : "";
-}
-
-/** A longer word first, so 「夥伴們」 wins over 「夥伴」 when both are set. */
-const longestFirst = (list: readonly string[]) => [...list].sort((a, b) => b.length - a.length);

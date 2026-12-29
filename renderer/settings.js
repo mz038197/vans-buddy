@@ -65,16 +65,12 @@ async function clearKey() {
 $("detect").addEventListener("click", () => setDetecting(!detecting));
 $("useKey").addEventListener("click", useSeenKey);
 $("clearKey").addEventListener("click", clearKey);
-// ---- 新版（通話） ----
-$("newVersion").addEventListener("change", async (e) => {
-  e.target.checked = await window.buddy.setNewVersion(e.target.checked);
-  showLiveUsage();
-});
-/** Only the newest answer counts: the teacher can change the switch or the key before the router answers. */
+// ---- 通話 ----
+/** Only the newest answer counts: the teacher can change the key before the router answers. */
 let usageAsked = 0;
 async function showLiveUsage() {
   const asked = ++usageAsked;
-  $("liveUsage").textContent = $("newVersion").checked ? T.html.loading : "";
+  $("liveUsage").textContent = T.html.loading;
   const text = await window.buddy.getLiveUsage();
   if (asked === usageAsked) $("liveUsage").textContent = text;
 }
@@ -101,16 +97,14 @@ function showPermissions(list) {
     box.append(label);
   }
 }
-// ---- 呼叫詞與結尾口令 ----
+// ---- 結尾口令 ----
 function showHeardWords(words) {
-  $("callWords").value = words.callWords.join(", ");
   $("endSend").value = words.endPhrases.send.join(", ");
   $("endNewLine").value = words.endPhrases.newLine.join(", ");
   $("endClear").value = words.endPhrases.clear.join(", ");
 }
 $("saveHeardWords").addEventListener("click", async () => {
   const r = await window.buddy.setHeardWords({
-    callWords: $("callWords").value,
     send: $("endSend").value,
     newLine: $("endNewLine").value,
     clear: $("endClear").value,
@@ -167,13 +161,12 @@ async function showHistory() {
   }
 }
 
-// ---- 隱私模式、語音回覆、圖案 ----
+// ---- 隱私模式、圖案 ----
 const SLOTS = ["main", "idle", "listening", "processing", "confirming", "error"];
 const fileName = (p) => p.split(/[\\/]/).pop();
 
 function showLook(s) {
   $("privacyMode").checked = s.privacyMode;
-  $("voiceReplies").checked = s.voiceReplies;
   const table = $("pictures");
   table.replaceChildren();
   for (const slot of SLOTS) {
@@ -195,7 +188,6 @@ function showLook(s) {
   }
 }
 $("privacyMode").addEventListener("change", async (e) => showLook(await window.buddy.setOutput({ privacyMode: e.target.checked })));
-$("voiceReplies").addEventListener("change", async (e) => showLook(await window.buddy.setOutput({ voiceReplies: e.target.checked })));
 // The tray menu can change 隱私模式 while this window is open.
 window.buddy.onSettingsChanged((s) => T && showLook(s));
 
@@ -216,10 +208,7 @@ window.buddy.getSettingsText().then((text) => {
   showSource();
   showKey();
   window.buddy.getLanguage().then((language) => ($("language").value = language));
-  window.buddy.getNewVersion().then((on) => {
-    $("newVersion").checked = on;
-    showLiveUsage();
-  });
+  showLiveUsage();
   window.buddy.getCallVoice().then((voice) => ($("callVoice").value = voice));
   window.buddy.getEarphoneKey().then((on) => ($("earphoneKey").checked = on));
   window.buddy.getCursorOverlay().then((on) => ($("cursorOverlay").checked = on));

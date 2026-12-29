@@ -1,7 +1,7 @@
 // 新版（通話）: 待回報 (VC-347). What ends or asks after a 通話 waits for the next one. The test plays the 大腦 with `agent`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createBuddy } from "../core/buddy-core";
+import { TeamBuddy } from "../core/team-buddy";
 import type { CallSetup } from "../core/ports";
 import { type CallPage, LiveCalls } from "../main/live-call";
 import { delegation, type FakeCall, frontSays, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
@@ -17,7 +17,7 @@ const QUESTION = "要刪除舊報告嗎？";
 async function inCall(script: TimedEvent[] = asks(500, "畫一個三角形", "a")) {
   const agent = new FakeLead();
   const f = makeCallFakes({ agent, call: { connectMs: 1700, script } });
-  const buddy = createBuddy(true, f.ports);
+  const buddy = new TeamBuddy(f.ports);
   agent.leads(buddy);
   void buddy.start();
   await flush();
@@ -68,7 +68,6 @@ test("掛斷後指令繼續做；做完只有一聲提示音和文字，15 秒�
   await t.pass(1);
   assert.equal(t.view.bubble, null);
   assert.deepEqual(t.call.said, []);
-  assert.deepEqual(t.spoken, []);
   assert.equal(t.calls.started.length, 1);
   assert.deepEqual(t.log, ["cue:start", "cue:result"]);
   assert.ok(openingOf(await t.callAgain()).includes(DRAWN));
@@ -116,7 +115,6 @@ test("問題和結果的提示音不同", async () => {
   await t.pass(570_100); // no answer in 10 minutes
   await t.agent.reply("沒有刪除。");
   assert.deepEqual(t.cues().slice(2), ["cue:result"]);
-  assert.deepEqual(t.spoken, []);
 });
 
 test("通話因為斷線或當掉結束時，規則一樣", async () => {

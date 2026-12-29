@@ -1,7 +1,7 @@
 // 新版（通話）: 「停」, 「全部停」 and the menu (VC-343). The test plays the 大腦, with `agent` as the 組長.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createBuddy } from "../core/buddy-core";
+import { TeamBuddy } from "../core/team-buddy";
 import { fixedPhrases, HANG_UP, STOP, STOP_ALL } from "../core/fixed-phrases";
 import { buddyMenu } from "../main/menu";
 import { delegation, frontSays, inAnyOrder, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
@@ -12,7 +12,7 @@ import { flush } from "./fakes";
 async function inCall(script: TimedEvent[] = [], { ready = true } = {}) {
   const agent = new FakeLead();
   const f = makeCallFakes({ agent, call: { connectMs: 1700, script } });
-  const buddy = createBuddy(true, f.ports);
+  const buddy = new TeamBuddy(f.ports);
   agent.leads(buddy);
   void buddy.start();
   await flush();
@@ -112,16 +112,12 @@ test("重複的口令照樣是口令；中間有別的話就不是；別種口�
 
 // ---- 選單 ----
 
-test("「全部停止」只在新版的選單；舊版的選單不變", () => {
+test("選單的第一項是「全部停止」", () => {
   const noop = () => {};
-  const actions = { openSettings: noop, setPrivacyMode: noop, newConversation: noop, quit: noop };
-  const labels = (extra: { stopAll?: () => void }) => buddyMenu({ ...actions, ...extra }, false).map((i) => i.label);
-  assert.deepEqual(labels({}), ["設定", "隱私模式", "開新對話", undefined, "結束"]);
   let stopped = 0;
-  const stopAll = () => void stopped++;
-  assert.deepEqual(labels({ stopAll }), ["全部停止", "設定", "隱私模式", "開新對話", undefined, "結束"]);
-  buddyMenu({ ...actions, stopAll }, false)[0].click!({ checked: false });
+  const actions = { stopAll: () => void stopped++, openSettings: noop, setPrivacyMode: noop, newConversation: noop, quit: noop };
+  const items = buddyMenu(actions, false, { sources: [], control: new TeamBuddy(makeCallFakes().ports).video });
+  assert.equal(items[0].label, "全部停止");
+  items[0].click!({ checked: false });
   assert.equal(stopped, 1);
-  const { ports } = makeCallFakes();
-  assert.equal(createBuddy(false, ports).stopAll, undefined);
 });

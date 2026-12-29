@@ -1,7 +1,13 @@
-// 隱私模式 of the 新版 (VC-348): only 完成 or 失敗 leaves the 夥伴, and no words of a 指令 or a result. A question and the fixed messages of the 夥伴 stay.
+// 隱私模式 (VC-348): only 完成 or 失敗 leaves the 夥伴, and no words of a 指令 or a result. A question and the fixed messages of the 夥伴 stay.
 // All words that the 前台 gets to say, and all that the bubble shows, are an Output: whoever makes a text must say what 隱私模式 leaves of it.
 // TeamBuddy chooses at the last moment: a text that waits follows the mode of the moment when it goes out.
 import { TEXT } from "./text";
+
+/** What the teacher chose for what the 夥伴 shows and says. Comes from the settings JSON. */
+export interface OutputOptions {
+  /** 隱私模式: only 完成 or 失敗. */
+  privacyMode: boolean;
+}
 
 /** How a 指令 ended. `text`: the result, or the reason that it failed. `stopped`: the teacher stopped it. `interrupted`: Claude Code ended, so nobody knows how far it was. */
 export interface CommandEnd { ok: boolean; text: string; stopped?: true; interrupted?: true }

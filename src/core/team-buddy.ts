@@ -1,5 +1,5 @@
-// The 夥伴核心 of the 新版 (ADR 0008 to 0012): the teacher talks with the 前台 in a 通話, the 組長 understands the words, and its 組員 do the work.
-// Like the old core, it gets events through its methods and acts only through the injected ports.
+// The 夥伴核心 (ADR 0008 to 0012): the teacher talks with the 前台 in a 通話, the 組長 understands the words, and its 組員 do the work.
+// It gets events through its methods and acts only through the injected ports.
 import type { BuddyCore, ClickSource, VideoControl } from "./buddy-core";
 import { CallDictation } from "./call-dictation";
 import { CallGuard } from "./call-guard";
@@ -15,8 +15,7 @@ import { CommandHistory, type CommandRecord } from "./history";
 import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
 import { DEFAULT_PERMISSION_SWITCHES, permissionRules, type PermissionAsk, type PermissionSwitches } from "./permissions";
 import type { Call, CallBuddyPorts, CallEvent, PageTurn } from "./ports";
-import { around, type CommandEnd, failure, fixed, ofEnd, type Output, secret, shown } from "./privacy";
-import type { OutputOptions } from "./presentation";
+import { around, type CommandEnd, failure, fixed, ofEnd, type Output, type OutputOptions, secret, shown } from "./privacy";
 import { needsRead, readsWindow, ScreenTurn } from "./screen-turn";
 import type { StepInput } from "./step-check";
 import { TeamLook } from "./team-look";

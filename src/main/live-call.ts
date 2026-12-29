@@ -1,4 +1,4 @@
-// The `call` port of the 新版 (ADR 0011): the router starts and ends a 通話, and the 通話頁 carries the sound and the
+// The `call` port (ADR 0011): the router starts and ends a 通話, and the 通話頁 carries the sound and the
 // events between the 夥伴 and OpenAI. One rule is above the others: a 通話 that started must end, because it costs money.
 import { type Call, type CallEvent, type CallPort, CallRefused, type CallSetup, type Clock, type VideoSource } from "../core/ports";
 import type { CallVoice } from "../core/call-voice";

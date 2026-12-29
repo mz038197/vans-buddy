@@ -1,58 +1,16 @@
-// 新版（通話）, the first part (VC-336): the switch, and a 通話 that a click on the 夥伴圖案 starts and ends.
-import { test, type TestContext } from "node:test";
+// 通話, the first part (VC-336): a 通話 that a click on the 夥伴圖案 starts and ends.
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { createBuddy } from "../core/buddy-core";
+import { TeamBuddy } from "../core/team-buddy";
 import type { Speaker } from "../core/ports";
-import { SettingsStore } from "../main/settings";
 import { frontSays, inAnyOrder, makeCallFakes, MESSY, teacherSays, type CallPlan, type TimedEvent } from "./fake-call";
-
-function tempDir(t: TestContext): string {
-  const dir = mkdtempSync(path.join(tmpdir(), "vans-buddy-test-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
-
-// ---- 新版開關 ----
-
-test("新版開關預設關閉；舊設定檔沒有它，或值壞掉時，也是關閉", (t) => {
-  const dir = tempDir(t);
-  assert.equal(new SettingsStore(dir).load().newVersion, false);
-  writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ privacyMode: true }));
-  assert.equal(new SettingsStore(dir).load().newVersion, false);
-  writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ newVersion: "yes" }));
-  assert.equal(new SettingsStore(dir).load().newVersion, false);
-});
-
-test("開關關著：點圖案是舊的聽取，不開始通話", () => {
-  const f = makeCallFakes();
-  createBuddy(false, f.ports).click();
-  assert.equal(f.view.state, "listening");
-  assert.deepEqual(f.log, ["recorder:start", "cue:start"]);
-  assert.equal(f.calls.started.length, 0);
-});
-
-test("改開關以後，開著的夥伴不換核心；重新開啟才換", (t) => {
-  const settings = new SettingsStore(tempDir(t));
-  const f = makeCallFakes();
-  const running = createBuddy(settings.load().newVersion, f.ports);
-  settings.update({ newVersion: true });
-  running.click();
-  assert.equal(f.view.state, "listening");
-  const g = makeCallFakes();
-  createBuddy(settings.load().newVersion, g.ports).click();
-  assert.equal(g.view.state, "connecting");
-  assert.equal(g.calls.started.length, 1);
-});
 
 // ---- 點圖案開始和結束 ----
 
-/** The 新版 at rest, with a 通話 that connects after 1.7 seconds unless the test says otherwise. */
+/** The 夥伴 at rest, with a 通話 that connects after 1.7 seconds unless the test says otherwise. */
 function newBuddy(call: CallPlan = {}) {
   const f = makeCallFakes({ call: { connectMs: 1700, ...call } });
-  return { ...f, buddy: createBuddy(true, f.ports) };
+  return { ...f, buddy: new TeamBuddy(f.ports) };
 }
 const MINUTE = 60_000;
 

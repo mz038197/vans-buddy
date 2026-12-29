@@ -7,35 +7,34 @@ import { cleanLanguage, DEFAULT_LANGUAGE, knownLanguage, type BuddyLanguage } fr
 import { cleanSwitches, DEFAULT_PERMISSION_SWITCHES, type PermissionSwitch, type PermissionSwitches } from "../core/permissions";
 import { DEFAULT_HEARD_WORDS, END_ACTIONS, endPhrasesOf, type EndAction, type EndPhrases, type HeardWords } from "../core/heard";
 
-/** General settings, saved as JSON in the user data folder. Never put a key here. */
+/**
+ * General settings, saved as JSON in the user data folder. Never put a key here.
+ * An old file can also have `newVersion` and `voiceReplies`. Nothing reads them, and they stay in the file (ADR 0012).
+ */
 export interface Settings {
   /** Top-left corner of the 夥伴 window, or null for the default place. */
   position: { x: number; y: number } | null;
   /** Windows virtual-key code of the 喚醒鍵, or null when the teacher has not set one. */
   wakeKey: number | null;
-  /** 耳機鍵: one press of the play key of a Bluetooth earphone acts like a click on the 夥伴圖案; a double press does nothing. Off by default. */
+  /** 耳機鍵: one press of the play key of a Bluetooth earphone acts like a click on the 夥伴圖案; a double press starts a 聽寫. Off by default. */
   earphoneKey: boolean;
   /** Path of the main picture (PNG), or null for the default picture. */
   picture: string | null;
   /** A picture for each state. A state without one uses the main picture. */
   statePictures: StatePictures;
-  /** 隱私模式: the bubble and the normal voice reply say only 完成 or 失敗. */
+  /** 隱私模式: only 完成 or 失敗. */
   privacyMode: boolean;
-  /** Speak the normal replies. A 確認點 is always spoken. */
-  voiceReplies: boolean;
   /** Show the agent-desktop cursor overlay while the 夥伴 operates the screen. */
   cursorOverlay: boolean;
   /** The 捷徑清單. Only the teacher edits it (settings window). No tool changes it. */
   shortcuts: Shortcut[];
   /** The 權限開關. All on by default: no limit. */
   permissions: PermissionSwitches;
-  /** The 呼叫詞 (never empty) and the 結尾口令 (an empty list turns that end action off). */
+  /** The 結尾口令 (an empty list turns that end action off). */
   heardWords: HeardWords;
   /** The 夥伴語言. An old file without it is 繁體中文. */
   language: BuddyLanguage;
-  /** 新版（通話）. Off by default. The 夥伴 reads it only when it starts. */
-  newVersion: boolean;
-  /** 夥伴的聲音 in a 通話. The 舊版 does not use it. */
+  /** 夥伴的聲音 in a 通話. */
   callVoice: CallVoice;
 }
 
@@ -53,13 +52,11 @@ export const DEFAULT_SETTINGS: Settings = {
   picture: null,
   statePictures: {},
   privacyMode: false,
-  voiceReplies: true,
   cursorOverlay: true,
   shortcuts: [],
   permissions: { ...DEFAULT_PERMISSION_SWITCHES },
   heardWords: DEFAULT_HEARD_WORDS,
   language: DEFAULT_LANGUAGE,
-  newVersion: false,
   callVoice: DEFAULT_CALL_VOICE,
 };
 
@@ -101,7 +98,6 @@ export class SettingsStore {
         permissions: cleanSwitches(saved.permissions),
         heardWords: cleanSavedHeardWords(saved.heardWords),
         language: cleanLanguage(saved.language),
-        newVersion: saved.newVersion === true,
         callVoice: knownCallVoice(saved.callVoice) ?? DEFAULT_CALL_VOICE,
       };
     } catch {
@@ -152,23 +148,21 @@ export class SettingsStore {
   }
 
   /**
-   * Save the 呼叫詞 and the 結尾口令 from the settings window. Each field holds words split by commas.
-   * No 呼叫詞, or one word in two 結尾口令 lists, is refused: the old setting stays.
+   * Save the 結尾口令 from the settings window. Each field holds words split by commas.
+   * One word in two 結尾口令 lists is refused: the old setting stays.
    */
   setHeardWords(fields: HeardWordsFields): HeardWordsResult {
-    const callWords = splitWords(fields.callWords);
-    if (callWords.length === 0) return { ok: false, error: TEXT.emptyCallWords };
     const endPhrases = endPhrasesOf((action) => splitWords(fields[action]));
     const twice = wordInTwoLists(endPhrases);
     if (twice) return { ok: false, error: TEXT.endPhraseTwice(twice) };
-    const words = { callWords, endPhrases };
+    const words = { endPhrases };
     this.update({ heardWords: words });
     return { ok: true, words };
   }
 }
 
-/** The 呼叫詞 and the 結尾口令 as the settings window sends them: each field is words split by commas. */
-export type HeardWordsFields = { callWords?: unknown } & Partial<Record<EndAction, unknown>>;
+/** The 結尾口令 as the settings window sends them: each field is words split by commas. */
+export type HeardWordsFields = Partial<Record<EndAction, unknown>>;
 export type HeardWordsResult = { ok: true; words: HeardWords } | { ok: false; error: string };
 
 /** Trimmed words from a comma-separated text (「,」, 「，」 or 「、」) or a list. No empty word, no repeated word. */
@@ -189,16 +183,12 @@ function wordInTwoLists(endPhrases: EndPhrases): string | null {
   return null;
 }
 
-/** The saved 呼叫詞 and 結尾口令. A broken part uses its default. */
+/** The saved 結尾口令. A broken part uses its default. */
 function cleanSavedHeardWords(saved: unknown): HeardWords {
   const raw = (typeof saved === "object" && saved !== null ? saved : {}) as Partial<Record<keyof HeardWords, unknown>>;
-  const callWords = splitWords(raw.callWords);
   const ends = (typeof raw.endPhrases === "object" && raw.endPhrases !== null ? raw.endPhrases : {}) as Partial<Record<keyof EndPhrases, unknown>>;
   const list = (name: EndAction) => (Array.isArray(ends[name]) ? splitWords(ends[name]) : [...DEFAULT_HEARD_WORDS.endPhrases[name]]);
-  return {
-    callWords: callWords.length > 0 ? callWords : [...DEFAULT_HEARD_WORDS.callWords],
-    endPhrases: endPhrasesOf(list),
-  };
+  return { endPhrases: endPhrasesOf(list) };
 }
 
 /** The part of Electron `safeStorage` that the key store uses. */

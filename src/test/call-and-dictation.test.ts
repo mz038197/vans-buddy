@@ -1,7 +1,6 @@
 // 新版（通話）: the 喚醒鍵 and the 耳機鍵 tell a 通話 from a 聽寫 (VC-341, ADR 0009).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createBuddy } from "../core/buddy-core";
 import { TeamBuddy } from "../core/team-buddy";
 import { delegation, frontSays, makeCallFakes, MESSY, teacherSays, type TimedEvent } from "./fake-call";
 import { FakeLead } from "./fake-lead";
@@ -89,7 +88,6 @@ test("按住說話是聽寫：按下就開始錄音，所以不漏掉開頭；�
   await buddy.recorded(audio());
   assert.equal(view.state, "idle");
   assert.deepEqual(pasted, ["夥伴，打開 LINE"]);
-  assert.equal(transcribeCalls[0].fromRest, true);
   assert.doesNotMatch(transcribeCalls[0].prompt, /夥伴/);
   assert.deepEqual([calls.started.length, agent.prompts.length, buddy.history().length], [0, 0, 0]);
 });
@@ -197,11 +195,6 @@ test("點夥伴圖案是通話，不錄音", () => {
   assert.deepEqual(log, []);
 });
 
-test("舊版沒有按兩下的動作", () => {
-  assert.equal(createBuddy(false, makeCallFakes().ports).dictate, undefined);
-  assert.equal(typeof createBuddy(true, makeCallFakes().ports).dictate, "function");
-});
-
 // ---- 結果、翻譯和結尾口令 ----
 
 test("結尾口令：送出、換行、清掉；改過的說法從下一次聽寫開始用", async () => {
@@ -219,7 +212,7 @@ test("結尾口令：送出、換行、清掉；改過的說法從下一次聽�
     assert.equal(view.state, "idle", said);
   }
   const { buddy, hold, pasted, pasteEnds } = atRest({ transcript: "今天交作業，發射" });
-  buddy.heardWordsChanged({ callWords: ["夥伴"], endPhrases: { send: ["發射"], newLine: [], clear: [] } });
+  buddy.heardWordsChanged({ endPhrases: { send: ["發射"], newLine: [], clear: [] } });
   hold(1000);
   await buddy.recorded(audio());
   assert.deepEqual([pasted, pasteEnds], [["今天交作業"], ["enter"]]);
@@ -237,8 +230,8 @@ test("不是夥伴語言時先翻譯；聽寫中改語言，從下一次開始",
   assert.deepEqual(pasted, ["Today we learn triangles."]);
 });
 
-test("翻譯失敗：貼上原文，用對話框說明，不用電腦語音；通話中說明完就回到通話時間", async () => {
-  const { buddy, clock, view, hold, pasted, spoken } = inCall({ failTranslate: "timeout" });
+test("翻譯失敗：貼上原文，用對話框說明；通話中說明完就回到通話時間", async () => {
+  const { buddy, clock, view, hold, pasted } = inCall({ failTranslate: "timeout" });
   buddy.languageChanged("en");
   hold(1000);
   await buddy.recorded(audio());
@@ -247,7 +240,6 @@ test("翻譯失敗：貼上原文，用對話框說明，不用電腦語音；�
   assert.equal(view.bubble, "翻譯失敗，已貼上原文");
   clock.advance(5000);
   assert.equal(view.bubble, "通話中 0:06");
-  assert.deepEqual(spoken, []);
 });
 
 // ---- 通話中的聽寫 ----

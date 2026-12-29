@@ -21,7 +21,7 @@ export interface CallDictationHooks {
 }
 
 /**
- * The 聽寫 of the 新版 (ADR 0009). It knows no 通話, because both can go on at the same time.
+ * The 聽寫 (ADR 0009). It knows no 通話, because both can go on at the same time.
  * The recording starts with the press, so 按住說話 does not lose the first words. A tap discards it.
  */
 export class CallDictation {
@@ -108,8 +108,7 @@ export class CallDictation {
   }
 
   private async finish(take: Take, recording: Recording) {
-    // No 呼叫詞: the press already told that this is a 聽寫.
-    const end = await dictate(this.ports, take.listening, recording, [], (text) => sortDictation(text, this.endPhrases));
+    const end = await dictate(this.ports, take.listening, recording, (text) => sortDictation(text, this.endPhrases));
     this.unfinished.delete(take);
     if (end.kind === "failed") {
       this.ports.log?.(`listening failed: ${end.why}`);

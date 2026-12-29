@@ -9,7 +9,7 @@ export interface CommandRecord {
   startedAt: number;
   /** The steps and the 旁白 of the 指令, in the order they came. */
   entries: CommandEntry[];
-  /** What the teacher added to it (補充). Only in the 新版, and missing when there is none. */
+  /** What the teacher added to it (補充). Missing when there is none. */
   additions?: { text: string; at: number }[];
   finishedAt?: number;
   result?: string;

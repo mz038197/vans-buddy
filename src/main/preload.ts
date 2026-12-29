@@ -17,8 +17,6 @@ contextBridge.exposeInMainWorld("buddy", {
   onPreview: (fn: Listener<string>) => on("buddy:preview", fn),
   onCue: (fn: Listener<string>) => on("buddy:cue", fn),
   onRecord: (fn: Listener<boolean>) => on("buddy:record", fn),
-  onSpeak: (fn: Listener<{ id: number; text: string; lang: string; voices: string[] }>) => on("buddy:speak", fn),
-  onSpeechStop: (fn: Listener<void>) => on("buddy:speech-stop", fn),
   onLook: (fn: Listener<unknown>) => on("buddy:look", fn),
   // 夥伴 page -> main
   click: () => ipcRenderer.send("buddy:click"),
@@ -31,7 +29,6 @@ contextBridge.exposeInMainWorld("buddy", {
   dragMove: (x: number, y: number) => ipcRenderer.send("buddy:drag-move", x, y),
   dragEnd: () => ipcRenderer.send("buddy:drag-end"),
   menu: () => ipcRenderer.send("buddy:menu"),
-  spoken: (id: number) => ipcRenderer.send("buddy:spoken", id),
   // settings page
   getSettingsText: (): Promise<SettingsText> => ipcRenderer.invoke("text:settings"),
   getKeySource: (): Promise<string> => ipcRenderer.invoke("settings:key-source"),
@@ -43,11 +40,9 @@ contextBridge.exposeInMainWorld("buddy", {
   setWakeKey: (vk: number | null): Promise<number | null> => ipcRenderer.invoke("settings:set-wake-key", vk),
   getEarphoneKey: (): Promise<boolean> => ipcRenderer.invoke("settings:earphone-key"),
   setEarphoneKey: (on: boolean): Promise<boolean> => ipcRenderer.invoke("settings:set-earphone-key", on),
-  getNewVersion: (): Promise<boolean> => ipcRenderer.invoke("settings:new-version"),
-  setNewVersion: (on: boolean): Promise<boolean> => ipcRenderer.invoke("settings:set-new-version", on),
   getCallVoice: (): Promise<CallVoice> => ipcRenderer.invoke("settings:call-voice"),
   setCallVoice: (voice: CallVoice): Promise<CallVoice> => ipcRenderer.invoke("settings:set-call-voice", voice),
-  /** The line about the 通話 of this month, or "" when the 新版 is off. */
+  /** The line about the 通話 of this month. */
   getLiveUsage: (): Promise<string> => ipcRenderer.invoke("settings:live-usage"),
   getCursorOverlay: (): Promise<boolean> => ipcRenderer.invoke("settings:cursor-overlay"),
   setCursorOverlay: (on: boolean): Promise<boolean> => ipcRenderer.invoke("settings:set-cursor-overlay", on),
@@ -57,7 +52,7 @@ contextBridge.exposeInMainWorld("buddy", {
   getLook: (): Promise<unknown> => ipcRenderer.invoke("settings:look"),
   pickPicture: (slot: string): Promise<unknown> => ipcRenderer.invoke("settings:pick-picture", slot),
   clearPicture: (slot: string): Promise<unknown> => ipcRenderer.invoke("settings:clear-picture", slot),
-  setOutput: (patch: { privacyMode?: boolean; voiceReplies?: boolean }): Promise<unknown> => ipcRenderer.invoke("settings:set-output", patch),
+  setOutput: (patch: { privacyMode?: boolean }): Promise<unknown> => ipcRenderer.invoke("settings:set-output", patch),
   getPermissions: (): Promise<{ name: string; label: string; on: boolean }[]> => ipcRenderer.invoke("settings:permissions"),
   setPermission: (name: string, on: boolean): Promise<{ name: string; label: string; on: boolean }[]> =>
     ipcRenderer.invoke("settings:set-permission", name, on),

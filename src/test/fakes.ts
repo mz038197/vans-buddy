@@ -1,7 +1,6 @@
-import type { AgentProgress, BuddyPorts, BuddyState, Clock, MicrophoneEvents, OpenWindow, Sentence, TranscribeRequest } from "../core/ports";
+import type { AgentProgress, BuddyPorts, BuddyState, Clock, MicrophoneEvents, OpenWindow, TranscribeRequest } from "../core/ports";
 import type { PasteEnd } from "../core/heard";
 import type { BuddyLanguage } from "../core/language";
-import { classifyAnswer, type Verdict } from "../core/teacher-question";
 
 /** A clock that only moves when the test calls advance(). */
 export class FakeClock implements Clock {
@@ -33,14 +32,13 @@ export class FakeClock implements Clock {
  * By default the microphone opens at once: recorder.start() calls ready() before it returns.
  * With `slowMicrophone`, the test calls f.microphone.ready() or f.microphone.failed() itself.
  */
-export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; failTranscribe?: string; agent?: FakeAgent; slowMicrophone?: boolean; failPaste?: string; translation?: string; failTranslate?: string; verdict?: Verdict; failJudge?: string; judgeGate?: Promise<void> } = {}) {
+export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; failTranscribe?: string; agent?: FakeAgent; slowMicrophone?: boolean; failPaste?: string; translation?: string; failTranslate?: string } = {}) {
   const clock = new FakeClock();
   const log: string[] = [];
   const view = { state: "idle" as BuddyState, bubble: null as string | null };
   const transcribeCalls: TranscribeRequest[] = [];
   // Default agent: an echo that replies at once, so tests about listening and transcription stay simple.
   const agent = opts.agent ?? new FakeAgent((text) => text);
-  const speech = new FakeSpeech();
   const permissionRules: string[][] = [];
   const microphone: MicrophoneEvents = { ready: () => current?.ready(), failed: () => current?.failed() };
   let current: MicrophoneEvents | null = null;
@@ -52,18 +50,7 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
   const logLines: string[] = [];
   /** Each text that the 夥伴 sent for translation, with the 夥伴語言 to translate it into. */
   const translateCalls: { text: string; language: BuddyLanguage }[] = [];
-  /** Each answer that the 夥伴 gave the model to judge, with its question. */
-  const judgeCalls: { question: string; answer: string }[] = [];
   const ports: BuddyPorts = {
-    // Without `verdict`, the fake model reads the answer as the word list does, so older tests keep their meaning.
-    answerJudge: {
-      judge: async (question, answer) => {
-        judgeCalls.push({ question, answer });
-        await opts.judgeGate; // a test holds the model here
-        if (opts.failJudge) throw new Error(opts.failJudge);
-        return opts.verdict ?? classifyAnswer(answer);
-      },
-    },
     paste: {
       paste: async (text, end) => {
         if (opts.failPaste) throw new Error(opts.failPaste);
@@ -98,7 +85,6 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
     },
     windows: { list: async () => opts.windows ?? [] },
     agent,
-    speech,
     view: {
       setState: (s) => { view.state = s; },
       showBubble: (text) => { view.bubble = text; },
@@ -108,46 +94,7 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
   };
   /** What the teacher says in the next listening. */
   const say = (text: string) => void (opts.transcript = text);
-  return { ports, clock, log, view, transcribeCalls, agent, get spoken() { return speech.spoken; }, speech, permissionRules, microphone, pasted, pasteEnds, logLines, translateCalls, judgeCalls, say };
-}
-
-/**
- * The page voice. One sentence sounds at a time. `now` is what the teacher hears now.
- * `log` keeps "speak:<text>" and "stop" in order. end() lets the current sentence end by itself.
- * `said` keeps each sentence with its language; `spoken` is only their text.
- */
-export class FakeSpeech {
-  said: Sentence[] = [];
-  log: string[] = [];
-  now: string | null = null;
-  private ended: (() => void) | null = null;
-
-  speak(sentence: Sentence): Promise<void> {
-    const { text } = sentence;
-    this.silence();
-    this.said.push(sentence);
-    this.log.push(`speak:${text}`);
-    this.now = text;
-    return new Promise((resolve) => (this.ended = resolve));
-  }
-  get spoken(): string[] {
-    return this.said.map((s) => s.text);
-  }
-  stop(): void {
-    this.log.push("stop");
-    this.silence();
-  }
-  /** The current sentence ends by itself. */
-  end(): void {
-    this.silence();
-  }
-
-  private silence() {
-    this.now = null;
-    const ended = this.ended;
-    this.ended = null;
-    ended?.();
-  }
+  return { ports, clock, log, view, transcribeCalls, agent, permissionRules, microphone, pasted, pasteEnds, logLines, translateCalls, say };
 }
 
 /**

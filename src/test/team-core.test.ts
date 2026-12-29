@@ -1,29 +1,22 @@
-// The 新版 runs on the core with a 組長 and its 組員 (VC-658): which core starts, how Claude Code starts, the 權限開關, and the counts in buddy.log.
+// The core with a 組長 and its 組員 (VC-658): how Claude Code starts, the 權限開關, and the counts in buddy.log.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Buddy } from "../core/buddy";
-import { createBuddy } from "../core/buddy-core";
 import type { AgentProgress } from "../core/ports";
 import { TeamBuddy } from "../core/team-buddy";
 import { loggedAgent } from "../main/logged-agent";
 import { LEAD_RULES, MEMBER_RULES } from "../main/team-rules";
 import { teamAgentOptions } from "../main/team-session";
-import { BUDDY_RULES, TEAM_WORKSPACE_RULES } from "../main/workspace";
+import { TEAM_WORKSPACE_RULES } from "../main/workspace";
 import { delegation, frontSays, makeCallFakes, teacherSays } from "./fake-call";
 import { inCall, ONE_THING } from "./fake-team";
 import { FakeAgent, flush } from "./fakes";
-
-test("新版開著是組長和組員的核心，關著是舊版", () => {
-  assert.ok(createBuddy(true, makeCallFakes().ports) instanceof TeamBuddy);
-  assert.ok(createBuddy(false, makeCallFakes().ports) instanceof Buddy);
-});
 
 // ---- 啟動 ----
 
 test("Claude Code 不能啟動：顯示原因，start() 不會丟出錯誤", async () => {
   const agent = new FakeAgent();
   const f = makeCallFakes({ agent });
-  const started = createBuddy(true, f.ports).start();
+  const started = new TeamBuddy(f.ports).start();
   await flush();
   assert.equal(f.view.state, "starting");
   await agent.failStart("Claude 還沒登入。");
@@ -37,10 +30,21 @@ test("先準備 agent-desktop 再啟動 Claude Code；agent-desktop 不能用時
   f.ports.desktop = { prepare: async () => (order.push("desktop"), Promise.reject(new Error("找不到檔案"))) };
   const start = f.ports.agent.start.bind(f.ports.agent);
   f.ports.agent.start = () => (order.push("agent"), start());
-  await createBuddy(true, f.ports).start();
+  await new TeamBuddy(f.ports).start();
   assert.deepEqual(order, ["desktop", "agent"]);
   assert.equal(f.view.state, "error");
   assert.match(f.view.bubble!, /找不到檔案/);
+});
+
+test("agent-desktop 和 Claude Code 都不能啟動：顯示 Claude Code 的原因", async () => {
+  const agent = new FakeAgent();
+  const f = makeCallFakes({ agent });
+  f.ports.desktop = { prepare: () => Promise.reject(new Error("找不到檔案")) };
+  const started = new TeamBuddy(f.ports).start();
+  await flush();
+  await agent.failStart("Claude 還沒登入。");
+  await started;
+  assert.deepEqual({ ...f.view }, { state: "error", bubble: "Claude Code 連線失敗：Claude 還沒登入。" });
 });
 
 // ---- 權限開關 ----
@@ -110,7 +114,7 @@ test("記次數：沒有新字的派工、沒有送出的講課：都不算", as
 
 // ---- 給 Claude Code 的設定 ----
 
-test("新版的規則檔沒有任何一方的規則：組長和組員都會讀它，各自的規則在 session 裡", () => {
+test("規則檔沒有任何一方的規則：組長和組員都會讀它，各自的規則在 session 裡", () => {
   assert.match(TEAM_WORKSPACE_RULES, /組長.*組員.*照那份規則做/s);
   assert.doesNotMatch(TEAM_WORKSPACE_RULES, /mcp__|ask_teacher|旁白/);
   const noGate = { claudeOptions: () => ({ disallowedTools: ["x"] }) } as unknown as Parameters<typeof teamAgentOptions>[1];
@@ -118,7 +122,6 @@ test("新版的規則檔沒有任何一方的規則：組長和組員都會讀�
   assert.ok(options.instructions.includes(LEAD_RULES));
   assert.ok(JSON.stringify(options.claudeOptions()).includes(JSON.stringify(MEMBER_RULES).slice(1, -1)));
   assert.deepEqual(options.claudeOptions().disallowedTools, ["x"]);
-  assert.match(BUDDY_RULES, /由你判斷老師同不同意/); // the old version
 });
 
 test("buddy.log 記組員的步驟名稱；停掉組員時記一行，沒有它的編號", () => {
@@ -128,7 +131,7 @@ test("buddy.log 記組員的步驟名稱；停掉組員時記一行，沒有它�
   teamAgentOptions(() => buddy, {} as Parameters<typeof teamAgentOptions>[1], (line) => void lines.push(line)).onMemberStep("m1", "open_file");
   const stopped: string[] = [];
   const agent = { prompt: async (_: string, _p: AgentProgress) => "", start: async () => {}, cancel: () => {}, newConversation: async () => {}, stopMember: (member: string) => void stopped.push(member) };
-  loggedAgent((line) => void lines.push(line), agent, true).stopMember("m1");
+  loggedAgent((line) => void lines.push(line), agent).stopMember("m1");
   assert.deepEqual([steps, stopped], [["m1 open_file"], ["m1"]]);
   assert.deepEqual(lines, ["step open_file", "agent.stopMember"]);
 });

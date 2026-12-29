@@ -1,7 +1,7 @@
 // 新版（通話）: a 通話 that nobody uses, or that broke, ends by itself and says why (VC-339). In a 假通話 with the fake clock.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createBuddy } from "../core/buddy-core";
+import { TeamBuddy } from "../core/team-buddy";
 import type { Clock } from "../core/ports";
 import { type CallPage, LiveCalls, type PageEvent } from "../main/live-call";
 import { monthlyUsageText } from "../main/live-usage";
@@ -27,7 +27,7 @@ async function inCall({ expiresAfterMs }: { expiresAfterMs?: number } = {}) {
   const sleep = (ms: number) => void (asleepMs += ms);
   const now = () => f.clock.now() + asleepMs;
   const clock: Clock = { now, setTimeout: (fn, ms) => f.clock.setTimeout(fn, ms), clearTimeout: (timer) => f.clock.clearTimeout(timer) };
-  const buddy = createBuddy(true, { ...f.ports, clock });
+  const buddy = new TeamBuddy({ ...f.ports, clock });
   const pass = stepper(f.clock);
   buddy.click();
   await pass(1700);
@@ -150,7 +150,7 @@ async function throughRouter() {
     close: () => void did.push("close"),
   };
   const calls = new LiveCalls({ baseUrl: "https://router.test", apiKey: () => "k", fetch, clock: f.clock, log: () => {}, newPage: () => page, voice: () => "bailin" });
-  const buddy = createBuddy(true, { ...f.ports, call: calls });
+  const buddy = new TeamBuddy({ ...f.ports, call: calls });
   const pass = stepper(f.clock);
   buddy.click();
   await flush();
@@ -361,7 +361,7 @@ test("聽寫中睡眠又醒來：聽寫還沒結束時，前台照樣聽不到",
 
 test("正在接通時睡眠：醒來就停止；沒有通話時，睡眠不影響夥伴", async () => {
   const f = makeCallFakes({ call: { connectMs: null } });
-  const buddy = createBuddy(true, f.ports);
+  const buddy = new TeamBuddy(f.ports);
   buddy.computerSleeps?.();
   buddy.computerWoke?.();
   assert.equal(f.view.bubble, null);

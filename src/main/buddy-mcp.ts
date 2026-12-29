@@ -1,5 +1,5 @@
 // The 夥伴 MCP: an MCP server that the 夥伴 gives to Claude Code.
-// It runs in the 夥伴 process (Streamable HTTP on 127.0.0.1), so a tool can reach the 夥伴核心 and wait (ask_teacher, #7).
+// It runs in the 夥伴 process (Streamable HTTP on 127.0.0.1), so a tool can reach the 夥伴核心 and wait.
 // To add a tool: write it with defineTool() and put it in the list given to startBuddyMcp(). See desk-tools.ts.
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -92,7 +92,7 @@ export async function startBuddyMcp(tools: readonly BuddyTool[], stopSignal?: St
       if (!res.headersSent) res.writeHead(500).end();
     }
   });
-  httpServer.requestTimeout = 0; // ask_teacher (#7) can wait longer than the Node default.
+  httpServer.requestTimeout = 0; // A step can wait for the 畫面 longer than the Node default.
   await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(httpServer.address() as AddressInfo).port}/mcp`;
   return {

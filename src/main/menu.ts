@@ -6,8 +6,8 @@ import type { VideoSource } from "../core/ports";
 import { TEXT } from "../core/text";
 
 export interface MenuActions {
-  /** 「全部停止」. Without it, as in the old version, the menu does not show it. */
-  stopAll?(): void;
+  /** 「全部停止」. */
+  stopAll(): void;
   openSettings(): void;
   setPrivacyMode(on: boolean): void;
   newConversation(): void;
@@ -24,7 +24,7 @@ export interface MenuItem {
   click?: (item: { checked: boolean }) => void;
 }
 
-/** The 視訊 of the 新版, at the moment when the menu opens. `sources`: the first one is the main screen. */
+/** The 視訊, at the moment when the menu opens. `sources`: the first one is the main screen. */
 export interface VideoMenu { sources: VideoSource[]; control: VideoControl }
 
 export function sourceItems(sources: VideoSource[], chosen: string | null, select: (source: VideoSource) => void): MenuItem[] {
@@ -50,12 +50,11 @@ function videoItem({ sources, control }: VideoMenu): MenuItem {
   };
 }
 
-export function buddyMenu(actions: MenuActions, privacyMode: boolean, video?: VideoMenu): MenuItem[] {
+export function buddyMenu(actions: MenuActions, privacyMode: boolean, video: VideoMenu): MenuItem[] {
   const t = TEXT.menu;
-  const { stopAll } = actions;
   return [
-    ...(stopAll ? [{ label: t.stopAll, click: () => stopAll() }] : []),
-    ...(video ? [videoItem(video)] : []),
+    { label: t.stopAll, click: () => actions.stopAll() },
+    videoItem(video),
     { label: t.settings, click: () => actions.openSettings() },
     { label: t.privacyMode, type: "checkbox", checked: privacyMode, click: (item) => actions.setPrivacyMode(item.checked) },
     { label: t.newConversation, click: () => actions.newConversation() },

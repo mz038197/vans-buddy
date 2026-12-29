@@ -166,8 +166,8 @@ window.buddy.onRecord((on) => (on ? startRecording() : stopRecording()));
 
 // ---- 說完自動結束 ----
 // While it records, the page measures the microphone level. After the teacher spoke and then stayed
-// quiet for SPEECH_END_SILENCE_MS, it tells main once. Main (Buddy.speechEnded) decides: it ends only
-// a listening that a click started, not 按住說話. With no speech at all, nothing is sent (15 s limit).
+// quiet for SPEECH_END_SILENCE_MS, it tells main once. Main (TeamBuddy.speechEnded) decides: it ends only
+// a 聽寫 that a double press of the 耳機鍵 started, not 按住說話. With no speech at all, nothing is sent (15 s limit).
 const SPEECH_END_SILENCE_MS = 1200;
 // RMS of the samples (range 0..1) above this counts as speech. With noiseSuppression on, a quiet room
 // is about 0.005 and normal speech near the microphone is 0.03 or more.
@@ -248,34 +248,3 @@ img.addEventListener("contextmenu", (e) => {
   e.preventDefault();
   window.buddy.menu();
 });
-
-// ---- computer voice (each sentence in its own language, src/main/page-voice.ts) ----
-// One sentence at a time. The voice queue (src/core/voice.ts) in the main process decides what to speak and when.
-// The page tells the main process when a sentence ends by itself. A stopped sentence needs no report.
-let speaking = null;
-function speak({ id, text, lang, voices }) {
-  stopSpeech();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = lang;
-  // The first wanted voice that the computer has ("en-*" is any English voice); else the system default voice.
-  const all = speechSynthesis.getVoices();
-  const matches = (v, want) => (want.endsWith("*") ? v.lang.startsWith(want.slice(0, -1)) : v.lang === want);
-  const voice = voices.map((want) => all.find((v) => matches(v, want))).find(Boolean);
-  if (voice) u.voice = voice;
-  const done = () => {
-    if (speaking !== u) return; // stopped or replaced: main already knows
-    speaking = null;
-    window.buddy.spoken(id);
-  };
-  u.onend = done;
-  u.onerror = done;
-  speaking = u;
-  speechSynthesis.speak(u);
-}
-function stopSpeech() {
-  speaking = null;
-  speechSynthesis.cancel();
-}
-speechSynthesis.getVoices(); // Load the voice list early.
-window.buddy.onSpeak(speak);
-window.buddy.onSpeechStop(stopSpeech);

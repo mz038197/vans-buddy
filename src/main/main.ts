@@ -1,9 +1,8 @@
 // Electron shell: wires the 夥伴核心 (src/core) to the real windows, tray, microphone and router.
-// No behaviour lives here. Behaviour belongs in src/core/buddy.ts, and for the 新版 in src/core/team-buddy.ts.
+// No behaviour lives here. Behaviour belongs in src/core/team-buddy.ts.
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, powerMonitor, safeStorage, screen, Tray } from "electron";
 import { homedir } from "node:os";
 import path from "node:path";
-import { createBuddy } from "../core/buddy-core";
 import { TeamBuddy } from "../core/team-buddy";
 import { TEXT } from "../core/text";
 import type { CallBuddyPorts, Clock, MicrophoneEvents } from "../core/ports";
@@ -22,17 +21,15 @@ import { wireLook } from "./look-ipc";
 import { askRulesFile, wirePermissions } from "./permission-ipc";
 import { wireHeardWords } from "./heard-words-ipc";
 import { wireLanguage } from "./language-ipc";
-import { CHROME_OPTIONS, permissionAsk } from "./permission-settings";
+import { CHROME_OPTIONS } from "./permission-settings";
 import { ApiKeyStore, SettingsStore } from "./settings";
-import { askTeacherTool, teamTools } from "./teacher-tools";
+import { teamTools } from "./teacher-tools";
 import { teamAgentOptions } from "./team-session";
-import { loggedTranscriber, RouterTranscriber } from "./transcriber";
+import { RouterTranscriber } from "./transcriber";
 import { RouterTranslator } from "./translator";
-import { RouterAnswerJudge } from "./answer-judge";
 import { ToolGateHook } from "./tool-gate-hook";
 import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog } from "./log";
-import { PageVoice } from "./page-voice";
 import { PictureClick } from "./picture-click";
 import { flashScreen } from "./screen-flash";
 import { videoSources } from "./screens";
@@ -41,7 +38,6 @@ import { PowerPointSlides } from "./slides";
 import { clipboardPaste } from "./paste";
 import { listOpenWindows } from "./windows";
 import { buddyFolderPaths, ensureBuddyFolder } from "./buddy-folder";
-import { ensureWorkspace, TEAM_WORKSPACE_RULES } from "./workspace";
 
 const ROOT = path.join(__dirname, "..", "..");
 const ICON = path.join(ROOT, "assets", "fadou-superhero.png");
@@ -65,12 +61,8 @@ else app.whenReady().then(start);
 
 function start() {
   let copyError: Error | undefined;
-  // 新版（通話）: read one time here, so a change in the settings window applies when the 夥伴 starts again.
-  let newVersion: boolean;
   try {
     copyError = ensureBuddyFolder(folder, oldUserData);
-    newVersion = new SettingsStore(folder.root).load().newVersion; // ensureBuddyFolder can bring the old settings.json
-    if (newVersion) ensureWorkspace(folder.workspace, TEAM_WORKSPACE_RULES);
   } catch (err) {
     dialog.showErrorBox(TEXT.startFailed, TEXT.cannotCreateFolder(folder.root, (err as Error).message));
     app.quit();
@@ -82,7 +74,6 @@ function start() {
 
   buddyWindow = createBuddyWindow(settings);
   const send = (channel: string, value?: unknown) => buddyWindow?.webContents.send(channel, value);
-  const voice = new PageVoice(send);
 
   const clock: Clock = {
     now: () => Date.now(),
@@ -90,44 +81,38 @@ function start() {
     clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
   };
   const desktop = wireAgentDesktop(settings, folder.agentDesktop);
-  /** Only for the 新版. */
-  const team = (): TeamBuddy => {
-    if (buddy instanceof TeamBuddy) return buddy;
-    throw new Error("the old core has no 組長");
-  };
   // The 夥伴 MCP runs in this process. Claude Code gets it at every session/new.
   let vans: McpServer | null = null;
-  // ask_teacher (#7), or in the 新版 the tools of the 組長, reach the 夥伴核心. Claude Code calls them only after buddy.start(), so `buddy` exists then.
+  // The tools of the 組長 reach the 夥伴核心. Claude Code calls them only after buddy.start(), so `buddy` exists then.
   // The 夥伴分頁 tools, show_buddy_tab (VC-13) and adopt_tab (VC-14), run fixed agent-desktop steps through the
   // agent-desktop command port. adopt_tab takes its time limit from the clock. Each 對話 gets its own 夥伴 tab group
   // name, 「夥伴 時:分」 from the time its ACP session started (ADR-0004).
   let groupName = buddyGroupName(clock.now());
   const tabTools = buddyTabTools(desktop.command, clock, () => groupName);
   // The AI 窗 tool, go_to_ai_window (VC-55), moves the real cursor to an AI 窗 in Orca through the same command port.
-  const teacherTools = newVersion ? teamTools(team) : [askTeacherTool({ askTeacher: (q) => buddy.askTeacher!(q) })];
-  const mcpReady = wireBuddyMcp(settings, [...teacherTools, ...tabTools, ...aiWindowTools(desktop.command)], newVersion ? (call) => team().toolGate.stopSignal(call) : undefined)
+  const team = () => buddy;
+  const mcpReady = wireBuddyMcp(settings, [...teamTools(team), ...tabTools, ...aiWindowTools(desktop.command)], (call) => team().toolGate.stopSignal(call))
     .then((mcp) => void (vans = mcp.entry()))
     .catch((err) => console.error("夥伴 MCP did not start:", err));
-  const toolGate = newVersion ? new ToolGateHook(() => team().toolGate) : null;
-  const gateReady = toolGate?.start().catch((err) => console.error("工具關卡 did not start:", err));
-  app.on("will-quit", () => toolGate?.close());
+  const toolGate = new ToolGateHook(() => team().toolGate);
+  const gateReady = toolGate.start().catch((err) => console.error("工具關卡 did not start:", err));
+  app.on("will-quit", () => toolGate.close());
   // agent-desktop (#5) and the 夥伴 MCP (#6) both reach every ACP session.
-  // 權限開關 (#9): a permission request becomes a 確認點 in the 夥伴核心. In the 新版 the 組長 asks the teacher.
+  // 權限開關 (#9): a permission request goes to the 夥伴核心, and the 組長 asks the teacher.
   const agent = createAgent(
     folder.workspace,
     settings,
     () => [...desktop.mcpServers(), ...(vans ? [vans] : [])],
     () => void (groupName = buddyGroupName(clock.now())),
-    toolGate ? teamAgentOptions(team, toolGate.agentOptions, log) : { onPermission: (req) => buddy.permissionRequest(permissionAsk(req), "") },
+    teamAgentOptions(team, toolGate.agentOptions, log),
   );
   app.on("will-quit", () => agent.close());
   log("夥伴 started");
   if (copyError) log(`old settings.json not copied: ${copyError.message}`);
-  const transcriber = new RouterTranscriber({ apiKey: () => apiKeys.get() });
   // The page reports when the microphone of the current listening opens or fails (buddy:mic-ready, buddy:mic-failed).
   let microphone: MicrophoneEvents | null = null;
   const slides = new PowerPointSlides(launchHelper(path.join(ROOT, "helpers", "slides.ps1")), clock);
-  if (newVersion) slides.start();
+  slides.start();
   app.on("will-quit", () => slides.stop());
   const ports: CallBuddyPorts = {
     clock,
@@ -138,14 +123,12 @@ function start() {
       },
       stop: () => send("buddy:record", false),
     },
-    transcriber: loggedTranscriber(log, transcriber),
+    transcriber: new RouterTranscriber({ apiKey: () => apiKeys.get() }),
     translator: new RouterTranslator({ apiKey: () => apiKeys.get() }),
-    answerJudge: new RouterAnswerJudge({ apiKey: () => apiKeys.get() }),
     windows: { list: () => listOpenWindows(() => app.getAppMetrics().map((m) => m.pid)) },
-    agent: loggedAgent(log, agent, newVersion),
+    agent: loggedAgent(log, agent),
     desktop,
     permissions: askRulesFile(folder.workspace),
-    speech: voice,
     // 聽寫: agent-desktop sends Ctrl+V as real key input (SendInput) to the window that has the focus.
     paste: clipboardPaste((combo) => desktop.command(["press", combo, "--headed"]).then(() => undefined)),
     log,
@@ -165,11 +148,11 @@ function start() {
     slides,
     screens: { list: () => videoSources(screen.getAllDisplays(), screen.getPrimaryDisplay().id, (bounds) => screen.dipToScreenRect(null, bounds)) },
   };
-  const buddy = createBuddy(newVersion, ports);
+  const buddy: TeamBuddy = new TeamBuddy(ports);
   wireWakeKey(ROOT, buddy, settings);
   wireEarphoneKey(ROOT, buddy, settings);
-  powerMonitor.on("suspend", () => buddy.computerSleeps?.());
-  powerMonitor.on("resume", () => buddy.computerWoke?.());
+  powerMonitor.on("suspend", () => buddy.computerSleeps());
+  powerMonitor.on("resume", () => buddy.computerWoke());
   wirePermissions(settings, buddy);
   wireHeardWords(settings, buddy);
   wireLanguage(settings, buddy);
@@ -188,7 +171,6 @@ function start() {
     log("microphone failed");
     microphone?.failed();
   });
-  ipcMain.on("buddy:spoken", (_e, id: number) => voice.ended(id));
   // The page's warnings and errors (for example 麥克風無法使用) go into the log too.
   buddyWindow.webContents.on("console-message", (e) => {
     if (e.level === "warning" || e.level === "error") log(`page ${e.level}: ${e.message}`);
@@ -203,12 +185,9 @@ function start() {
   ipcMain.handle("settings:history", () => buddy.history());
   // The settings window (renderer/settings.js) asks for its text.
   ipcMain.handle("text:settings", () => TEXT.settingsWindow);
-  ipcMain.handle("settings:new-version", () => settings.load().newVersion);
-  ipcMain.handle("settings:set-new-version", (_e, on: unknown) => settings.update({ newVersion: on === true }).newVersion);
   ipcMain.handle("settings:call-voice", settings.callVoice);
   ipcMain.handle("settings:set-call-voice", (_e, voice: unknown) => settings.setCallVoice(voice));
-  // Only the 新版 has a 通話. Without it, the settings window does not ask the router.
-  ipcMain.handle("settings:live-usage", () => (settings.load().newVersion ? monthlyUsageText({ apiKey: () => apiKeys.get() }, log) : ""));
+  ipcMain.handle("settings:live-usage", () => monthlyUsageText({ apiKey: () => apiKeys.get() }, log));
   ipcMain.handle("settings:key-source", () => apiKeys.source());
   ipcMain.handle("settings:save-key", (_e, key: string) => {
     try {
@@ -221,7 +200,7 @@ function start() {
 
   tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
   tray.setToolTip(TEXT.name);
-  // The tray and the right click on the picture share one menu (設定、隱私模式、開新對話、結束, and in the 新版 全部停止).
+  // The tray and the right click on the picture share one menu (全部停止、傳視訊、設定、隱私模式、開新對話、結束).
   wireLook({
     root: ROOT,
     buddy,
@@ -231,7 +210,7 @@ function start() {
     tray,
     picture,
     actions: {
-      ...(buddy.stopAll && { stopAll: () => buddy.stopAll?.() }),
+      stopAll: () => buddy.stopAll(),
       openSettings,
       // The 夥伴核心 ends a running 指令 or question, opens a new session and tells the teacher.
       newConversation: () => void buddy.newConversation(),
@@ -246,7 +225,7 @@ function createAgent(
   settings: SettingsStore,
   mcpServers: () => McpServer[],
   onSession: () => void,
-  /** What is different between the two cores. */
+  /** What makes the session one of a 組長 (teamAgentOptions). */
   core: Partial<AcpAgentOptions>,
 ): AcpAgent {
   const adapterDir = path.dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json"));

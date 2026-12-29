@@ -1,16 +1,15 @@
 import type { PasteEnd } from "./heard";
 import type { BuddyLanguage } from "./language";
-import type { Verdict } from "./teacher-question";
 
 /**
  * `starting` (準備中): Claude Code is not ready yet. `idle`: the 夥伴 rests.
  * `listening` (聽取中): the one look of every listening. `processing` (處理中): a 指令 runs.
  * `confirming` (確認中): a 確認點 or 反問 waits for the teacher's answer. `error`: something failed; the bubble tells what.
  * `listening-failed`: a short, silent look after a failed listening from rest.
- * Only in the 新版: `connecting` (正在接通): the 通話 starts, and nobody hears the teacher yet. `in-call` (通話中): the 前台 hears the teacher.
+ * `connecting` (正在接通): the 通話 starts, and nobody hears the teacher yet. `in-call` (通話中): the 前台 hears the teacher.
  */
 export type BuddyState = "starting" | "idle" | "listening" | "processing" | "confirming" | "error" | "listening-failed" | "connecting" | "in-call";
-/** `result` and `question`: one of them waits for the teacher, and no 通話 is on. Only in the 新版. */
+/** `result` and `question`: one of them waits for the teacher, and no 通話 is on. */
 export type Cue = "start" | "stop" | "result" | "question";
 export interface OpenWindow { process: string; title: string }
 export interface TranscribeRequest {
@@ -19,11 +18,6 @@ export interface TranscribeRequest {
   prompt: string;
   /** The 夥伴語言 when the listening started. */
   language: BuddyLanguage;
-  /**
-   * The audio of a listening from rest (指令 or 聽寫). Its words must not go into buddy.log, so the 轉錄器
-   * logs nothing for it. When it fails, the 夥伴核心 writes one line with the reason only.
-   */
-  fromRest?: true;
 }
 export interface Clock {
   now(): number;
@@ -36,7 +30,7 @@ export interface AgentStep { title: string }
 export interface AgentProgress {
   onStep(step: AgentStep): void;
   onNarration(text: string): void;
-  /** Claude Code did not get the text, because it had ended before. It comes before the prompt() rejects. Only in the 新版. */
+  /** Claude Code did not get the text, because it had ended before. It comes before the prompt() rejects. */
   onNotSent?(): void;
 }
 /** The connection to Claude Code (the agent connection). One 對話 lives inside it. */
@@ -55,21 +49,6 @@ export interface AgentPort {
   newConversation(): Promise<void>;
 }
 /**
- * One sentence for the computer voice, in its own language: the 夥伴's own text is 繁體中文,
- * and what Claude Code says in a 指令 is in the 夥伴語言 of that 指令.
- */
-export interface Sentence { text: string; language: BuddyLanguage }
-/**
- * Computer voice. It speaks one sentence at a time, with a voice for the language of the sentence.
- * The voice queue (core/voice.ts) decides what it speaks and when. A new sentence replaces the one that sounds now.
- */
-export interface SpeechPort {
-  /** Speak one sentence. Resolves when it ends: by itself, by stop(), or when a new sentence replaces it. */
-  speak(sentence: Sentence): Promise<void>;
-  /** Stop the voice at once. Does nothing when the voice is silent. */
-  stop(): void;
-}
-/**
  * What the recorder tells the 夥伴 after start(). The microphone takes some time to open, longer for a
  * Bluetooth earphone. ready(): the recorder records now. failed(): the microphone did not open.
  */
@@ -86,18 +65,12 @@ export interface BuddyPorts {
    * Rejects when it fails or takes too long. The 夥伴核心 decides when to translate.
    */
   translator: { translate(text: string, language: BuddyLanguage): Promise<string> };
-  /**
-   * Only the 舊版 uses it: it reads the teacher's answer to a 確認點 of the 夥伴's own (a permission request, 換指令).
-   * Resolves with 同意, 不同意 or unclear. Rejects when it fails or takes too long: the 夥伴核心 then uses its word list.
-   */
-  answerJudge: { judge(question: string, answer: string): Promise<Verdict> };
   windows: { list(): Promise<OpenWindow[]> };
   agent: AgentPort;
   /** agent-desktop (操作畫面, #5). Prepared before Claude Code starts. Optional: without it the 夥伴 skips this step. */
   desktop?: { prepare(): Promise<void> };
   /** Claude Code permission settings (權限開關, #9). The 夥伴 applies the rules before each 指令. */
   permissions?: { apply(askRules: string[]): void };
-  speech: SpeechPort;
   /**
    * 聽寫: put the text where the cursor is, in the window that has the focus now, then press `end` if it is given
    * (結尾口令). With "" as the text, it only presses `end`. Rejects when it fails; a failed paste presses no key.
@@ -201,7 +174,7 @@ export interface Slides {
    */
   turn(to: PageTurn): Promise<boolean>;
 }
-/** The ports of the 新版: the 通話 on top of the ports that both cores use. */
+/** The ports of the 夥伴核心: the 通話 on top of the ports above. */
 export interface CallBuddyPorts extends BuddyPorts {
   call: CallPort;
   slides: Slides;

@@ -3,7 +3,7 @@
 import { TEXT } from "../core/text";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createBuddy } from "../core/buddy-core";
+import { TeamBuddy } from "../core/team-buddy";
 import type { CallVoice } from "../core/call-voice";
 import { CallRefused, type VideoSource, type CallEvent } from "../core/ports";
 import { type CallPage, endCallsBeforeQuit, LiveCalls, type PageEvent } from "../main/live-call";
@@ -105,7 +105,7 @@ function world({ key = KEY as string | null, opening = Promise.resolve(OFFER) } 
     },
   };
   const calls = new LiveCalls(options);
-  const buddy = createBuddy(true, { ...f.ports, call: calls });
+  const buddy = new TeamBuddy({ ...f.ports, call: calls });
   /** Let time go by in steps, so that the promises between two timers can run. */
   const pass = async (ms: number) => {
     for (let left = ms; left > 0; left -= 500) {

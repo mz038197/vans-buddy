@@ -1,4 +1,4 @@
-// Connects the 新版 (TeamBuddy) to Claude Code: what makes the session one of a 組長 with its 組員 (ADR 0012), the 工具關卡 around it, and the news of the 組員.
+// Connects the 夥伴核心 (TeamBuddy) to Claude Code: what makes the session one of a 組長 with its 組員 (ADR 0012), the 工具關卡 around it, and the news of the 組員.
 import type { TeamBuddy } from "../core/team-buddy";
 import type { AcpAgentOptions } from "./acp";
 import { permissionAsk } from "./permission-settings";

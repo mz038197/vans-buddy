@@ -1,9 +1,7 @@
 // 新版（通話）: the 工具關卡 (VC-349). The fake ACP agent asks over the real HTTP hooks, as Claude Code did in VC-337.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createBuddy } from "../core/buddy-core";
 import { ToolGateHook } from "../main/tool-gate-hook";
-import { makeCallFakes } from "./fake-call";
 import type { FakeStep } from "./fake-acp-agent";
 import { aMoment, atWork, plainGate } from "./fake-gate";
 import { TEXT } from "../core/text";
@@ -143,16 +141,12 @@ test("關卡看不懂或不認識來的人：回應錯誤，Claude Code 就擋�
   assert.equal(await post("not JSON"), 500);
 });
 
-test("新版停用 browser_batch 和 desktop_batch，每一個 hook 失敗時都要擋", async (t) => {
+test("停用 browser_batch 和 desktop_batch，每一個 hook 失敗時都要擋", async (t) => {
   const w = await atWork(t, []);
   const { options } = w.lines().find((line) => line.method === "session/new").params._meta.claudeCode;
   assert.deepEqual(options.disallowedTools, ["mcp__claude-in-chrome__browser_batch", "mcp__agent-desktop__desktop_batch"]);
   assert.deepEqual(Object.keys(options.settings.hooks), ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PostToolBatch"]);
   for (const [{ hooks }] of Object.values(options.settings.hooks) as { hooks: { onFailure: string }[] }[][]) assert.deepEqual(hooks.map((h) => h.onFailure), ["block"]);
-});
-
-test("舊版沒有工具關卡", () => {
-  assert.equal(createBuddy(false, makeCallFakes().ports).toolGate, undefined);
 });
 
 test("夥伴核心可以再擋一種步驟：說出原因，只擋那一個", async () => {

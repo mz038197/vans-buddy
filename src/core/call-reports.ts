@@ -1,4 +1,4 @@
-// 待回報 of the 新版 (ADR 0008): the results that the teacher did not hear yet. The next 通話 starts with them.
+// 待回報 (ADR 0008): the results that the teacher did not hear yet. The next 通話 starts with them.
 // The questions that wait are in team-questions.ts. They always go first.
 import { plain } from "./fixed-phrases";
 import { endForFront, forFront } from "./front";
