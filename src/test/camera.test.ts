@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 
 // Run the call page against a fake camera and sender. No Electron, network or hardware.
-function page() {
+function page(local = false, play = async () => {}) {
   const track = { stopped: false, stop() { this.stopped = true; }, onended: () => {} };
   const sent: unknown[] = [];
   const opened: unknown[] = [];
@@ -19,9 +19,9 @@ function page() {
   };
   const sender = { replaceTrack: async (next: unknown) => { sent.push(next); } };
   const host = { videoEnded: (n: number) => ended.push(n) };
-  const call = runInNewContext(readFileSync("renderer/call.js", "utf8") + '\nvideo = {currentDirection: "sendonly", sender}; call', {
+  const call = runInNewContext(readFileSync("renderer/call.js", "utf8") + (local ? '\ncall' : '\nvideo = {currentDirection: "sendonly", sender}; call'), {
     navigator: { mediaDevices }, window: { callHost: host }, sender,
-    document: { getElementById: () => ({}), createElement: () => ({ play: async () => {} }) },
+    document: { getElementById: () => ({}), createElement: () => ({ play }) },
     MediaStream: class {}, setInterval: () => 1, clearInterval: () => {},
   });
   return { call, track, opened, sent, ended, mediaDevices, sender };
@@ -71,4 +71,27 @@ test("鏡頭被佔用時說明原因，傳送端拒絕時也釋放裝置", async
   refused.sender.replaceTrack = async () => { throw new Error(); };
   assert.equal((await refused.call.sendVideo({ camera: "a", request: 1 })).problem, "refused");
   assert.ok(refused.track.stopped);
+});
+
+test("本機預覽只使用選定的假裝置，停止時沒有傳送端也能釋放", async () => {
+  const w = page(true);
+  const result = await w.call.previewCamera({ camera: "a", request: 1 });
+  assert.equal(result.problem, undefined);
+  assert.equal(w.opened.length, 1);
+  w.call.stopVideo();
+  assert.equal(w.track.stopped, true);
+  assert.deepEqual(w.sent, []);
+});
+
+test("已經有傳送端時拒絕本機預覽，不碰裝置", async () => {
+  const w = page();
+  assert.equal((await w.call.previewCamera({ camera: "a", request: 1 })).problem, "refused");
+  assert.deepEqual(w.opened, []);
+});
+
+test("鏡頭已開但預覽無法播放，試驗要回報並釋放假裝置", async () => {
+  const w = page(true, async () => { throw new Error("playback"); });
+  assert.equal((await w.call.previewCamera({ camera: "a", request: 1 })).problem, "playback");
+  assert.ok(w.track.stopped);
+  assert.deepEqual(w.sent, []);
 });

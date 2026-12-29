@@ -87,10 +87,15 @@ const call = {
       return { id: "camera:" + deviceId, name: "鏡頭：" + name, place: "" };
     });
   },
+  // The trial has a separate 通話頁 with no connection. Only its local preview receives frames.
+  async previewCamera({ camera, request }) {
+    if (pc || video || !camera) return { problem: "refused" };
+    return call.sendVideo({ camera, request }, true);
+  },
   /** The main process gives each choice a request number, including repeated choices of the same source. */
-  async sendVideo({ camera, screen, request }) {
+  async sendVideo({ camera, screen, request }, localOnly = false) {
     closeVideo();
-    if (silent || video.currentDirection !== "sendonly") return { problem: "refused" };
+    if (silent || (!localOnly && video?.currentDirection !== "sendonly")) return { problem: "refused" };
     videoRequest = request;
     const constraints = camera
       ? { deviceId: { exact: camera }, frameRate: { ideal: IMAGES_PER_SECOND } }
@@ -113,12 +118,18 @@ const call = {
     };
     videoTrack = track;
     try {
-      await video.sender.replaceTrack(track);
+      if (!localOnly) await video.sender.replaceTrack(track);
     } catch {
       if (track === videoTrack) closeVideo();
       return { problem: "refused" };
     }
-    if (camera && track === videoTrack) preview(track, request);
+    if (camera && track === videoTrack) {
+      const playing = preview(track, request);
+      if (localOnly && !(await playing)) {
+        if (track === videoTrack) closeVideo();
+        return { problem: "playback" };
+      }
+    }
     return {};
   },
   stopVideo: closeVideo,
@@ -139,7 +150,7 @@ function closeVideo() {
   if (!videoTrack) return;
   videoTrack.stop();
   videoTrack = null;
-  video.sender.replaceTrack(null).catch(() => {}); // The connection is closed.
+  video?.sender.replaceTrack(null).catch(() => {}); // The connection is closed.
 }
 // A local thumbnail from the same track. Never open a second camera or write a frame to disk.
 let stopPreview;
@@ -147,7 +158,7 @@ function preview(track, request) {
   const player = document.createElement("video");
   player.muted = true;
   player.srcObject = new MediaStream([track]);
-  void player.play().catch(() => {});
+  const playing = player.play().then(() => true, () => false);
   const canvas = document.createElement("canvas");
   canvas.width = 320;
   const timer = setInterval(() => {
@@ -160,6 +171,7 @@ function preview(track, request) {
     clearInterval(timer);
     player.srcObject = null;
   };
+  return playing;
 }
 
 function setGate() {

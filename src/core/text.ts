@@ -369,9 +369,12 @@ export const TEXT = {
 export type SettingsText = typeof TEXT.settingsWindow;
 
 export function cameraProblem(reason: string): string {
-  const next = "沒有傳視訊，通話照樣繼續。";
-  if (reason === "NotAllowedError" || reason === "SecurityError") return "沒有使用鏡頭的權限。" + next;
-  if (reason === "NotFoundError" || reason === "OverconstrainedError") return "找不到這個鏡頭，請檢查連接。" + next;
-  if (reason === "NotReadableError") return "鏡頭無法讀取，可能被其他程式佔用。" + next;
-  return "鏡頭打不開，請檢查鏡頭連接和權限。" + next;
+  return cameraReason(reason) + "沒有傳視訊，通話照樣繼續。";
+}
+
+export function cameraReason(reason: string): string {
+  if (reason === "NotAllowedError" || reason === "SecurityError") return "沒有使用鏡頭的權限。";
+  if (reason === "NotFoundError" || reason === "OverconstrainedError") return "找不到這個鏡頭，請檢查連接。";
+  if (reason === "NotReadableError") return "鏡頭無法讀取，可能被其他程式佔用。";
+  return "鏡頭打不開，請檢查鏡頭連接和權限。";
 }

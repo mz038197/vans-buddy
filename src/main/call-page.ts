@@ -2,8 +2,10 @@
 import { app, BrowserWindow, desktopCapturer, screen } from "electron";
 import path from "node:path";
 import type { VideoSource } from "../core/ports";
-import { cameraProblem, TEXT } from "../core/text";
+import { cameraProblem, cameraReason, TEXT } from "../core/text";
 import { type CallPage, endCallsBeforeQuit, type LiveCallOptions, LiveCalls, type LiveEvent, type PageEvent } from "./live-call";
+
+const cameraDevice = (id: string) => id.startsWith("camera:") ? id.slice("camera:".length) : undefined;
 
 const PAGE = path.join(__dirname, "..", "..", "renderer", "call.html");
 
@@ -51,10 +53,30 @@ export class WindowCallPage implements CallPage {
   answer = (sdp: string) => this.run<void>("answer", sdp);
   send = (event: LiveEvent) => this.tell("send", event);
   hear = (on: boolean) => this.tell("hear", on);
-  cameras = () => this.run<VideoSource[]>("cameras").catch(() => []);
+  cameraList = () => this.run<VideoSource[]>("cameras");
+  cameras = () => this.cameraList().catch(() => []);
+
+  /** Only for a silent trial page before the call. The trial closes this page before it dials. */
+  async previewCamera(id: string, interrupted?: () => void): Promise<void> {
+    const camera = cameraDevice(id);
+    if (!this.silent || !camera) throw new Error("請用獨立的本機預覽頁選擇鏡頭。");
+    this.onEvent = (event) => {
+      if (event.type === "videoLost" || event.type === "lost") interrupted?.();
+    };
+    const request = ++this.sequence;
+    this.video = { id, request, camera };
+    const { problem } = await this.run<{ problem?: string }>("previewCamera", { request, camera }).catch(() => ({ problem: "page" }));
+    if (this.video?.request !== request || !problem) return;
+    this.stopVideo();
+    if (problem === "playback") throw new Error("已取得鏡頭影像，但預覽無法播放。");
+    if (problem === "page") throw new Error("通話頁無法執行預覽。");
+    if (problem === "refused") throw new Error("通話頁已建立連線，不能當作本機預覽頁。");
+    throw new Error(cameraReason(problem));
+  }
+
   async sendVideo(id: string): Promise<void> {
     const request = ++this.sequence;
-    const camera = id.startsWith("camera:") ? id.slice("camera:".length) : undefined;
+    const camera = cameraDevice(id);
     this.video = { id, request, camera };
     let display;
     if (!camera) {
