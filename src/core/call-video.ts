@@ -1,9 +1,6 @@
 // The 視訊 of one 通話 (ADR 0011 「視訊」): what the 前台 sees, and that the teacher and the 前台 know it.
 import { seesNothing, seesScreen } from "./front";
-import type { Call, CallBuddyPorts, Clock, VideoSource } from "./ports";
-
-/** For this long after a stop, 「不要看了」 is still about the 視訊: the teacher says it again. */
-const SAID_AGAIN_MS = 10_000;
+import type { Call, CallBuddyPorts, VideoSource } from "./ports";
 
 export class CallVideo {
   /** The one that the 前台 sees now. */
@@ -12,10 +9,8 @@ export class CallVideo {
   private opening: VideoSource | null = null;
   /** The 前台 thinks that it sees something. */
   private told = false;
-  private stoppedAt = -Infinity;
 
   constructor(
-    private readonly clock: Clock,
     private readonly call: Call,
     private readonly view: CallBuddyPorts["view"],
     private readonly events: { onChange(): void; onProblem(problem: string): void },
@@ -32,11 +27,6 @@ export class CallVideo {
   /** The one that the teacher chose, also when it still opens. */
   get chosen(): VideoSource | null {
     return this.opening ?? this.sent;
-  }
-
-  /** The 視訊 is on, or it stopped just now. */
-  get onOrJustStopped(): boolean {
-    return this.chosen !== null || this.clock.now() - this.stoppedAt < SAID_AGAIN_MS;
   }
 
   async send(source: VideoSource): Promise<void> {
@@ -90,7 +80,6 @@ export class CallVideo {
   private halt() {
     if (!this.chosen) return;
     this.call.stopVideo();
-    this.stoppedAt = this.clock.now();
     this.opening = null;
     if (!this.sent) return;
     this.sent = null;

@@ -1,4 +1,4 @@
-// Finds the 派工 that the 夥伴 does itself: 「下一頁」, 「上一頁」, 「不要看了」 and 「開新對話」. The 組長 gets all others.
+// Finds the 派工 that the 夥伴 does itself: 「下一頁」, 「上一頁」 and 「開新對話」. The 組長 gets all others.
 // A 派工 has only an id, so this finds its words in the 逐字稿: they can come later, or not at all.
 // It compares the times of the events, not the times when they arrive.
 import { NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE } from "./fixed-phrases";
@@ -12,10 +12,6 @@ export interface DispatchEvents {
   onPageTurn(id: string, to: PageTurn, sentence: TeacherSentence): void;
   /** The whole sentence is 「開新對話」. It ends this 通話. */
   onNewConversation(): void;
-  /** This sentence is 「不要看了」 about the 視訊, and the 夥伴 did it when it saw the words. */
-  stoppedVideo(sentence: TeacherSentence): boolean;
-  /** This 派工 is for such a sentence. */
-  onVideoStop(id: string, sentence: TeacherSentence): void;
   /** The 夥伴 does nothing itself for this 派工. It can come two times. */
   onOther(id: string): void;
 }
@@ -35,7 +31,7 @@ export class Dispatches {
   private readonly ids = new Set<string>();
   private waiting: Waiting[] = [];
   /** The last 派工 that got words, and its sentence. Every sentence that starts before `untilMs` has its 派工 already. */
-  private last = { id: "", text: "", fromMs: -Infinity, untilMs: -Infinity, fixed: false, stop: null as TeacherSentence | null };
+  private last = { id: "", text: "", fromMs: -Infinity, untilMs: -Infinity, fixed: false };
 
   constructor(private readonly clock: Clock, private readonly transcript: Transcript, private readonly events: DispatchEvents) {}
 
@@ -62,7 +58,7 @@ export class Dispatches {
     if (more && !more.unclear) {
       // With more words, a fixed command can be something else: 「停止播放音樂」.
       const fixed = last.fixed && this.events.isFixed(more);
-      this.last = { id: last.id, text: more.text, fromMs: more.startMs, untilMs: more.endMs, fixed, stop: null };
+      this.last = { id: last.id, text: more.text, fromMs: more.startMs, untilMs: more.endMs, fixed };
       if (last.fixed && !fixed) this.events.onOther(last.id);
     }
     for (const one of [...this.waiting]) this.check(one);
@@ -102,9 +98,6 @@ export class Dispatches {
     }
     if (!one.late) return;
     this.done(one);
-    // The 前台 can give two 派工 for one sentence.
-    const { stop } = this.last;
-    if (stop && !sentences.length && one.atMs - stop.endMs <= LATE_MS) return this.events.onVideoStop(one.id, stop);
     const more = this.lastWithMore();
     if (more) this.last = { ...this.last, text: more.text, untilMs: more.endMs };
     this.events.onOther(one.id);
@@ -115,11 +108,10 @@ export class Dispatches {
     const to = pageTurnOf(words);
     // The echo rule can leave only a part of the command, but the whole command is known.
     const text = to && words.unclear ? { next: "下一頁", previous: "上一頁" }[to] : words.text;
-    this.last = { id: one.id, text, fromMs: words.startMs, untilMs: words.endMs, fixed: this.events.isFixed(words), stop: this.events.stoppedVideo(words) ? words : null };
+    this.last = { id: one.id, text, fromMs: words.startMs, untilMs: words.endMs, fixed: this.events.isFixed(words) };
     if (this.last.fixed) this.events.onOther(one.id);
     else if (words.says(NEW_CONVERSATION)) this.events.onNewConversation();
     else if (to) this.events.onPageTurn(one.id, to, words);
-    else if (this.last.stop) this.events.onVideoStop(one.id, words);
     else this.events.onOther(one.id);
   }
 

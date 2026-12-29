@@ -112,10 +112,14 @@ export const TEXT = {
   noSuchMember: (id: string) => `沒有停：沒有組員 ${id}。用 Agent 給你的 agentId 再試一次。`,
   memberStoppedBefore: "這個組員以前就停掉了，不用再停。",
   memberIsDone: "沒有停：這個組員已經做完了，沒有事可以停。做完的步驟不會復原。",
+  /** The answers to stop_video. */
+  videoStopped: "已經停止傳螢幕。前台已經知道現在看不到了，所以不用再說。",
+  videoIsOff: "現在沒有在傳螢幕，不用停。",
   useStopMember: "夥伴擋住這一步：停組員要用 mcp__vans__stop_member，不要用 TaskStop。",
   memberCannotStart: "夥伴擋住這一步：組員不能再開幫手。自己做這件事；做不到時，停下來告訴組長。",
   memberWorksInFront: "夥伴擋住這一步：組員不能在背景執行指令，請用 Bash 或 PowerShell 在前景跑，等它跑完。",
   memberCannotStop: "夥伴擋住這一步：組員不能停掉組員。有需要時告訴組長。",
+  memberCannotStopVideo: "夥伴擋住這一步：組員不能停止傳螢幕。有需要時告訴組長。",
   leaderStopped: "夥伴擋住這一步：老師說停。這一輪先結束，不要再做。",
   memberStopped: "夥伴擋住這一步：這個組員已經停掉，不能再叫回來。老師要接著做時，用 Agent 開新的組員，告訴它做到哪裡。",
   /** The last line of each message for the 組長. `words`: the teacher said something new in it. */

@@ -8,7 +8,7 @@ import { CallVideo } from "./call-video";
 import { CALL_LIMITS, Conversation } from "./conversation";
 import type { Recording } from "./dictation";
 import { Dispatches } from "./dispatches";
-import { HANG_UP, STOP, STOP_ALL, STOP_VIDEO } from "./fixed-phrases";
+import { HANG_UP, STOP, STOP_ALL } from "./fixed-phrases";
 import { endForFront, forFront, frontInstructions } from "./front";
 import type { HeardWords } from "./heard";
 import { CommandHistory, type CommandRecord } from "./history";
@@ -40,9 +40,10 @@ export interface LeadSays { text: string; about: number; kind: (typeof SAY_KINDS
 const ANSWER_PERMISSION = "mcp__vans__answer_permission";
 const REGISTER_CONSENT = "mcp__vans__register_consent";
 const STOP_MEMBER = "mcp__vans__stop_member";
+const STOP_VIDEO = "mcp__vans__stop_video";
 /** The only tools of the 組長: it does not work on the computer itself. */
 const FIND_TOOL = "ToolSearch";
-const LEAD_TOOLS = new Set(["Agent", "SendMessage", FIND_TOOL, "mcp__vans__say", REGISTER_CONSENT, ANSWER_PERMISSION, STOP_MEMBER]);
+const LEAD_TOOLS = new Set(["Agent", "SendMessage", FIND_TOOL, "mcp__vans__say", REGISTER_CONSENT, ANSWER_PERMISSION, STOP_MEMBER, STOP_VIDEO]);
 const START_MEMBER = "Agent";
 const CALL_MEMBER = "SendMessage";
 const SAY = "mcp__vans__say";
@@ -72,8 +73,6 @@ interface Talk {
   /** When the 前台 got words to say: from the 組長, or why Claude Code failed. */
   readonly saidAt: number[];
   readonly video: CallVideo;
-  /** The start of each 「不要看了」 that was about the 視訊. */
-  readonly videoStops: Set<number>;
   /** The last 「停」 or 「全部停」. */
   lastStop: { untilMs: number; all: boolean };
 }
@@ -374,7 +373,6 @@ export class TeamBuddy implements BuddyCore {
     const transcript = new Transcript(this.ports.clock, (sentence) => {
       if (sentence.says(HANG_UP)) return this.endCall(undefined, "the teacher said it");
       this.stopWhenSaid(talk, sentence);
-      this.stopVideoWhenSaid(talk, sentence);
       talk.dispatches.update();
     });
     const decided = (id: string) => talk.connected?.messages.decided(id);
@@ -382,20 +380,14 @@ export class TeamBuddy implements BuddyCore {
       isFixed: (sentence) => [HANG_UP, STOP, STOP_ALL].some((command) => sentence.says(command)),
       onNewConversation: () => void this.newConversation(),
       onPageTurn: (id, to, sentence) => void this.turnPage(talk, id, to, sentence),
-      stoppedVideo: (sentence) => talk.videoStops.has(sentence.startMs) && sentence.says(STOP_VIDEO),
-      onVideoStop: (id, sentence) => {
-        talk.connected?.messages.take(id, sentence);
-        talk.call.say("", id);
-        this.toolGate.check();
-      },
       onOther: decided,
     });
     const idle = new IdleRule(this.ports.clock, () => this.endCall(undefined, "the 前台 did nothing for 20 seconds"));
-    const video = new CallVideo(this.ports.clock, call, this.ports.view, {
+    const video = new CallVideo(call, this.ports.view, {
       onChange: () => this.look.render(),
       onProblem: (problem) => this.look.show(fixed(problem), true),
     });
-    const talk: Talk = { call, language, transcript, dispatches, idle, video, videoStops: new Set(), guard: null, connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false } };
+    const talk: Talk = { call, language, transcript, dispatches, idle, video, guard: null, connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false } };
     this.talk = talk;
     if (this.recording) idle.pause("dictation");
     if (!this.hearing) call.setHearing(false);
@@ -571,6 +563,13 @@ export class TeamBuddy implements BuddyCore {
     // Maybe the question was which one to stop.
     this.questions.goesOn({ member: id });
     return TEXT.stoppedByLeader(tellMember(stopped), this.talk?.connected != null, this.placeFree());
+  }
+
+  /** The 組長 understood that the teacher does not want the 前台 to see the screen any more. It can only stop the 視訊, never start it. Returns what the 組長 must know. */
+  stopVideo(): string {
+    if (this.video.chosen === null) return TEXT.videoIsOff;
+    this.video.stop();
+    return TEXT.videoStopped;
   }
 
   /** A 聽寫 of the teacher starts, or its text is pasted. Until then the 前台 hears nothing, and steps that use the 畫面 wait. */
@@ -1021,7 +1020,6 @@ export class TeamBuddy implements BuddyCore {
           this.tellNotAgreed();
         },
         awaitsAnswer: (startMs) => this.questions.awaitsAnswer(talk, startMs),
-        maybeStopsVideo: () => talk.video.onOrJustStopped,
       });
       talk.connected = { messages, now, at: connectedAt };
       // The sound tells the teacher that the 前台 hears now.
@@ -1089,14 +1087,6 @@ export class TeamBuddy implements BuddyCore {
     talk.lastStop = { untilMs: sentence.endMs, all };
     if (sentence.startMs <= untilMs && (wasAll || !all)) return;
     this.stop(all, sentence.startMs);
-  }
-
-  /** 「不要看了」 stops the 視訊 without a 派工. The 組長 does not get the sentence. Later without 視訊, it can mean something else, so then it is for the 組長. */
-  private stopVideoWhenSaid(talk: Talk, sentence: TeacherSentence) {
-    if (!talk.video.onOrJustStopped || !sentence.says(STOP_VIDEO)) return;
-    talk.video.stop();
-    talk.videoStops.add(sentence.startMs);
-    talk.connected?.messages.leaveOut(sentence, () => talk.dispatches.update());
   }
 
   /**
@@ -1387,7 +1377,7 @@ export class TeamBuddy implements BuddyCore {
       // It goes on after the 組員 is done, and then the 夥伴 cannot stop it.
       if (tool === "Monitor" || ((tool === "Bash" || tool === "PowerShell") && input.run_in_background === true)) return TEXT.memberWorksInFront;
       // The 夥伴 does not hear of a subagent of a 組員, so it could not stop it.
-      return { [START_MEMBER]: TEXT.memberCannotStart, [SAY]: TEXT.memberCannotSpeak, [ANSWER_PERMISSION]: TEXT.memberCannotPermit, [STOP_MEMBER]: TEXT.memberCannotStop }[tool] ?? null;
+      return { [START_MEMBER]: TEXT.memberCannotStart, [SAY]: TEXT.memberCannotSpeak, [ANSWER_PERMISSION]: TEXT.memberCannotPermit, [STOP_MEMBER]: TEXT.memberCannotStop, [STOP_VIDEO]: TEXT.memberCannotStopVideo }[tool] ?? null;
     }
     // Claude Code needs a moment to end a turn that was stopped, also one without a prompt. The end of the notice shows that it is over.
     if ([...this.prompts].some((prompt) => prompt.stopped || prompt.kind === "allStopped")) return TEXT.leaderStopped;

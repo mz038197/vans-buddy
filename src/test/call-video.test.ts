@@ -5,9 +5,10 @@ import { frontInstructions } from "../core/front";
 import { createBuddy } from "../core/buddy-core";
 import type { VideoSource } from "../core/ports";
 import { TEXT } from "../core/text";
-import { LEAD_RULES, MEMBER_RULES } from "../main/team-rules";
-import { delegation, frontSays, makeCallFakes, sound, teacherSays, type TimedEvent } from "./fake-call";
-import { inCall, ONE_THING, staysOn } from "./fake-team";
+import { LEAD_RULES, MEMBER_RULES, teamSession } from "../main/team-rules";
+import { teamTools } from "../main/teacher-tools";
+import { delegation, makeCallFakes, sound, teacherSays, type TimedEvent } from "./fake-call";
+import { atWork, inCall, ONE_THING, start, staysOn } from "./fake-team";
 
 const ONE: VideoSource = { id: "11", name: "螢幕 1", place: "左上角 (0, 0)，1920×1080" };
 const TWO: VideoSource = { id: "22", name: "螢幕 2", place: "左上角 (1920, 0)，2880×1800" };
@@ -190,127 +191,45 @@ test("通話結束時視訊一定停止：掛斷、斷線、開新對話、20 �
   assert.equal(quiet.calls.started[0].endCalls, 1);
 });
 
-// ---- 「不要看了」 ----
+// ---- 用說的停止 ----
 
-test("整句「不要看了」：不等派工就停，通話繼續；有沒有派工都不經過組長，前台也不用再說", async () => {
-  for (const words of ["不要看了", "夥伴，不要看了。", "好，不要看了", "不要看了，不要看了"]) {
-    for (const dispatch of [[], delegation(3500, "v"), delegation(4500, "v")]) {
-      const w = await sending([...teacherSays(1000, [words]), ...dispatch, ...frontSays(5000, "好，我不看了。")]);
-      await w.to(12_000);
-      assert.deepEqual(w.call.videoLog, ["send 螢幕 2", "stop"], words);
-      assert.deepEqual(w.screens, ["螢幕 2", null]);
-      assert.deepEqual(w.agent.prompts, [], words);
-      assert.deepEqual(w.call.said, dispatch.length ? [{ text: "", delegation: "v" }] : []);
-      assert.equal(w.f.view.state, "in-call");
-    }
+test("老師說不要再看時，夥伴不自己停：每一種說法都原樣交給組長，由組長決定", async () => {
+  for (const words of ["不要看了", "好了，不要看了，謝謝", "可以了，先別看我的螢幕", "不要看了這個網站"]) {
+    const w = await sending([...teacherSays(1000, [words]), ...delegation(3500, "v")]);
+    await w.to(9000);
+    assert.deepEqual(w.call.videoLog, ["send 螢幕 2"], words);
+    assert.equal(w.agent.prompts.length, 1, words);
+    assert.ok(w.agent.prompts[0].includes(`老師：${words}`), words);
+    assert.match(w.agent.prompts[0], /正在傳螢幕 2/);
   }
 });
 
-test("「不要看了」以前交代的事照樣交給組長，但是沒有那句話", async () => {
-  const w = await sending([...teacherSays(500, ["幫我打開講義"]), ...teacherSays(3500, ["不要看了"]), ...delegation(4600, "v"), ...frontSays(6000, "好。")]);
-  await w.to(12_000);
-  assert.deepEqual(w.call.videoLog, ["send 螢幕 2", "stop"]);
-  assert.equal(w.agent.prompts.length, 1);
-  assert.match(w.agent.prompts[0], /幫我打開講義/);
-  assert.doesNotMatch(w.agent.prompts[0], /不要看了/);
+test("組長停止傳螢幕：馬上停，紅框消失，前台知道看不到了，也不用再等這個派工；通話繼續", async () => {
+  const answers: string[] = [];
+  const w = await inCall([...teacherSays(1000, ["不要看了"]), ...delegation(2500, "v"), ...staysOn(60_000)], (_, buddy) => void answers.push(buddy.stopVideo(), buddy.stopVideo()));
+  await w.to(100);
+  w.buddy.video.send(TWO);
+  await w.to(9000);
+  const [call] = w.calls.started;
+  assert.deepEqual(call.videoLog, ["send 螢幕 2", "stop"]);
+  assert.deepEqual(w.f.videoShown, ["螢幕 2", null]);
+  assert.match(call.told[1], /看不到/);
+  assert.deepEqual(call.said, [{ text: "", delegation: "v" }]);
+  assert.equal(w.f.view.state, "in-call");
+  assert.deepEqual(answers, [TEXT.videoStopped, TEXT.videoIsOff]);
 });
 
-test("不是整句時不停；沒有在傳時，「不要看了」照樣交給組長", async () => {
-  const other = await sending([...teacherSays(1000, ["不要看了這個網站"]), ...delegation(3500)]);
-  await other.to(9000);
-  assert.deepEqual(other.call.videoLog, ["send 螢幕 2"]);
-  assert.equal(other.agent.prompts.length, 1);
-  const off = await inCall([...teacherSays(1000, ["不要看了"]), ...delegation(2500), ...staysOn(20_000)]);
-  await off.to(9000);
-  assert.equal(off.agent.prompts.length, 1);
-  assert.match(off.agent.prompts[0], /老師：不要看了/);
-});
-
-test("視訊剛停，老師又說一次「不要看了」：也不經過組長；過了 10 秒才當成別的事", async () => {
-  const again = [...teacherSays(1000, ["不要看了"]), ...teacherSays(4000, ["不要看了"]), ...delegation(5200, "v"), ...frontSays(6000, "好。")];
-  const said = await sending(again);
-  await said.to(12_000);
-  assert.deepEqual(said.agent.prompts, []);
-  assert.deepEqual(said.call.videoLog, ["send 螢幕 2", "stop"]);
-  assert.deepEqual(said.call.said, [{ text: "", delegation: "v" }]);
-  const menu = await sending([...teacherSays(2000, ["不要看了"]), ...delegation(3200), ...teacherSays(15_000, ["不要看了"]), ...delegation(16_200)]);
-  menu.buddy.video.stop();
-  await menu.to(8000);
-  assert.deepEqual(menu.agent.prompts, []);
-  await menu.to(20_000);
-  assert.equal(menu.agent.prompts.length, 1);
-});
-
-/** 「不要看了」 from 5000 to 6000. `at`: when its words arrive. */
-const noMore = (at: number, text = "不要看了", startMs = 5000, endMs = 6000): TimedEvent[] => [{ at, event: { type: "words", who: "teacher", text, startMs, endMs } }];
-
-test("「不要看了」的字晚到：通知以後不到大約 2 秒時不告訴組長，超過時告訴（ADR 0012）", async () => {
-  // The 派工 comes at 6500.
-  for (const lateMs of [-300, 0, 300, 900, 1300, 1500, 1900]) {
-    const w = await sending([...noMore(6500 + lateMs), ...delegation(6500, "v")]);
-    await w.to(14_000);
-    assert.deepEqual(w.call.videoLog, ["send 螢幕 2", "stop"], `${lateMs}`);
-    assert.deepEqual(w.agent.prompts, [], `${lateMs}`);
-    assert.deepEqual(w.call.said, [{ text: "", delegation: "v" }], `${lateMs}`);
-  }
-  const late = await sending([...noMore(8700), ...delegation(6500, "v")]);
-  await late.to(14_000);
-  assert.deepEqual(late.call.videoLog, ["send 螢幕 2", "stop"]);
-  assert.equal(late.agent.prompts.length, 1);
-  assert.match(late.agent.prompts[0], /老師沒有新的字/);
-});
-
-test("「不要看了」以前只是講課：派工和講課的話都不給組長，字晚到時也一樣", async () => {
-  for (const lateMs of [-300, -50, 0, 300, 700, 900, 1500, 1900]) {
-    const w = await sending([...teacherSays(1000, ["我們今天講迴圈"]), ...noMore(6500 + lateMs), ...delegation(6500, "v")]);
-    await w.to(14_000);
-    assert.deepEqual(w.call.videoLog, ["send 螢幕 2", "stop"], `${lateMs}`);
-    assert.deepEqual(w.agent.prompts, [], `${lateMs}`);
-    assert.deepEqual(w.call.said, [{ text: "", delegation: "v" }], `${lateMs}`);
-  }
-});
-
-test("「不要看了」的派工晚一點才來，視訊已經停了：也不告訴組長", async () => {
-  for (const at of [7500, 8000, 8900]) {
-    const w = await sending([...noMore(6400), ...delegation(at, "v")]);
-    await w.to(14_000);
-    assert.deepEqual(w.agent.prompts, [], `${at}`);
-    assert.deepEqual(w.call.said, [{ text: "", delegation: "v" }], `${at}`);
-  }
-});
-
-test("同一句「不要看了」來了兩個派工：兩個都不告訴組長；後面另外說的事照樣給組長", async () => {
-  const lecture = teacherSays(1000, ["我們今天講迴圈"]);
-  for (const before of [[], lecture]) {
-    for (const [first, second] of [[6000, 6500], [6500, 7000], [7000, 8400]]) {
-      const w = await sending([...before, ...noMore(7000), ...delegation(first, "v"), ...delegation(second, "v2")]);
-      await w.to(14_000);
-      assert.deepEqual(w.agent.prompts, [], `${first} ${second}`);
-      assert.deepEqual(w.call.said.map((one) => one.delegation).sort(), ["v", "v2"]);
-    }
-  }
-  const more = await sending([...noMore(7000), ...delegation(6500, "v"), ...teacherSays(7500, ["幫我打開講義"]), ...delegation(8600, "w")]);
-  await more.to(14_000);
-  assert.equal(more.agent.prompts.length, 1);
-  assert.match(more.agent.prompts[0], /老師：幫我打開講義/);
-});
-
-test("視訊開著時，別的派工照樣給組長，最多等大約 2 秒", async () => {
-  const lecture = teacherSays(1000, ["我們今天講迴圈"]);
-  const asked = await sending([...lecture, ...teacherSays(5000, ["把這個改成紅色"]), ...delegation(6500)]);
-  await asked.to(8000);
-  assert.equal(asked.agent.prompts.length, 1);
-  assert.match(asked.agent.prompts[0], /我們今天講迴圈[^]*把這個改成紅色/);
-  // The words never come, or the teacher talks on.
-  const talksOn = Array.from({ length: 12 }, (_, i) => noMore(5900 + i * 500, "然後", 5000 + i * 500, 5500 + i * 500)).flat();
-  for (const words of [[], talksOn]) {
-    const w = await sending([...lecture, ...words, ...delegation(6500)]);
-    await w.to(8400);
-    assert.deepEqual(w.agent.prompts, []);
-    await w.to(8800);
-    assert.equal(w.agent.prompts.length, 1);
-    assert.match(w.agent.prompts[0], /我們今天講迴圈/);
-  }
+test("組長用 stop_video 工具停止，關卡讓它過；沒有打開的工具，組員也不能用", async (t) => {
+  const stop = { tool: "mcp__vans__stop_video" };
+  const w = await atWork(t, { prompts: [[[start("m1", [stop])]], [[stop]]] }, [...ONE_THING, ...teacherSays(8000, ["可以了，先別看我的螢幕"]), ...delegation(10_500, "v"), ...staysOn(60_000)]);
+  w.buddy.video.send(TWO);
+  await w.until(() => w.told().includes(TEXT.memberCannotStopVideo));
+  assert.deepEqual(w.calls.started[0].videoLog, ["send 螢幕 2"]);
+  await w.pass(8000);
+  await w.until(() => w.told().includes(TEXT.videoStopped));
+  assert.deepEqual(w.calls.started[0].videoLog, ["send 螢幕 2", "stop"]);
+  assert.deepEqual(teamTools(() => w.buddy).map(({ name }) => name).filter((name) => name.includes("video")), ["stop_video"]);
+  assert.ok(teamSession().claudeOptions.agents.member.disallowedTools.includes("mcp__vans__stop_video"));
 });
 
 test("用說的不能打開視訊：「看螢幕 2」交給組長，不送影像", async () => {
@@ -348,10 +267,10 @@ test("老師說完馬上掛斷：最後的話也寫出是哪一個螢幕", async
   assert.match(w.agent.prompts[0], /正在傳螢幕 2/);
 });
 
-test("說明：前台只看得到老師選的螢幕，並說出看到的東西；組長叫組員先看那個螢幕，不確定就問老師；組員動手前先看", () => {
+test("說明：前台只看得到老師選的螢幕，並說出看到的東西，老師不想給它看時就派工；組長叫組員先看那個螢幕，不確定就問老師；組員動手前先看", () => {
   const front = frontInstructions("zh-TW");
-  for (const part of ["夥伴會告訴你什麼時候看得到、什麼時候看不到", "你不能自己打開", "說出你看到的是哪一個東西"]) assert.ok(front.includes(part), part);
-  for (const part of ["你看不到那個螢幕", "動手以前先看那個螢幕", "不確定是哪一個東西時，問老師"]) assert.ok(LEAD_RULES.includes(part), part);
+  for (const part of ["夥伴會告訴你什麼時候看得到、什麼時候看不到", "你不能自己打開", "說出你看到的是哪一個東西", "老師不想再給你看螢幕時，一定要派工"]) assert.ok(front.includes(part), part);
+  for (const part of ["你看不到那個螢幕", "動手以前先看那個螢幕", "不確定是哪一個東西時，問老師", "老師不想再給前台看螢幕時，用 stop_video 停止傳螢幕", "你不能打開視訊"]) assert.ok(LEAD_RULES.includes(part), part);
   for (const part of ["desktop_list_displays", "不確定是哪一個東西時，不要做"]) assert.ok(MEMBER_RULES.includes(part), part);
 });
 
