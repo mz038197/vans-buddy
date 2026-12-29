@@ -27,6 +27,15 @@ export interface MenuItem {
 /** The 視訊 of the 新版, at the moment when the menu opens. `sources`: the first one is the main screen. */
 export interface VideoMenu { sources: VideoSource[]; control: VideoControl }
 
+export function sourceItems(sources: VideoSource[], chosen: string | null, select: (source: VideoSource) => void): MenuItem[] {
+  return sources.map((source, i) => ({
+    label: i === 0 && !source.id.startsWith("camera:") ? TEXT.menu.mainScreen(source.name) : source.name,
+    type: "checkbox",
+    checked: source.id === chosen,
+    click: () => select(source),
+  }));
+}
+
 function videoItem({ sources, control }: VideoMenu): MenuItem {
   const label = TEXT.menu.sendVideo;
   if (!control.canSend) return { label, enabled: false };
@@ -34,12 +43,7 @@ function videoItem({ sources, control }: VideoMenu): MenuItem {
   return {
     label,
     submenu: [
-      ...sources.map((source, i): MenuItem => ({
-        label: i === 0 ? TEXT.menu.mainScreen(source.name) : source.name,
-        type: "checkbox",
-        checked: source.id === chosen,
-        click: () => control.send(source),
-      })),
+      ...sourceItems(sources, chosen, (source) => control.send(source)),
       { type: "separator" },
       { label: TEXT.menu.stopVideo, enabled: chosen !== null, click: () => control.stop() },
     ],

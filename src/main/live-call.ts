@@ -27,8 +27,8 @@ export type PageEvent =
   /** The connection broke. */
   | { type: "lost" }
   | { type: "data"; event: LiveEvent; at: number }
-  /** The 視訊 of this screen stopped by itself. */
-  | { type: "videoLost"; screen: string }
+  /** The 視訊 of this source stopped by itself. */
+  | { type: "videoLost"; source: string; problem: string }
   | { type: "sound"; who: "front"; on: boolean; at: number };
 
 /** The 通話頁: a window that nobody sees, with the microphone and the WebRTC connection of one 通話. */
@@ -40,14 +40,15 @@ export interface CallPage {
   send(event: LiveEvent): void;
   /** false: no sound goes out. */
   hear(on: boolean): void;
+  cameras?(): Promise<VideoSource[]>;
   /**
-   * Send the images of this screen, by its Electron display id. Resolves when they go out, or when a newer sendVideo() or stopVideo() came.
+   * Send images by source id. Resolves when they go out, or when a newer sendVideo() or stopVideo() came.
    * Rejects with a reason for the teacher.
    */
-  sendVideo(screen: string): Promise<void>;
-  /** Close the screen, so that no image goes out. */
+  sendVideo(source: string): Promise<void>;
+  /** Close the source, so that no image goes out. */
   stopVideo(): void;
-  /** Close the microphone, the speaker and the screen for good. The connection stays, so send() still works. */
+  /** Close the microphone, the speaker and the video for good. The connection stays, so send() still works. */
   silence(): void;
   close(): void;
 }
@@ -158,7 +159,7 @@ class LiveCall implements Call {
       this.open = true;
       this.interrupted = false;
       this.maybeConnected();
-    } else if (event.type === "videoLost") this.emit({ type: "videoLost", source: event.screen, problem: TEXT.videoLost });
+    } else if (event.type === "videoLost") this.emit(event);
     else this.emit({ type: "sound", who: event.who, on: event.on, ...(this.session && { atMs: event.at - this.session.at }) });
   }
 
@@ -222,6 +223,8 @@ class LiveCall implements Call {
   tell(text: string): void {
     if (!this.ending) this.append("session.instructions.append", text);
   }
+
+  cameras() { return this.page.cameras?.() ?? Promise.resolve([]); }
 
   sendVideo({ id }: VideoSource): Promise<void> {
     return this.page.sendVideo(id);

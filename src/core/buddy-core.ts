@@ -17,6 +17,7 @@ export type ClickSource = "picture" | "wake key" | "earphone key";
 export interface VideoControl {
   /** A 通話 is connected, and 隱私模式 is off. */
   readonly canSend: boolean;
+  cameras(): Promise<VideoSource[]>;
   /** The id of the source that the teacher chose, or null when the 視訊 is off. */
   readonly chosen: string | null;
   /** It does nothing when `canSend` is false: a menu can stay open for some time. */

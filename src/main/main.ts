@@ -156,11 +156,12 @@ function start() {
       playCue: (cue) => send("buddy:cue", cue),
       showVideo: (source) => {
         log(source ? `video ${source.name}` : "video off");
-        send("buddy:video", source && TEXT.sendingVideo(source.name));
-        if (source) flashScreen(source.id);
+        const camera = source?.id.startsWith("camera:");
+        send("buddy:video", source && { text: TEXT.sendingVideo(source.name), camera });
+        if (source && !camera) flashScreen(source.id);
       },
     },
-    call: wireCalls({ apiKey: () => apiKeys.get(), clock, log, voice: settings.callVoice }),
+    call: wireCalls({ apiKey: () => apiKeys.get(), clock, log, voice: settings.callVoice }, (frame) => send("buddy:preview", frame)),
     slides,
     screens: { list: () => videoSources(screen.getAllDisplays(), screen.getPrimaryDisplay().id, (bounds) => screen.dipToScreenRect(null, bounds)) },
   };

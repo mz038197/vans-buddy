@@ -54,16 +54,18 @@ export const TEXT = {
   preparingVideo: "正在準備視訊",
   /** Beside the 夥伴圖案, as long as the 前台 sees it. */
   sendingVideo: (name: string) => `正在傳${name}`,
+  cameraName: (name: string) => `鏡頭：${name}`,
   /** `n`: 1 is the main screen. */
   screenName: (n: number) => `螢幕 ${n}`,
   /** In real pixels, as desktop_list_displays gives them. */
   screenPlace: (x: number, y: number, width: number, height: number) => `左上角 (${x}, ${y})，${width}×${height}`,
   videoNotOpened: "這個螢幕打不開，所以沒有傳視訊。通話照樣繼續。",
   videoNotAccepted: "OpenAI 沒有接受視訊，所以這次通話不能傳。通話照樣繼續。",
+  cameraLost: "鏡頭已中斷，可能已拔掉。視訊停了，通話照樣繼續。",
   /** A screen is gone or new. */
   videoLost: "螢幕有變動，所以視訊停了。通話照樣繼續。還要傳時，請再選一次螢幕。",
   /** For the 組長, before the last line of a message. `place`: where this screen is. */
-  leadVideo: (name: string, place: string) => `【正在傳${name}給前台看（${place}）。你看不到。】`,
+  leadVideo: (name: string, place: string) => `【正在傳${name}給前台看${place ? `（${place}）` : ""}。你看不到。】`,
   stoppedAfterSteps: (steps: number) => `做到第 ${steps} 步。`,
   stoppedBeforeStart: "還沒有做任何一步。",
   /** In the bubble: more results wait for the next 通話. */
@@ -113,16 +115,19 @@ export const TEXT = {
   memberStoppedBefore: "這個組員以前就停掉了，不用再停。",
   memberIsDone: "沒有停：這個組員已經做完了，沒有事可以停。做完的步驟不會復原。",
   /** The answers to stop_video. */
-  videoStopped: "已經停止傳螢幕。前台已經知道現在看不到了，所以不用再說。",
-  videoIsOff: "現在沒有在傳螢幕，不用停。",
+  videoStopped: "已經停止傳視訊。前台已經知道現在看不到了，所以不用再說。",
+  videoIsOff: "現在沒有在傳視訊，不用停。",
   /** The answers to send_video. */
   videoSent: (name: string) => `前台現在看得到${name}，也已經知道了，所以不用再說。`,
   videoFailed: (problem: string) => `沒有打開：${problem}對話框已經顯示原因。用 say（done，failed: true）告訴老師。`,
-  videoDropped: "沒有打開：打開到一半，老師停掉了或選了別的螢幕，或通話結束了。不用再打開，也不用說話。",
+  videoDropped: "沒有打開：打開到一半，老師停掉了或選了別的來源，或通話結束了。不用再打開，也不用說話。",
   noCallForVideo: "沒有打開：現在沒有接通的通話。不用說話。",
   videoIsPrivate: "沒有打開：隱私模式開著。夥伴已經告訴老師原因，所以不用再說，也不用再試。",
   /** For the teacher. */
-  privateNoVideo: "隱私模式開著，所以不能看螢幕。要先關掉隱私模式。",
+  privateNoVideo: "隱私模式開著，所以不能傳視訊。要先關掉隱私模式。",
+  noCamera: "找不到可用的鏡頭，請檢查連接和權限。通話照樣繼續。",
+  whichCamera: (names: string[]) =>
+    "沒有打開。可選的鏡頭有" + names.join("、") + "。從老師的話能確定是哪一個時，用清單裡的名稱再呼叫。否則用 say（question）問老師要哪一個。",
   /** No screen has the number, or there are several and the 組長 gave no number. */
   whichScreen: (screens: { name: string; place: string; main: boolean; sent: boolean }[]) =>
     `還沒有打開。現在的螢幕：${screens.map(({ name, place, main, sent }) => `${name}（${main ? "主要，" : ""}${place}${sent ? "，正在傳" : ""}）`).join("、")}。從老師的話看得出是哪一個時，用它的號碼再呼叫一次，例如「另一個」是沒有在傳的那一個。看不出來時不要猜，用 say（question）問老師是哪一個。`,
@@ -133,8 +138,8 @@ export const TEXT = {
   memberCannotStart: "夥伴擋住這一步：組員不能再開幫手。自己做這件事；做不到時，停下來告訴組長。",
   memberWorksInFront: "夥伴擋住這一步：組員不能在背景執行指令，請用 Bash 或 PowerShell 在前景跑，等它跑完。",
   memberCannotStop: "夥伴擋住這一步：組員不能停掉組員。有需要時告訴組長。",
-  memberCannotStopVideo: "夥伴擋住這一步：組員不能停止傳螢幕。有需要時告訴組長。",
-  memberCannotSendVideo: "夥伴擋住這一步：組員不能打開傳螢幕。有需要時告訴組長。",
+  memberCannotStopVideo: "夥伴擋住這一步：組員不能停止傳視訊。有需要時告訴組長。",
+  memberCannotSendVideo: "夥伴擋住這一步：組員不能打開傳視訊。有需要時告訴組長。",
   memberCannotHangUp: "夥伴擋住這一步：組員不能結束通話。有需要時告訴組長。",
   leaderStopped: "夥伴擋住這一步：老師說停。這一輪先結束，不要再做。",
   memberStopped: "夥伴擋住這一步：這個組員已經停掉，不能再叫回來。老師要接著做時，用 Agent 開新的組員，告訴它做到哪裡。",
@@ -362,3 +367,14 @@ export const TEXT = {
 
 /** The text of the settings window. */
 export type SettingsText = typeof TEXT.settingsWindow;
+
+export function cameraProblem(reason: string): string {
+  return cameraReason(reason) + "沒有傳視訊，通話照樣繼續。";
+}
+
+export function cameraReason(reason: string): string {
+  if (reason === "NotAllowedError" || reason === "SecurityError") return "沒有使用鏡頭的權限。";
+  if (reason === "NotFoundError" || reason === "OverconstrainedError") return "找不到這個鏡頭，請檢查連接。";
+  if (reason === "NotReadableError") return "鏡頭無法讀取，可能被其他程式佔用。";
+  return "鏡頭打不開，請檢查鏡頭連接和權限。";
+}

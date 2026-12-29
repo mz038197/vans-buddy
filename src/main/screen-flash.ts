@@ -1,4 +1,4 @@
-// A red border at the edge of the screen that the 前台 starts to see, for a moment: the teacher sees which one it is (ADR 0011).
+// A gradient border at the edge of the screen that the 前台 starts to see, for a moment: the teacher sees which one it is (ADR 0011).
 import { BrowserWindow, screen } from "electron";
 import path from "node:path";
 import { BUDDY_WINDOW_STYLE } from "./look";

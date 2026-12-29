@@ -560,18 +560,18 @@ export class TeamBuddy implements BuddyCore {
     return TEXT.stoppedByLeader(tellMember(stopped), this.talk?.connected != null, this.placeFree());
   }
 
-  /** The 組長 understood that the teacher does not want the 前台 to see the screen any more. Returns what the 組長 must know. */
+  /** The 組長 understood that the teacher does not want the 前台 to see the video any more. Returns what the 組長 must know. */
   stopVideo(): string {
-    if (this.video.chosen === null) return TEXT.videoIsOff;
+    const active = this.video.chosen !== null;
     this.video.stop();
-    return TEXT.videoStopped;
+    return active ? TEXT.videoStopped : TEXT.videoIsOff;
   }
 
   /**
-   * The 組長 understood that the teacher wants the 前台 to see a screen. `screen`: its number in the menu. Without it, only the one screen of the computer opens.
+   * The 組長 understood that the teacher wants the 前台 to see a screen or camera. Without a name or number, only a unique source of that kind opens.
    * Resolves with what the 組長 must know, after the images go out.
    */
-  async sendVideo(screen?: number): Promise<string> {
+  async sendVideo(screen?: number, camera?: true | string): Promise<string> {
     const { talk } = this;
     if (!talk?.connected) return TEXT.noCallForVideo;
     if (this.look.privacyMode) {
@@ -580,9 +580,22 @@ export class TeamBuddy implements BuddyCore {
       this.look.show(fixed(TEXT.privateNoVideo), true);
       return TEXT.videoIsPrivate;
     }
-    const sources = this.ports.screens.list();
-    const source = screen === undefined && sources.length === 1 ? sources[0] : sources[(screen ?? 0) - 1];
-    if (!source) return TEXT.whichScreen(sources.map(({ id, name, place }, i) => ({ name, place, main: i === 0, sent: talk.video.source?.id === id })));
+    let source;
+    if (camera !== undefined) {
+      const cameras = await talk.video.findCameras();
+      if (!cameras || this.talk !== talk || !this.video.canSend) return TEXT.videoDropped;
+      if (!cameras.length) {
+        talk.video.stop();
+        this.look.show(fixed(TEXT.noCamera), true);
+        return TEXT.videoFailed(TEXT.noCamera);
+      }
+      source = camera === true ? (cameras.length === 1 ? cameras[0] : undefined) : cameras.find((item) => item.name === TEXT.cameraName(camera));
+      if (!source) return TEXT.whichCamera(cameras.map((item) => item.name));
+    } else {
+      const sources = this.ports.screens.list();
+      source = screen === undefined && sources.length === 1 ? sources[0] : sources[(screen ?? 0) - 1];
+      if (!source) return TEXT.whichScreen(sources.map(({ id, name, place }, i) => ({ name, place, main: i === 0, sent: talk.video.source?.id === id })));
+    }
     const problem = await talk.video.send(source);
     if (problem !== null) return TEXT.videoFailed(problem);
     return talk.video.chosen?.id === source.id ? TEXT.videoSent(source.name) : TEXT.videoDropped;
@@ -684,6 +697,12 @@ export class TeamBuddy implements BuddyCore {
     return {
       get canSend() {
         return buddy.talk?.connected != null && !buddy.look.privacyMode;
+      },
+      async cameras() {
+        const talk = buddy.talk;
+        if (!talk || !this.canSend) return [];
+        const cameras = await talk.call.cameras();
+        return talk === buddy.talk && this.canSend ? cameras : [];
       },
       get chosen() {
         return buddy.talk?.video.chosen?.id ?? null;

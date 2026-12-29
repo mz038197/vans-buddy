@@ -83,23 +83,24 @@ export function stopMemberTool(buddy: () => { stopMember(member: string): string
 export function stopVideoTool(buddy: () => { stopVideo(): string }): BuddyTool {
   return defineTool({
     name: "stop_video",
-    description: "Only for the 組長: stop the 視訊, because the teacher does not want the 前台 to see the screen any more. The 通話 goes on.",
+    description: "Only for the 組長: stop the 視訊, because the teacher does not want the 前台 to see the screen or camera any more. The 通話 goes on.",
     inputSchema: {},
     run: () => buddy().stopVideo(),
   });
 }
 
-/** For the 組長 only: start the 視訊 of a screen, or change to another one (ADR 0011). `buddy`: the 夥伴核心, a TeamBuddy. */
-export function sendVideoTool(buddy: () => { sendVideo(screen?: number): Promise<string> }): BuddyTool {
+/** For the 組長 only: start the 視訊 of a screen or camera, or change to another one (ADR 0011). `buddy`: the 夥伴核心, a TeamBuddy. */
+export function sendVideoTool(buddy: () => { sendVideo(screen?: number, camera?: true | string): Promise<string> }): BuddyTool {
   return defineTool({
     name: "send_video",
     description:
-      "Only for the 組長: let the 前台 see a screen of this computer (視訊), or change to another screen, because the teacher asks for it. " +
-      "Everything on that screen goes out. Without `screen`, it opens only when the computer has one screen; else it lists the screens and opens nothing.",
+      "Only for the 組長: send one screen or camera to the 前台 only when the teacher asks. Use camera for a camera, otherwise screen. " +
+      "If the requested kind has multiple sources and none was specified, ask the teacher which one.",
     inputSchema: {
+      camera: z.union([z.literal(true), z.string()]).optional().describe("true for 看一下鏡頭, or the exact camera name without 鏡頭："),
       screen: z.number().int().optional().describe("The number N of the screen (螢幕 N). Leave it out when the teacher did not say which one"),
     },
-    run: ({ screen }) => buddy().sendVideo(screen),
+    run: ({ screen, camera }) => buddy().sendVideo(screen, camera),
   });
 }
 

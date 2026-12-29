@@ -49,13 +49,29 @@ window.buddy.onBubble((text) => {
   bubble.classList.toggle("hidden", !text);
 });
 
-// ---- 視訊: the 紅框 and the text stay as long as the 前台 sees a screen ----
-window.buddy.onVideo((text) => {
-  const label = document.getElementById("video");
-  label.textContent = text ?? "";
-  label.classList.toggle("hidden", !text);
-  // Not on the picture: each new state replaces its classes.
-  document.body.classList.toggle("sends-video", Boolean(text));
+// ---- 視訊: only the local preview can collapse ----
+const panel = document.getElementById("video");
+const preview = document.getElementById("preview");
+const toggle = document.getElementById("toggle-preview");
+let camera = false;
+function expandPreview(open) {
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.title = open ? "收起預覽" : "展開預覽";
+  toggle.setAttribute("aria-label", toggle.title);
+  preview.classList.toggle("hidden", !open);
+  if (!open) preview.removeAttribute("src");
+}
+toggle.onclick = () => expandPreview(toggle.getAttribute("aria-expanded") !== "true");
+window.buddy.onVideo((source) => {
+  camera = Boolean(source?.camera);
+  document.getElementById("video-name").textContent = source?.text ?? "";
+  toggle.classList.toggle("hidden", !camera);
+  expandPreview(camera);
+  panel.classList.toggle("hidden", !source);
+  document.body.classList.toggle("sends-video", Boolean(source));
+});
+window.buddy.onPreview((frame) => {
+  if (camera && !preview.classList.contains("hidden")) preview.src = frame;
 });
 
 // ---- cues ----
@@ -198,8 +214,8 @@ function stopSpeechWatch() {
 }
 
 // ---- click-through, click and drag ----
-// The window is transparent; only the picture and the bubble take the mouse.
-for (const el of [img, bubble]) {
+// The window is transparent; only the picture, the preview button and the bubble take the mouse.
+for (const el of [img, bubble, toggle]) {
   el.addEventListener("mouseenter", () => window.buddy.hover(true));
   el.addEventListener("mouseleave", () => { if (!press) window.buddy.hover(false); });
 }
@@ -224,7 +240,7 @@ img.addEventListener("pointerup", (e) => {
   if (wasDrag) window.buddy.dragEnd();
   else window.buddy.click();
   const under = document.elementFromPoint(e.clientX, e.clientY);
-  if (under !== img && under !== bubble) window.buddy.hover(false);
+  if (under !== img && under !== bubble && under !== toggle) window.buddy.hover(false);
 });
 
 // Right click: the same menu as the tray.

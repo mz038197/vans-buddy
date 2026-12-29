@@ -5,14 +5,13 @@ const emit = (event) => window.callHost.emit(event);
 const ICE_LIMIT_MS = 3000;
 const player = document.getElementById("front");
 let pc, channel, gate, microphone;
-/** The place for the 視訊. It is in each 通話, and it has no track until the teacher chooses a screen (ADR 0011). */
+/** The place for the 視訊. It is in each 通話, and it has no track until the teacher chooses a source (ADR 0011). */
 let video;
-/** The track of the screen that goes out now. */
-let screenTrack = null;
-/** The number of the last sendScreen() or stopScreen(). */
-let screenRequest = 0;
+/** The track of the source that goes out now. */
+let videoTrack = null;
+let videoRequest = null;
 /** OpenAI looks at only some of the images. */
-const SCREEN_IMAGES_PER_SECOND = 5;
+const IMAGES_PER_SECOND = 5;
 let hearing = true;
 let silent = false;
 
@@ -77,41 +76,66 @@ const call = {
     hearing = on;
     setGate();
   },
-  /** `source`: an id of the desktopCapturer. Returns {}, or { problem }: "refused" when OpenAI takes no 視訊, "screen" when the screen does not open. */
-  async sendScreen(source) {
-    const request = ++screenRequest;
-    closeScreen();
-    if (video.currentDirection !== "sendonly") return { problem: "refused" };
+  async cameras() {
+    const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput" && d.deviceId);
+    const names = new Set();
+    return devices.map(({ deviceId, label }, index) => {
+      const base = label.replace(/\s+/g, " ").trim() || String(index + 1);
+      let name = base;
+      for (let n = 2; names.has(name); n++) name = base + " (" + n + ")";
+      names.add(name);
+      return { id: "camera:" + deviceId, name: "鏡頭：" + name, place: "" };
+    });
+  },
+  // The trial has a separate 通話頁 with no connection. Only its local preview receives frames.
+  async previewCamera({ camera, request }) {
+    if (pc || video || !camera) return { problem: "refused" };
+    return call.sendVideo({ camera, request }, true);
+  },
+  /** The main process gives each choice a request number, including repeated choices of the same source. */
+  async sendVideo({ camera, screen, request }, localOnly = false) {
+    closeVideo();
+    if (silent || (!localOnly && video?.currentDirection !== "sendonly")) return { problem: "refused" };
+    videoRequest = request;
+    const constraints = camera
+      ? { deviceId: { exact: camera }, frameRate: { ideal: IMAGES_PER_SECOND } }
+      : { mandatory: { chromeMediaSource: "desktop", chromeMediaSourceId: screen, maxFrameRate: IMAGES_PER_SECOND } };
     let track;
     try {
-      const mandatory = { chromeMediaSource: "desktop", chromeMediaSourceId: source, maxFrameRate: SCREEN_IMAGES_PER_SECOND };
-      [track] = (await navigator.mediaDevices.getUserMedia({ audio: false, video: { mandatory } })).getVideoTracks();
-    } catch {
-      return { problem: "screen" };
+      [track] = (await navigator.mediaDevices.getUserMedia({ audio: false, video: constraints })).getVideoTracks();
+    } catch (error) {
+      return { problem: error.name || "open" };
     }
-    // The teacher stopped it, chose another one, or hung up while it opened.
-    if (request !== screenRequest || silent) {
+    if (request !== videoRequest || silent) {
       track.stop();
       return {};
     }
-    // Sharp words are more important than a smooth movement.
     track.contentHint = "detail";
     track.onended = () => {
-      if (track !== screenTrack) return;
-      closeScreen();
-      window.callHost.screenEnded();
+      if (track !== videoTrack) return;
+      closeVideo();
+      window.callHost.videoEnded(request);
     };
-    screenTrack = track;
-    await video.sender.replaceTrack(track);
+    videoTrack = track;
+    try {
+      if (!localOnly) await video.sender.replaceTrack(track);
+    } catch {
+      if (track === videoTrack) closeVideo();
+      return { problem: "refused" };
+    }
+    if (camera && track === videoTrack) {
+      const playing = preview(track, request);
+      if (localOnly && !(await playing)) {
+        if (track === videoTrack) closeVideo();
+        return { problem: "playback" };
+      }
+    }
     return {};
   },
-  stopScreen() {
-    screenRequest++;
-    closeScreen();
-  },
+  stopVideo: closeVideo,
   silence() {
     silent = true;
-    closeScreen();
+    closeVideo();
     setGate();
     closeMicrophone();
     player.muted = true;
@@ -119,12 +143,37 @@ const call = {
 };
 
 /** The track stops at once. So no new image comes, even while the sender still has the track. */
-function closeScreen() {
-  if (!screenTrack) return;
-  screenTrack.stop();
-  screenTrack = null;
-  video.sender.replaceTrack(null).catch(() => {}); // The connection is closed.
+function closeVideo() {
+  videoRequest = null;
+  stopPreview?.();
+  stopPreview = null;
+  if (!videoTrack) return;
+  videoTrack.stop();
+  videoTrack = null;
+  video?.sender.replaceTrack(null).catch(() => {}); // The connection is closed.
 }
+// A local thumbnail from the same track. Never open a second camera or write a frame to disk.
+let stopPreview;
+function preview(track, request) {
+  const player = document.createElement("video");
+  player.muted = true;
+  player.srcObject = new MediaStream([track]);
+  const playing = player.play().then(() => true, () => false);
+  const canvas = document.createElement("canvas");
+  canvas.width = 320;
+  const timer = setInterval(() => {
+    if (!player.videoWidth || player.readyState < 2) return;
+    canvas.height = Math.round(canvas.width * player.videoHeight / player.videoWidth);
+    canvas.getContext("2d").drawImage(player, 0, 0, canvas.width, canvas.height);
+    window.callHost.preview(request, canvas.toDataURL("image/jpeg", 0.75));
+  }, 200);
+  stopPreview = () => {
+    clearInterval(timer);
+    player.srcObject = null;
+  };
+  return playing;
+}
+
 function setGate() {
   if (gate) gate.gain.value = hearing && !silent ? 1 : 0;
 }

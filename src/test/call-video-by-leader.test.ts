@@ -31,7 +31,7 @@ test("老師用說的要給前台看螢幕時，夥伴不自己打開：原話�
   }
 });
 
-test("組長打開指定的螢幕：影像送出以後才回答，紅框出現，前台知道看得到了；再換到另一個", async () => {
+test("組長打開指定的螢幕：影像送出以後才回答，暈彩色框出現，前台知道看得到了；再換到另一個", async () => {
   const w = await connected(ONE, TWO);
   let opened = () => {};
   w.call.opensVideo = () => new Promise((resolve) => (opened = resolve));
@@ -134,4 +134,73 @@ test("說明：老師要給前台看螢幕時前台一定派工，對學生說�
   assert.ok(!front.includes("選「傳視訊」"));
   for (const part of ["用 send_video 打開", "不用先問要不要打開", "老師叫學生看螢幕時，不要打開"]) assert.ok(LEAD_RULES.includes(part), part);
   assert.ok(!LEAD_RULES.includes("你不能打開視訊"));
+});
+
+test("看一下鏡頭：只有一個就直接開，和螢幕共用同一通電話", async () => {
+  const w = await connected(ONE);
+  w.call.cameras = async () => [{ id: "camera:usb", name: "鏡頭：桌面", place: "" }];
+  assert.equal(await w.buddy.sendVideo(undefined, true), TEXT.videoSent("鏡頭：桌面"));
+  assert.match(w.call.told[0], /鏡頭：桌面/);
+  await w.buddy.sendVideo(1);
+  await w.buddy.sendVideo(undefined, "桌面");
+  w.buddy.stopVideo();
+  assert.deepEqual(w.call.videoLog, ["send 鏡頭：桌面", "stop", "send 螢幕 1", "stop", "send 鏡頭：桌面", "stop"]);
+  assert.equal(w.calls.started.length, 1);
+});
+
+test("多個鏡頭先問。只告訴組長正在傳的名稱，不給裝置代碼或影像", async () => {
+  const w = await inCall([...teacherSays(1000, ["請記下答案"]), ...delegation(2700)]);
+  await w.to(100);
+  const call = w.calls.started[0];
+  call.cameras = async () => ["桌面", "黑板"].map((name) => ({ id: "camera:secret" + name, name: "鏡頭：" + name, place: "" }));
+  assert.match(await w.buddy.sendVideo(undefined, true), /桌面.*黑板.*問老師/);
+  assert.deepEqual(call.videoLog, []);
+  await w.buddy.sendVideo(undefined, "黑板");
+  await w.to(8000);
+  assert.match(w.agent.prompts[0], /正在傳鏡頭：黑板給前台看。你看不到/);
+  assert.doesNotMatch(w.agent.prompts[0], /secret|data:image|桌面/);
+  assert.match(frontInstructions("zh-TW"), /看一下鏡頭.*派工/);
+  assert.match(LEAD_RULES, /camera.*true/);
+});
+
+test("找鏡頭時停止，清單晚到也不能開", async () => {
+  const w = await connected(ONE);
+  w.call.cameras = async () => [{ id: "camera:a", name: "鏡頭：A", place: "" }];
+  const request = w.buddy.sendVideo(undefined, true);
+  w.buddy.stopVideo();
+  assert.equal(await request, TEXT.videoDropped);
+  assert.deepEqual(w.call.videoLog, []);
+});
+
+test("找不到鏡頭時告訴老師，聲音繼續，不自行改傳螢幕", async () => {
+  const w = await connected(ONE);
+  assert.match(await w.buddy.sendVideo(undefined, true), /找不到/);
+  assert.match(w.f.view.bubble!, /找不到/);
+  assert.equal(w.f.view.state, "in-call");
+  assert.deepEqual(w.call.videoLog, []);
+});
+
+test("前台派工後組長用 send_video 開鏡頭。掛斷後下一通不自動開", async (t) => {
+  const step = { tool: "mcp__vans__send_video", input: { camera: true } };
+  const w = await atWork(t, { prompts: [[[step]]] }, [...teacherSays(9000, ["看一下鏡頭"]), ...delegation(11000, "v")]);
+  const call = w.calls.started[0];
+  call.cameras = async () => [{ id: "camera:usb", name: "鏡頭：前方", place: "" }];
+  await w.pass(8000);
+  await w.until(() => w.told().includes(TEXT.videoSent("鏡頭：前方")));
+  w.buddy.click();
+  assert.deepEqual(call.videoLog, ["send 鏡頭：前方", "stop"]);
+  const next = await w.callAgain();
+  assert.deepEqual(next.videoLog, []);
+  assert.equal(w.buddy.video.chosen, null);
+});
+
+test("從螢幕切到鏡頭時如果找不到鏡頭，就停止舊影像，只保留聲音", async () => {
+  const w = await connected(ONE);
+  await w.buddy.sendVideo(1);
+  await w.buddy.sendVideo(undefined, true);
+  assert.deepEqual(w.call.videoLog, ["send 螢幕 1", "stop"]);
+  assert.equal(w.buddy.video.chosen, null);
+  assert.match(w.call.told.at(-1)!, /看不到/);
+  assert.match(w.f.view.bubble!, /找不到/);
+  assert.equal(w.f.view.state, "in-call");
 });

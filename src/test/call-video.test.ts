@@ -27,7 +27,7 @@ async function sending(script: TimedEvent[] = []) {
 
 // ---- 選螢幕 ----
 
-test("每次通話開始時視訊都關著：老師選了螢幕才送，真的送出才有紅框和文字，前台也知道看得到了", async () => {
+test("每次通話開始時視訊都關著：老師選了螢幕才送，真的送出才有暈彩色框和文字，前台也知道看得到了", async () => {
   const w = await inCall([]);
   await w.to(5000);
   const call = w.calls.started[0];
@@ -86,7 +86,7 @@ test("還沒接通、沒有通話時不能傳；舊版沒有視訊", async () =>
 
 // ---- 停止 ----
 
-test("從選單停止：馬上停，紅框和文字消失，前台知道現在看不到了，通話繼續；再打開用同一個通話", async () => {
+test("從選單停止：馬上停，暈彩色框和文字消失，前台知道現在看不到了，通話繼續；再打開用同一個通話", async () => {
   const w = await sending();
   w.buddy.video.stop();
   assert.deepEqual(w.call.videoLog, ["send 螢幕 2", "stop"]);
@@ -103,7 +103,7 @@ test("從選單停止：馬上停，紅框和文字消失，前台知道現在�
   assert.equal(w.calls.started.length, 1);
 });
 
-test("螢幕還在準備時停止：晚到的螢幕不算，不出現紅框", async () => {
+test("螢幕還在準備時停止：晚到的螢幕不算，不出現暈彩色框", async () => {
   const w = await inCall([]);
   await w.to(100);
   const call = w.calls.started[0];
@@ -207,7 +207,7 @@ test("老師說不要再看時，夥伴不自己停：每一種說法都原樣�
   }
 });
 
-test("組長停止傳螢幕：馬上停，紅框消失，前台知道看不到了，也不用再等這個派工；通話繼續", async () => {
+test("組長停止傳螢幕：馬上停，暈彩色框消失，前台知道看不到了，也不用再等這個派工；通話繼續", async () => {
   const answers: string[] = [];
   const w = await inCall([...teacherSays(1000, ["不要看了"]), ...delegation(2500, "v")], (_, buddy) => void answers.push(buddy.stopVideo(), buddy.stopVideo()));
   await w.to(100);
@@ -288,7 +288,7 @@ test("說明：前台只看得到老師選的螢幕，並說出看到的東西�
   for (const part of ["desktop_list_displays", "不確定是哪一個東西時，不要做"]) assert.ok(MEMBER_RULES.includes(part), part);
 });
 
-test("聽寫的時候視訊照樣傳，紅框也在", async () => {
+test("聽寫的時候視訊照樣傳，暈彩色框也在", async () => {
   const w = await sending(sound("front", 200, 400));
   w.buddy.dictate();
   await w.pass(1000);
