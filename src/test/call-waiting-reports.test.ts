@@ -478,7 +478,7 @@ test("真的通話程式把待回報放在 `input` 的最後一則，角色是 r
     if (init?.body) bodies.push(JSON.parse(String(init.body)));
     return new Response(JSON.stringify({ data: [{ id: "live-model" }], call_id: "call-1", sdp: "answer" }));
   }) as typeof globalThis.fetch;
-  const page: CallPage = { open: async () => "offer", answer: async () => {}, send: () => {}, hear: () => {}, silence: () => {}, close: () => {} };
+  const page: CallPage = { open: async () => "offer", answer: async () => {}, send: () => {}, hear: () => {}, sendVideo: async () => {}, stopVideo: () => {}, silence: () => {}, close: () => {} };
   const { clock } = makeCallFakes();
   const calls = new LiveCalls({ baseUrl: "https://router.test", apiKey: () => "k", fetch, clock, log: () => {}, newPage: () => page, voice: () => "bailin" });
   t.after(() => calls.endAll());

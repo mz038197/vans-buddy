@@ -1,7 +1,7 @@
 // The 假通話: a test writes events with times, and the fake clock sends them.
 // The shapes and the times come from the real 通話 of VC-329 (its comment 「給正式版用的經驗」). The sentences are made up.
 // A clean 假通話 hid two bugs there, so start from MESSY or from the builders below, not from one tidy event.
-import type { Call, CallBuddyPorts, CallEvent, CallPort, CallSetup, Clock, PageTurn, Slides, Speaker } from "../core/ports";
+import type { Call, CallBuddyPorts, CallEvent, CallPort, CallSetup, Clock, PageTurn, Slides, Speaker, VideoSource } from "../core/ports";
 import { makeFakes } from "./fakes";
 
 /** How the next 通話 goes. */
@@ -20,8 +20,11 @@ export function makeCallFakes({ call = {}, ...opts }: Parameters<typeof makeFake
   const calls = new FakeCalls(f.clock, call);
   const slides = new FakeSlides();
   const agent = Object.assign(f.agent, { stopMember: () => {} });
-  const ports: CallBuddyPorts = { ...f.ports, agent, call: calls, slides };
-  return { ...f, ports, calls, slides };
+  /** The name of each source that the 紅框 was for, and null for each time that it went away. */
+  const videoShown: (string | null)[] = [];
+  const view = { ...f.ports.view, showVideo: (source: VideoSource | null) => void videoShown.push(source && source.name) };
+  const ports: CallBuddyPorts = { ...f.ports, agent, call: calls, slides, view };
+  return { ...f, ports, calls, slides, videoShown };
 }
 
 /** A slide show runs and each step works, unless the test gives another answer. */
@@ -56,6 +59,12 @@ export class FakeCalls implements CallPort {
 export class FakeCall implements Call {
   /** What the 夥伴 gave the 前台 to say. "" means: say nothing more about this 派工. */
   readonly said: { text: string; delegation?: string }[] = [];
+  /** What the 前台 got to know in silence. */
+  readonly told: string[] = [];
+  /** 「send 螢幕 2」 and 「stop」, in their order. */
+  readonly videoLog: string[] = [];
+  /** How a source opens. */
+  opensVideo: () => Promise<void> = async () => {};
   /** false: the 前台 does not hear the teacher now. */
   hearing = true;
   reports = 0;
@@ -67,6 +76,16 @@ export class FakeCall implements Call {
 
   say(text: string, delegation?: string): void {
     this.said.push({ text, ...(delegation === undefined ? {} : { delegation }) });
+  }
+  tell(text: string): void {
+    this.told.push(text);
+  }
+  sendVideo({ name }: VideoSource): Promise<void> {
+    this.videoLog.push(`send ${name}`);
+    return this.opensVideo();
+  }
+  stopVideo(): void {
+    this.videoLog.push("stop");
   }
   setHearing(on: boolean): void {
     this.hearing = on;

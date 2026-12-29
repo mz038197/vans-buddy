@@ -126,9 +126,14 @@ export type CallEvent =
   | { type: "sound"; who: Speaker; on: boolean; atMs?: number }
   /** The 前台 gives a 派工. It has no words: they are in the 逐字稿. */
   | { type: "delegation"; id: string; atMs: number }
+  /** The 視訊 of this source stopped by itself, for example because the screen is gone. `source`: its id. `problem`: the reason for the teacher. */
+  | { type: "videoLost"; source: string; problem: string }
   /** The 通話 is over, or it could not start. `problem`: the reason in plain words for the teacher, when there is one. */
   | { type: "ended"; problem?: string };
 export type Speaker = "teacher" | "front";
+
+/** A screen that the teacher can choose for the 視訊. `name`: 「螢幕 2」. `place`: where it is, so that a 組員 finds the same one. */
+export interface VideoSource { id: string; name: string; place: string }
 
 /** The router answered, and the answer is a clear no. The message is the reason in plain words for the teacher. */
 export class CallRefused extends Error {}
@@ -142,6 +147,15 @@ export interface Call {
    * Nothing promises that the 前台 says it: only its `words` tell.
    */
   say(text: string, delegation?: string): void;
+  /** Let the 前台 know `text` in silence. It does not belong to a 派工. */
+  tell(text: string): void;
+  /**
+   * Send the 視訊 of this source, in place of the one before. Without this call, no image goes out. Resolves when the images go out,
+   * or when a newer sendVideo() or stopVideo() came. Rejects with a reason for the teacher.
+   */
+  sendVideo(source: VideoSource): Promise<void>;
+  /** From now on, no image goes out. The 通話 goes on. */
+  stopVideo(): void;
   /** false: the 前台 does not hear the teacher (聽寫). The 通話 goes on. */
   setHearing(on: boolean): void;
   /**
@@ -190,6 +204,8 @@ export interface Slides {
 export interface CallBuddyPorts extends BuddyPorts {
   call: CallPort;
   slides: Slides;
+  /** showVideo(): the 紅框 and the name of the source that the 前台 sees now. null: it sees nothing. */
+  view: BuddyPorts["view"] & { showVideo(source: VideoSource | null): void };
   /** stopMember(): stop the work of one 組員, by its agentId. It does nothing when that one does not work. */
   agent: AgentPort & { stopMember(member: string): void };
 }

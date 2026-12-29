@@ -34,6 +34,7 @@ import { wireWakeKey } from "./wake-key-ipc";
 import { fileLog } from "./log";
 import { PageVoice } from "./page-voice";
 import { PictureClick } from "./picture-click";
+import { flashScreen } from "./screen-flash";
 import { launchHelper } from "./helper-process";
 import { PowerPointSlides } from "./slides";
 import { clipboardPaste } from "./paste";
@@ -152,6 +153,11 @@ function start() {
       showBubble: (text) => send("buddy:bubble", text),
       hideBubble: () => send("buddy:bubble", null),
       playCue: (cue) => send("buddy:cue", cue),
+      showVideo: (source) => {
+        log(source ? `video ${source.name}` : "video off");
+        send("buddy:video", source && TEXT.sendingVideo(source.name));
+        if (source) flashScreen(source.id);
+      },
     },
     call: wireCalls({ apiKey: () => apiKeys.get(), clock, log, voice: settings.callVoice }),
     slides,

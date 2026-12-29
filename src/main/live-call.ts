@@ -1,6 +1,6 @@
 // The `call` port of the 新版 (ADR 0011): the router starts and ends a 通話, and the 通話頁 carries the sound and the
 // events between the 夥伴 and OpenAI. One rule is above the others: a 通話 that started must end, because it costs money.
-import { type Call, type CallEvent, type CallPort, CallRefused, type CallSetup, type Clock, type Speaker } from "../core/ports";
+import { type Call, type CallEvent, type CallPort, CallRefused, type CallSetup, type Clock, type Speaker, type VideoSource } from "../core/ports";
 import type { CallVoice } from "../core/call-voice";
 import { SILENCE_MS } from "../core/call-guard";
 import { TEXT } from "../core/text";
@@ -27,6 +27,8 @@ export type PageEvent =
   /** The connection broke. */
   | { type: "lost" }
   | { type: "data"; event: LiveEvent; at: number }
+  /** The 視訊 of this screen stopped by itself. */
+  | { type: "videoLost"; screen: string }
   | { type: "sound"; who: Speaker; on: boolean; at: number };
 
 /** The 通話頁: a window that nobody sees, with the microphone and the WebRTC connection of one 通話. */
@@ -38,7 +40,14 @@ export interface CallPage {
   send(event: LiveEvent): void;
   /** false: no sound goes out. */
   hear(on: boolean): void;
-  /** Close the microphone and the speaker for good. The connection stays, so send() still works. */
+  /**
+   * Send the images of this screen, by its Electron display id. Resolves when they go out, or when a newer sendVideo() or stopVideo() came.
+   * Rejects with a reason for the teacher.
+   */
+  sendVideo(screen: string): Promise<void>;
+  /** Close the screen, so that no image goes out. */
+  stopVideo(): void;
+  /** Close the microphone, the speaker and the screen for good. The connection stays, so send() still works. */
   silence(): void;
   close(): void;
 }
@@ -149,7 +158,8 @@ class LiveCall implements Call {
       this.open = true;
       this.interrupted = false;
       this.maybeConnected();
-    } else this.emit({ type: "sound", who: event.who, on: event.on, ...(this.session && { atMs: event.at - this.session.at }) });
+    } else if (event.type === "videoLost") this.emit({ type: "videoLost", source: event.screen, problem: TEXT.videoLost });
+    else this.emit({ type: "sound", who: event.who, on: event.on, ...(this.session && { atMs: event.at - this.session.at }) });
   }
 
   /** An event of OpenAI. Its times count from the start of the session. */
@@ -201,8 +211,24 @@ class LiveCall implements Call {
       type = "session.instructions.append";
       content = `Say this to the teacher now, in your own words: ${content}`;
     }
-    // OpenAI needs `delegation_id` in each of them. null means the whole 通話.
+    this.append(type, content, delegation);
+  }
+
+  /** OpenAI needs `delegation_id` in each of them. null means the whole 通話. */
+  private append(type: string, content: string, delegation?: string) {
     this.page.send({ type, event_id: `say-${++this.said}`, delegation_id: delegation ?? null, content });
+  }
+
+  tell(text: string): void {
+    if (!this.ending) this.append("session.instructions.append", text);
+  }
+
+  sendVideo({ id }: VideoSource): Promise<void> {
+    return this.page.sendVideo(id);
+  }
+
+  stopVideo(): void {
+    this.page.stopVideo();
   }
 
   setHearing(on: boolean): void {

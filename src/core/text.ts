@@ -50,6 +50,20 @@ export const TEXT = {
   // ---- 通話 (新版) ----
   connecting: "正在接通…",
   inCall: (time: string) => `通話中 ${time}`,
+  // The 視訊 (ADR 0011).
+  preparingVideo: "正在準備視訊",
+  /** Beside the 夥伴圖案, as long as the 前台 sees it. */
+  sendingVideo: (name: string) => `正在傳${name}`,
+  /** `n`: 1 is the main screen. */
+  screenName: (n: number) => `螢幕 ${n}`,
+  /** In real pixels, as desktop_list_displays gives them. */
+  screenPlace: (x: number, y: number, width: number, height: number) => `左上角 (${x}, ${y})，${width}×${height}`,
+  videoNotOpened: "這個螢幕打不開，所以沒有傳視訊。通話照樣繼續。",
+  videoNotAccepted: "OpenAI 沒有接受視訊，所以這次通話不能傳。通話照樣繼續。",
+  /** A screen is gone or new. */
+  videoLost: "螢幕有變動，所以視訊停了。通話照樣繼續。還要傳時，請再選一次螢幕。",
+  /** For the 組長, before the last line of a message. `place`: where this screen is. */
+  leadVideo: (name: string, place: string) => `【正在傳${name}給前台看（${place}）。你看不到。】`,
   stoppedAfterSteps: (steps: number) => `做到第 ${steps} 步。`,
   stoppedBeforeStart: "還沒有做任何一步。",
   /** In the bubble: more results wait for the next 通話. */
@@ -98,10 +112,14 @@ export const TEXT = {
   noSuchMember: (id: string) => `沒有停：沒有組員 ${id}。用 Agent 給你的 agentId 再試一次。`,
   memberStoppedBefore: "這個組員以前就停掉了，不用再停。",
   memberIsDone: "沒有停：這個組員已經做完了，沒有事可以停。做完的步驟不會復原。",
+  /** The answers to stop_video. */
+  videoStopped: "已經停止傳螢幕。前台已經知道現在看不到了，所以不用再說。",
+  videoIsOff: "現在沒有在傳螢幕，不用停。",
   useStopMember: "夥伴擋住這一步：停組員要用 mcp__vans__stop_member，不要用 TaskStop。",
   memberCannotStart: "夥伴擋住這一步：組員不能再開幫手。自己做這件事；做不到時，停下來告訴組長。",
   memberWorksInFront: "夥伴擋住這一步：組員不能在背景執行指令，請用 Bash 或 PowerShell 在前景跑，等它跑完。",
   memberCannotStop: "夥伴擋住這一步：組員不能停掉組員。有需要時告訴組長。",
+  memberCannotStopVideo: "夥伴擋住這一步：組員不能停止傳螢幕。有需要時告訴組長。",
   leaderStopped: "夥伴擋住這一步：老師說停。這一輪先結束，不要再做。",
   memberStopped: "夥伴擋住這一步：這個組員已經停掉，不能再叫回來。老師要接著做時，用 Agent 開新的組員，告訴它做到哪裡。",
   /** The last line of each message for the 組長. `words`: the teacher said something new in it. */
@@ -241,7 +259,7 @@ export const TEXT = {
   startFailed: "夥伴無法啟動",
   cannotCreateFolder: (folder: string, message: string) => `夥伴無法建立資料夾 ${folder}。\n${message}`,
   // ---- menus and dialogs ----
-  menu: { stopAll: "全部停止", settings: "設定", privacyMode: "隱私模式", newConversation: "開新對話", quit: "結束" },
+  menu: { stopAll: "全部停止", sendVideo: "傳視訊", stopVideo: "停止傳視訊", mainScreen: (name: string) => `${name}（主要）`, settings: "設定", privacyMode: "隱私模式", newConversation: "開新對話", quit: "結束" },
   pickPicture: "選擇夥伴的圖案",
   pngPictures: "PNG 圖片",
   /**

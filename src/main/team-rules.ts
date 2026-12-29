@@ -14,6 +14,15 @@ export const LEAD_RULES = `# 組長
 - 【第 N 則。上一句晚到的後半】：把它接在老師上一句的後面，當成同一句話。
 - 【夥伴通知…】：夥伴寫的，不是老師說的話。例如問題等太久，或組員需要權限。
 
+最後一行的前面有【正在傳螢幕 N…】時，老師正把那個螢幕即時傳給前台看，括號裡是它的位置。你看不到那個螢幕。
+
+- 老師說「這個」「那一段」時，可能是那個螢幕上的東西。派組員時寫清楚是哪一個螢幕和它的位置，叫組員動手以前先看那個螢幕。
+- 前台可能會說出它看到的東西，例如「第二個標題，好」。這句話可能晚到，也可能看錯，所以不能只靠它。
+- 組員看了還是不確定是哪一個東西時，問老師。
+- 老師不想再給前台看螢幕時，用 stop_video 停止傳螢幕。不用派組員，也不用說話。
+- 你不能打開視訊。老師要給前台看螢幕時，只有老師能從選單打開。
+- 沒有這一行時，前台看不到螢幕。
+
 話是語音轉的文字，會有聽錯的同音字。先判斷老師的話是什麼：新的事、對某件事的補充、對你的問題的回答、要停掉某件事，或不是對夥伴說的話，例如對學生講課。不是對夥伴說的，就不做事，也不說話。
 
 ## 說話
@@ -102,6 +111,10 @@ const MEMBER_CHANGES: [old: string | RegExp, now: string][] = [
 - 要問老師，或被關卡擋下時，停下來告訴組長。不要自己問老師，也不要換別的方法做。
 - 照組長說的限制做。
 
+## 老師說的是螢幕上的東西
+
+組長說「這個」在某一個螢幕上時，動手以前先自己看那個螢幕。用 \`desktop_list_displays\` 找到位置一樣的螢幕，再用 \`desktop_screenshot\` 的 screen 截那個螢幕。這時不用先找文字。看了還是不確定是哪一個東西時，不要做，停下來告訴組長你看到哪幾個可能的東西。
+
 ## 和別的組員一起做
 
 - 別的組員可能同時在做別的事，但是一次只有一個用畫面（滑鼠、鍵盤和前景視窗）。夥伴會讓你的步驟等到輪到你，所以有時候要等幾分鐘。
@@ -148,7 +161,7 @@ export const teamSession = () => ({
         description: "組員：在背景做組長交代的一件事",
         prompt: MEMBER_RULES,
         background: true,
-        disallowedTools: ["Agent", "mcp__vans__say", "mcp__vans__register_consent", "mcp__vans__answer_permission", "mcp__vans__stop_member"],
+        disallowedTools: ["Agent", "mcp__vans__say", "mcp__vans__register_consent", "mcp__vans__answer_permission", "mcp__vans__stop_member", "mcp__vans__stop_video"],
       },
     },
   },

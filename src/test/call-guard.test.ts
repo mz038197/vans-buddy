@@ -141,6 +141,8 @@ async function throughRouter() {
   let emit!: (event: PageEvent) => void;
   const did: string[] = [];
   const page: CallPage = {
+    sendVideo: async () => {},
+    stopVideo: () => {},
     open: async (onEvent) => ((emit = onEvent), "v=0"),
     answer: async () => {},
     send: () => {},
