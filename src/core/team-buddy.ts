@@ -1336,6 +1336,8 @@ export class TeamBuddy implements BuddyCore {
   /** The rules for the steps of the 組長 and of the 組員 that the gate alone does not know. */
   private refuse(tool: string, by: string, input: StepInput, id: string): string | null {
     if (by !== "") {
+      // It goes on after the 組員 is done, and then the 夥伴 cannot stop it.
+      if (tool === "Monitor" || ((tool === "Bash" || tool === "PowerShell") && input.run_in_background === true)) return TEXT.memberWorksInFront;
       // The 夥伴 does not hear of a subagent of a 組員, so it could not stop it.
       return { [START_MEMBER]: TEXT.memberCannotStart, [SAY]: TEXT.memberCannotSpeak, [ANSWER_PERMISSION]: TEXT.memberCannotPermit, [STOP_MEMBER]: TEXT.memberCannotStop }[tool] ?? null;
     }

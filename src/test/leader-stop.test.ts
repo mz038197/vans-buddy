@@ -49,6 +49,46 @@ test("組員不能再開幫手：它自己做，所以「停」以後沒有工�
   assert.ok(teamSession().claudeOptions.agents.member.disallowedTools.includes("Agent"));
 });
 
+/** A 組員 uses a skill that starts a helper (`context: fork`). `ms`: the time before the first step of the helper. */
+const skill = (ms: number, ...inside: FakeStep[][]): FakeStep => ({ tool: "Skill", input: { skill: "find-pictures" }, helper: "h1", inside, ms });
+for (const [when, one, before] of [
+  ["幫手正在做時", skill(0, [{ tool: "Read", ms: 400 }], [{ tool: "Grep" }]), ["Agent", "Skill", "Read"]],
+  ["幫手還沒做第一步時", skill(400, [{ tool: "Read" }], [{ tool: "Grep" }]), ["Agent", "Skill"]],
+] as const) {
+  test(`組員用技能開了幫手，${when}說「停」：夥伴停那個組員，幫手也停，後面一步都不做`, async (t) => {
+    const w = await atWork(t, { prompts: [[[startThing("找圖片", "m1", [one], [{ tool: OPEN }])]]] }, [...ONE_THING, ...teacherSays(6500, ["停"])]);
+    await w.until(() => w.ran().length === before.length);
+    await w.pass(3000);
+    await w.until(() => w.prompts().length === 2);
+    assert.ok(w.lines().some((m) => m.method === "session/cancel" && m.params.sessionId === "m1"));
+    await workTime();
+    assert.deepEqual(w.ran(), before);
+  });
+}
+
+test("沒有人說「停」時，技能開的幫手做得完，組員接著做", async (t) => {
+  const w = await atWork(t, { prompts: [[[startThing("找圖片", "m1", [skill(0, [{ tool: "Read" }], [{ tool: "Grep" }])], [{ tool: OPEN }])]]] });
+  await w.until(() => w.ran().includes(OPEN));
+  assert.deepEqual(w.ran(), ["Agent", "Skill", "Read", "Grep", OPEN]);
+  assert.deepEqual(w.told(), []);
+});
+
+// Such a command goes on after its 組員 is done, and then no stop reaches it (tried with the real one, VC-760).
+for (const step of [
+  { tool: "Bash", input: { command: "npm run watch", run_in_background: true } },
+  { tool: "PowerShell", input: { command: "npm run watch", run_in_background: true } },
+  { tool: "Monitor", input: { command: "tail -f log.txt", description: "看記錄" } },
+]) {
+  test(`組員在背景用 ${step.tool} 執行指令：關卡擋住，請它在前景跑；它在前景跑就照做`, async (t) => {
+    const shell = step.tool === "PowerShell" ? "PowerShell" : "Bash";
+    const front = [[{ tool: shell, input: { command: "npm test" } }], [{ tool: shell, input: { command: "npm test", run_in_background: false } }]];
+    const w = await atWork(t, { prompts: [[[startThing("跑測試", "m1", [step], ...front)]]] });
+    await w.until(() => w.ran().length === 3);
+    assert.deepEqual(w.told(), [TEXT.memberWorksInFront]);
+    assert.deepEqual(w.ran(), ["Agent", shell, shell]);
+  });
+}
+
 test("老師說的話裡有「停」，但不是整句：夥伴不停", async (t) => {
   const w = await atWork(t, { prompts: [[[HANDOUT]]] }, [...ONE_THING, ...teacherSays(6500, ["停車場在哪裡"])]);
   await w.until(() => w.started.length === 1);

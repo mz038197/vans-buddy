@@ -65,6 +65,8 @@ export interface FakeStep {
   inside?: FakeStep[][];
   /** With `inside`: a background 組員 with this agentId does them. The tool gives its result at once. */
   member?: string;
+  /** With `inside`: a skill of a 組員 starts a helper with this agentId, and it does them while the skill runs. ACP does not show it. A stop of the 組員 ends it too, as with the real one (VC-760). */
+  helper?: string;
   /** With `member`: it goes on after a stop, so only the 夥伴 holds its later steps back. */
   deaf?: boolean;
   /** What Claude Code writes before the step. It is no tool call. */
@@ -99,9 +101,9 @@ const alive = (sessionId: string) => (gone.get(sessionId)!.signal.aborted ? new 
  * Like Claude Code in VC-337: ACP shows all the tool calls of a batch first. Each one then asks the PreToolUse hook. A refused
  * one has no PostToolUse hook. It does not stop by itself after session/cancel, so only the gate holds the steps back.
  */
-async function runBatches(sessionId: string, batches: FakeStep[][], parent?: string, member?: string) {
+async function runBatches(sessionId: string, batches: FakeStep[][], parent?: string, member?: string, helper?: string) {
   const worker = member === undefined ? undefined : workers.get(member);
-  const agent = member ? { agent_id: member } : parent && { agent_id: `agent-of-${parent}` };
+  const agent = member ? { agent_id: helper ?? member } : parent && { agent_id: `agent-of-${parent}` };
   // With the capability, a background 組員 has its own ACP session, with its agentId as the id.
   const updates = (subagents && member) || sessionId;
   const told = (text: string) => logFile && appendFileSync(logFile, JSON.stringify({ told: text }) + "\n");
@@ -124,12 +126,12 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
     }
     return false;
   };
-  const run = async ({ id, tool, input = {}, response = "ok", how, permission, ms = 0, inside, member: starts, deaf }: FakeStep & { id: string }) => {
+  const run = async ({ id, tool, input = {}, response = "ok", how, permission, ms = 0, inside, member: starts, helper: opens, deaf }: FakeStep & { id: string }) => {
     const step = { tool_use_id: id, tool_name: tool, tool_input: input };
     if (how === "lost") return;
     // The adapter does not send the call that starts a 組員, only one that failed.
     const over = (status: string): void => {
-      if (!(subagents && starts && status === "completed")) update(updates, { sessionUpdate: "tool_call_update", toolCallId: id, status });
+      if (!(subagents && starts && status === "completed") && !helper) update(updates, { sessionUpdate: "tool_call_update", toolCallId: id, status });
     };
     // Claude Code looks at the task before any hook.
     const notRunning = tool === "TaskStop" && !workers.has(String(input.task_id));
@@ -151,8 +153,10 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
         const work = background(sessionId, inside, id, starts, deaf, updates);
         if (!subagents) await work;
       }
-    } else if (inside) await runBatches(sessionId, inside, id);
+    } else if (inside && !opens) await runBatches(sessionId, inside, id);
     await new Promise((resolve) => setTimeout(resolve, ms));
+    // `ms` is the time before the helper does its first step.
+    if (inside && opens && !worker?.stopped) await runBatches(sessionId, inside, id, member, opens);
     await alive(sessionId);
     let failed = how === "fails";
     const own = /^mcp__vans__(ask_teacher|register_consent|say|answer_permission|stop_member|long_work)$/.exec(tool)?.[1];
@@ -173,7 +177,7 @@ async function runBatches(sessionId: string, batches: FakeStep[][], parent?: str
     const steps = batch.map((step) => ({ ...step, id: `toolu_${nextOwnId++}` }));
     for (const { id, tool, writes, member: starts } of steps) {
       if (writes) update(updates, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: writes } });
-      if (!(subagents && starts)) update(updates, { sessionUpdate: "tool_call", toolCallId: id, title: tool, status: "pending", _meta: { claudeCode: { toolName: tool, ...(parent && { parentToolUseId: parent }) } } });
+      if (!(subagents && starts) && !helper) update(updates, { sessionUpdate: "tool_call", toolCallId: id, title: tool, status: "pending", _meta: { claudeCode: { toolName: tool, ...(parent && { parentToolUseId: parent }) } } });
     }
     const group: Promise<void>[] = [];
     for (const step of steps) {
