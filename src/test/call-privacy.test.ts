@@ -127,8 +127,10 @@ test("掛斷後：待回報只顯示和只說「完成」或「失敗」；念�
     if (ok) await t.agent.reply("王小明 60 分。");
     else await t.agent.fail("找不到 王小明.xlsx");
     assert.deepEqual({ ...t.view }, { state: ok ? "idle" : "error", bubble: word });
-    await t.pass(60_000);
+    await t.pass(14_999);
     assert.equal(t.view.bubble, word);
+    await t.pass(1);
+    assert.equal(t.view.bubble, null);
     const next = await t.callAgain(frontSays(500, heard));
     assert.ok(next.setup.opening!.endsWith(`待回報：\n1. ${ok ? "結果" : "沒有做成"}：${word}`), next.setup.opening);
     await t.pass(6000);
