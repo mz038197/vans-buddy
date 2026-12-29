@@ -12,7 +12,7 @@ export interface DispatchEvents {
   onPageTurn(id: string, to: PageTurn, sentence: TeacherSentence): void;
   /** The whole sentence is 「開新對話」. It ends this 通話. */
   onNewConversation(): void;
-  /** The 夥伴 stopped the 視訊 when it saw this sentence. */
+  /** This sentence is 「不要看了」 about the 視訊, and the 夥伴 did it when it saw the words. */
   stoppedVideo(sentence: TeacherSentence): boolean;
   /** This 派工 is for such a sentence. */
   onVideoStop(id: string, sentence: TeacherSentence): void;

@@ -72,7 +72,7 @@ interface Talk {
   /** When the 前台 got words to say: from the 組長, or why Claude Code failed. */
   readonly saidAt: number[];
   readonly video: CallVideo;
-  /** The start of each 「不要看了」 that stopped the 視訊. */
+  /** The start of each 「不要看了」 that was about the 視訊. */
   readonly videoStops: Set<number>;
   /** The last 「停」 or 「全部停」. */
   lastStop: { untilMs: number; all: boolean };
@@ -391,7 +391,7 @@ export class TeamBuddy implements BuddyCore {
       onOther: decided,
     });
     const idle = new IdleRule(this.ports.clock, () => this.endCall(undefined, "the 前台 did nothing for 20 seconds"));
-    const video = new CallVideo(call, this.ports.view, {
+    const video = new CallVideo(this.ports.clock, call, this.ports.view, {
       onChange: () => this.look.render(),
       onProblem: (problem) => this.look.show(fixed(problem), true),
     });
@@ -1090,9 +1090,9 @@ export class TeamBuddy implements BuddyCore {
     this.stop(all, sentence.startMs);
   }
 
-  /** 「不要看了」 stops the 視訊 without a 派工. The 組長 does not get the sentence. Without 視訊, it can mean something else, so then it is for the 組長. */
+  /** 「不要看了」 stops the 視訊 without a 派工. The 組長 does not get the sentence. Later without 視訊, it can mean something else, so then it is for the 組長. */
   private stopVideoWhenSaid(talk: Talk, sentence: TeacherSentence) {
-    if (!talk.video.chosen || !sentence.says(STOP_VIDEO)) return;
+    if (!talk.video.onOrJustStopped || !sentence.says(STOP_VIDEO)) return;
     talk.video.stop();
     talk.videoStops.add(sentence.startMs);
     talk.connected?.messages.leaveOut(sentence);

@@ -119,7 +119,7 @@ const call = {
   },
 };
 
-/** The track stops at once, so no new image comes also while the sender still has it. */
+/** The track stops at once. So no new image comes, even while the sender still has the track. */
 function closeScreen() {
   if (!screenTrack) return;
   screenTrack.stop();

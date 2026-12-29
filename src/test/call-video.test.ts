@@ -226,6 +226,21 @@ test("不是整句時不停；沒有在傳時，「不要看了」照樣交給�
   assert.match(off.agent.prompts[0], /老師：不要看了/);
 });
 
+test("視訊剛停，老師又說一次「不要看了」：也不經過組長；過了 10 秒才當成別的事", async () => {
+  const again = [...teacherSays(1000, ["不要看了"]), ...teacherSays(4000, ["不要看了"]), ...delegation(5200, "v"), ...frontSays(6000, "好。")];
+  const said = await sending(again);
+  await said.to(12_000);
+  assert.deepEqual(said.agent.prompts, []);
+  assert.deepEqual(said.call.videoLog, ["send 螢幕 2", "stop"]);
+  assert.deepEqual(said.call.said, [{ text: "", delegation: "v" }]);
+  const menu = await sending([...teacherSays(2000, ["不要看了"]), ...delegation(3200), ...teacherSays(15_000, ["不要看了"]), ...delegation(16_200)]);
+  menu.buddy.video.stop();
+  await menu.to(8000);
+  assert.deepEqual(menu.agent.prompts, []);
+  await menu.to(20_000);
+  assert.equal(menu.agent.prompts.length, 1);
+});
+
 test("用說的不能打開視訊：「看螢幕 2」交給組長，不送影像", async () => {
   const w = await inCall([...teacherSays(1000, ["看螢幕 2"]), ...delegation(2800), ...staysOn(20_000)]);
   await w.to(9000);
