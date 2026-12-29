@@ -1379,8 +1379,8 @@ export class TeamBuddy implements BuddyCore {
       // The 夥伴 does not hear of a subagent of a 組員, so it could not stop it.
       return { [START_MEMBER]: TEXT.memberCannotStart, [SAY]: TEXT.memberCannotSpeak, [ANSWER_PERMISSION]: TEXT.memberCannotPermit, [STOP_MEMBER]: TEXT.memberCannotStop, [STOP_VIDEO]: TEXT.memberCannotStopVideo }[tool] ?? null;
     }
-    // Claude Code needs a moment to end a turn that was stopped, also one without a prompt. The end of the notice shows that it is over.
-    if ([...this.prompts].some((prompt) => prompt.stopped || prompt.kind === "allStopped")) return TEXT.leaderStopped;
+    // Claude Code needs a moment to end a turn that was stopped, also one without a prompt. The end of the notice shows that it is over. stop_video may still run: it only ends what the 前台 sees.
+    if (tool !== STOP_VIDEO && [...this.prompts].some((prompt) => prompt.stopped || prompt.kind === "allStopped")) return TEXT.leaderStopped;
     if (tool === REGISTER_CONSENT && this.notAgreed) return TEXT.cannotRegister(this.notAgreed.why);
     if (tool === "TaskStop") return TEXT.useStopMember;
     if (!LEAD_TOOLS.has(tool)) return TEXT.onlyMembersWork;
