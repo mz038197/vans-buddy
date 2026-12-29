@@ -1,5 +1,5 @@
 // The tools of the 夥伴 MCP that reach the teacher. The old core has ask_teacher: a 確認點 or a 反問, and the call waits until the teacher
-// answers (or the time is over). The 新版 has the five tools of the 組長 (teamTools): it speaks, and it reads the answers itself.
+// answers (or the time is over). The 新版 has the six tools of the 組長 (teamTools): it speaks, and it reads the answers itself.
 import { z } from "zod";
 import { SAY_KINDS, type LeadSays, type TeamBuddy } from "../core/team-buddy";
 import { answerForAgent, type ConfirmedAction, type TeacherAnswer, type TeacherQuestion } from "../core/teacher-question";
@@ -89,8 +89,18 @@ export function stopVideoTool(buddy: () => { stopVideo(): string }): BuddyTool {
   });
 }
 
+/** For the 組長 only: end the 通話 (ADR 0011). No tool starts one: only the teacher does. `buddy`: the 夥伴核心, a TeamBuddy. */
+export function hangUpTool(buddy: () => { hangUp(): string }): BuddyTool {
+  return defineTool({
+    name: "hang_up",
+    description: "Only for the 組長: end the 通話, because the teacher wants to hang up. Each 組員 goes on with its work. Nothing here can start a 通話 again.",
+    inputSchema: {},
+    run: () => buddy().hangUp(),
+  });
+}
+
 /** All tools of the 組長. */
-export const teamTools = (buddy: () => TeamBuddy): BuddyTool[] => [sayTool(buddy), registerConsentTool(() => buddy().toolGate), answerPermissionTool(buddy), stopMemberTool(buddy), stopVideoTool(buddy)];
+export const teamTools = (buddy: () => TeamBuddy): BuddyTool[] => [sayTool(buddy), registerConsentTool(() => buddy().toolGate), answerPermissionTool(buddy), stopMemberTool(buddy), stopVideoTool(buddy), hangUpTool(buddy)];
 
 /** Only for the old core. */
 export function askTeacherTool(teacher: TeacherAsker): BuddyTool {

@@ -41,9 +41,10 @@ const ANSWER_PERMISSION = "mcp__vans__answer_permission";
 const REGISTER_CONSENT = "mcp__vans__register_consent";
 const STOP_MEMBER = "mcp__vans__stop_member";
 const STOP_VIDEO = "mcp__vans__stop_video";
+const END_CALL = "mcp__vans__hang_up";
 /** The only tools of the 組長: it does not work on the computer itself. */
 const FIND_TOOL = "ToolSearch";
-const LEAD_TOOLS = new Set(["Agent", "SendMessage", FIND_TOOL, "mcp__vans__say", REGISTER_CONSENT, ANSWER_PERMISSION, STOP_MEMBER, STOP_VIDEO]);
+const LEAD_TOOLS = new Set(["Agent", "SendMessage", FIND_TOOL, "mcp__vans__say", REGISTER_CONSENT, ANSWER_PERMISSION, STOP_MEMBER, STOP_VIDEO, END_CALL]);
 const START_MEMBER = "Agent";
 const CALL_MEMBER = "SendMessage";
 const SAY = "mcp__vans__say";
@@ -570,6 +571,13 @@ export class TeamBuddy implements BuddyCore {
     if (this.video.chosen === null) return TEXT.videoIsOff;
     this.video.stop();
     return TEXT.videoStopped;
+  }
+
+  /** The 組長 understood that the teacher wants to end the 通話. The 組員 go on. Returns what the 組長 must know. */
+  hangUp(): string {
+    if (!this.talk) return TEXT.noCall;
+    this.endCall(undefined, "the 組長 hung up");
+    return TEXT.hungUp;
   }
 
   /** A 聽寫 of the teacher starts, or its text is pasted. Until then the 前台 hears nothing, and steps that use the 畫面 wait. */
@@ -1377,10 +1385,10 @@ export class TeamBuddy implements BuddyCore {
       // It goes on after the 組員 is done, and then the 夥伴 cannot stop it.
       if (tool === "Monitor" || ((tool === "Bash" || tool === "PowerShell") && input.run_in_background === true)) return TEXT.memberWorksInFront;
       // The 夥伴 does not hear of a subagent of a 組員, so it could not stop it.
-      return { [START_MEMBER]: TEXT.memberCannotStart, [SAY]: TEXT.memberCannotSpeak, [ANSWER_PERMISSION]: TEXT.memberCannotPermit, [STOP_MEMBER]: TEXT.memberCannotStop, [STOP_VIDEO]: TEXT.memberCannotStopVideo }[tool] ?? null;
+      return { [START_MEMBER]: TEXT.memberCannotStart, [SAY]: TEXT.memberCannotSpeak, [ANSWER_PERMISSION]: TEXT.memberCannotPermit, [STOP_MEMBER]: TEXT.memberCannotStop, [STOP_VIDEO]: TEXT.memberCannotStopVideo, [END_CALL]: TEXT.memberCannotHangUp }[tool] ?? null;
     }
-    // Claude Code needs a moment to end a turn that was stopped, also one without a prompt. The end of the notice shows that it is over. stop_video may still run: it only ends what the 前台 sees.
-    if (tool !== STOP_VIDEO && [...this.prompts].some((prompt) => prompt.stopped || prompt.kind === "allStopped")) return TEXT.leaderStopped;
+    // Claude Code needs a moment to end a turn that was stopped, also one without a prompt. The end of the notice shows that it is over. stop_video and hang_up may still run: they only end what the 前台 sees, or the 通話.
+    if (tool !== STOP_VIDEO && tool !== END_CALL && [...this.prompts].some((prompt) => prompt.stopped || prompt.kind === "allStopped")) return TEXT.leaderStopped;
     if (tool === REGISTER_CONSENT && this.notAgreed) return TEXT.cannotRegister(this.notAgreed.why);
     if (tool === "TaskStop") return TEXT.useStopMember;
     if (!LEAD_TOOLS.has(tool)) return TEXT.onlyMembersWork;

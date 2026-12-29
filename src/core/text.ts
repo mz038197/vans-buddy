@@ -115,11 +115,15 @@ export const TEXT = {
   /** The answers to stop_video. */
   videoStopped: "已經停止傳螢幕。前台已經知道現在看不到了，所以不用再說。",
   videoIsOff: "現在沒有在傳螢幕，不用停。",
+  /** The answers to hang_up. */
+  hungUp: "通話已經結束，不用再說。組員照樣做事。",
+  noCall: "現在沒有通話，不用掛斷。",
   useStopMember: "夥伴擋住這一步：停組員要用 mcp__vans__stop_member，不要用 TaskStop。",
   memberCannotStart: "夥伴擋住這一步：組員不能再開幫手。自己做這件事；做不到時，停下來告訴組長。",
   memberWorksInFront: "夥伴擋住這一步：組員不能在背景執行指令，請用 Bash 或 PowerShell 在前景跑，等它跑完。",
   memberCannotStop: "夥伴擋住這一步：組員不能停掉組員。有需要時告訴組長。",
   memberCannotStopVideo: "夥伴擋住這一步：組員不能停止傳螢幕。有需要時告訴組長。",
+  memberCannotHangUp: "夥伴擋住這一步：組員不能結束通話。有需要時告訴組長。",
   leaderStopped: "夥伴擋住這一步：老師說停。這一輪先結束，不要再做。",
   memberStopped: "夥伴擋住這一步：這個組員已經停掉，不能再叫回來。老師要接著做時，用 Agent 開新的組員，告訴它做到哪裡。",
   /** The last line of each message for the 組長. `words`: the teacher said something new in it. */
