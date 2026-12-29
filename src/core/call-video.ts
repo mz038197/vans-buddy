@@ -1,5 +1,5 @@
 // The 視訊 of one 通話 (ADR 0011 「視訊」): what the 前台 sees, and that the teacher and the 前台 know it.
-import { seesNothing, seesScreen } from "./front";
+import { seesNothing, seesVideo } from "./front";
 import type { Call, CallBuddyPorts, VideoSource } from "./ports";
 
 export class CallVideo {
@@ -9,6 +9,14 @@ export class CallVideo {
   private opening: VideoSource | null = null;
   /** The 前台 thinks that it sees something. */
   private told = false;
+  private choice = 0;
+
+  /** A stop or a newer choice cancels the lookup, even before a device opens. */
+  async findCameras() {
+    const choice = ++this.choice;
+    const cameras = await this.call.cameras();
+    return choice === this.choice ? cameras : null;
+  }
 
   constructor(
     private readonly call: Call,
@@ -31,6 +39,7 @@ export class CallVideo {
 
   /** Returns why it did not open, or null. Also null when the teacher stopped it or chose again: `source` tells what goes out. */
   async send(source: VideoSource): Promise<string | null> {
+    this.choice++;
     if (this.chosen?.id === source.id) return null;
     // Also when the new one does not open: the teacher does not want the old one any more.
     this.halt();
@@ -53,13 +62,14 @@ export class CallVideo {
     this.sent = mine;
     this.told = true;
     this.view.showVideo(mine);
-    this.call.tell(seesScreen(mine.name));
+    this.call.tell(seesVideo(mine.name));
     this.events.onChange();
     return null;
   }
 
   /** The teacher does not want it any more, or 隱私模式 came. */
   stop(): void {
+    this.choice++;
     if (!this.chosen) return;
     this.halt();
     this.tellNothing();
@@ -73,6 +83,7 @@ export class CallVideo {
 
   /** The 通話 is over. */
   close(): void {
+    this.choice++;
     this.halt();
   }
 

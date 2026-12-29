@@ -1,10 +1,11 @@
 // The real `call` port of the 新版 (VC-338): a 通話 through the router. The tests use the 夥伴核心, a fake fetch, a fake
 // 通話頁 and the fake clock. No network, no window and no sound. The key, the SDP and the words here are made up.
+import { TEXT } from "../core/text";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createBuddy } from "../core/buddy-core";
 import type { CallVoice } from "../core/call-voice";
-import { CallRefused, type CallEvent } from "../core/ports";
+import { CallRefused, type VideoSource, type CallEvent } from "../core/ports";
 import { type CallPage, endCallsBeforeQuit, LiveCalls, type PageEvent } from "../main/live-call";
 import { makeCallFakes } from "./fake-call";
 import { flush } from "./fakes";
@@ -62,6 +63,7 @@ class FakePage implements CallPage {
     this.note(event.type);
   }
   hear = (on: boolean) => this.note(`hear ${on}`);
+  cameras = async (): Promise<VideoSource[]> => [];
   opensVideo: () => Promise<void> = async () => {};
   sendVideo(screen: string) {
     this.note(`video ${screen}`);
@@ -235,7 +237,7 @@ test("視訊：螢幕有變動時停止並說原因；掛斷時先停視訊，�
   await w.connect();
   w.buddy.video!.send(SCREEN);
   await flush();
-  w.pages[0].emit({ type: "videoLost", screen: "22" });
+  w.pages[0].emit({ type: "videoLost", source: "22", problem: TEXT.videoLost });
   assert.match(w.view.bubble!, /螢幕有變動，所以視訊停了/);
   assert.equal(w.view.state, "in-call");
   assert.ok(w.pages[0].did.includes("no video"));
@@ -549,4 +551,27 @@ test("log 沒有 key、SDP、通話編號或說過的話，也沒有 router 和 
   assert.match(log, /live connected \d+ms/);
   assert.match(log, /live sessions: 429 live_rate_limited/);
   assert.doesNotMatch(log, /secret|call_1|Bearer|v=0/);
+});
+
+test("從選單開鏡頭，拔除時仍可通話，隱私模式停止後不會自動重開", async () => {
+  const w = world();
+  await w.connect();
+  const page = w.pages[0];
+  const camera = { id: "camera:a", name: "鏡頭：前方", place: "" };
+  page.cameras = async () => [camera];
+  const video = w.buddy.video!;
+  const [source] = await video.cameras();
+  video.send(source);
+  await flush();
+  page.emit({ type: "videoLost", source: camera.id, problem: TEXT.cameraLost });
+  assert.match(w.view.bubble!, /鏡頭已中斷/);
+  assert.equal(w.view.state, "in-call");
+  video.send(source);
+  await flush();
+  w.buddy.settingsChanged({ privacyMode: true });
+  assert.deepEqual(await video.cameras(), []);
+  w.buddy.settingsChanged({ privacyMode: false });
+  assert.equal(video.chosen, null);
+  assert.deepEqual(w.videoShown, [camera.name, null, camera.name, null]);
+  assert.equal(w.router.count(SESSIONS), 1);
 });

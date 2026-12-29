@@ -1,4 +1,5 @@
 /* The border of the screen that the 前台 starts to see. src/main/screen-flash.ts closes the window. */
+@import "video.css";
 html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
-body { box-sizing: border-box; border: 12px solid #ff3b30; animation: flash 1.4s ease-in-out both; }
+body { box-sizing: border-box; border: 12px solid transparent; border-image: var(--video-gradient) 1; box-shadow: inset 0 0 0 2px #356b9e; animation: flash 1.4s ease-in-out both; }
 @keyframes flash { 0%, 50%, 100% { opacity: 0; } 15%, 35%, 65%, 85% { opacity: 1; } }

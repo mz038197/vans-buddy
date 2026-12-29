@@ -20,7 +20,7 @@ export function makeCallFakes({ call = {}, ...opts }: Parameters<typeof makeFake
   const calls = new FakeCalls(f.clock, call);
   const slides = new FakeSlides();
   const agent = Object.assign(f.agent, { stopMember: () => {} });
-  /** The name of each source that the 紅框 was for, and null for each time that it went away. */
+  /** The name of each source that the 暈彩色框 was for, and null for each time that it went away. */
   const videoShown: (string | null)[] = [];
   /** The screens of the computer. A test can change the list. */
   const screens: VideoSource[] = [
@@ -69,6 +69,7 @@ export class FakeCall implements Call {
   /** 「send 螢幕 2」 and 「stop」, in their order. */
   readonly videoLog: string[] = [];
   /** How a source opens. */
+  cameras = async (): Promise<VideoSource[]> => [];
   opensVideo: () => Promise<void> = async () => {};
   /** false: the 前台 does not hear the teacher now. */
   hearing = true;

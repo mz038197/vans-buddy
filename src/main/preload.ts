@@ -13,7 +13,8 @@ contextBridge.exposeInMainWorld("buddy", {
   // main -> 夥伴 page
   onState: (fn: Listener<string>) => on("buddy:state", fn),
   onBubble: (fn: Listener<string | null>) => on("buddy:bubble", fn),
-  onVideo: (fn: Listener<string | null>) => on("buddy:video", fn),
+  onVideo: (fn: Listener<{ text: string; camera: boolean } | null>) => on("buddy:video", fn),
+  onPreview: (fn: Listener<string>) => on("buddy:preview", fn),
   onCue: (fn: Listener<string>) => on("buddy:cue", fn),
   onRecord: (fn: Listener<boolean>) => on("buddy:record", fn),
   onSpeak: (fn: Listener<{ id: number; text: string; lang: string; voices: string[] }>) => on("buddy:speak", fn),

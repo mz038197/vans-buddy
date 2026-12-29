@@ -3,7 +3,7 @@
 import { BrowserWindow, dialog, ipcMain, Menu, type Tray } from "electron";
 import path from "node:path";
 import type { BuddyCore } from "../core/buddy-core";
-import type { CallBuddyPorts } from "../core/ports";
+import type { CallBuddyPorts, VideoSource } from "../core/ports";
 import { loadLook } from "./look";
 import { TEXT } from "../core/text";
 import { buddyMenu, type MenuActions } from "./menu";
@@ -43,16 +43,15 @@ export function wireLook({ root, buddy, settings, screens, buddyWindow, tray, pi
   const sendLook = () => buddyWindow.webContents.send("buddy:look", loadLook(settings.load(), defaults));
 
   const { video } = buddy;
-  const videoMenu = () => video && {
-    sources: screens.list(),
-    control: video,
+  const menu = (cameras: VideoSource[] = []) => {
+    const sources = video ? [...screens.list(), ...cameras] : [];
+    return Menu.buildFromTemplate(buddyMenu({ ...actions, setPrivacyMode }, settings.load().privacyMode, video && { sources, control: video }));
   };
-  const menu = () => Menu.buildFromTemplate(buddyMenu({ ...actions, setPrivacyMode }, settings.load().privacyMode, videoMenu()));
   // With 視訊, the menu follows the 通話 and the screens of this moment, so the tray gets a new one at each right click.
   const refreshMenu = () => {
     if (!video) tray.setContextMenu(menu());
   };
-  if (video) tray.on("right-click", () => tray.popUpContextMenu(menu()));
+  if (video) tray.on("right-click", async () => tray.popUpContextMenu(menu(await video.cameras())));
 
   // Tell the 夥伴核心, the tray and every open settings window about a change.
   const changed = (next: Settings) => {
@@ -66,9 +65,9 @@ export function wireLook({ root, buddy, settings, screens, buddyWindow, tray, pi
 
   changed(settings.load());
   buddyWindow.webContents.on("did-finish-load", sendLook);
-  ipcMain.on("buddy:menu", () => {
+  ipcMain.on("buddy:menu", async () => {
     picture.menuOpened();
-    menu().popup({ window: buddyWindow, callback: () => picture.menuClosed() });
+    menu(await video?.cameras()).popup({ window: buddyWindow, callback: () => picture.menuClosed() });
   });
 
   ipcMain.handle("settings:look", () => lookSettings(settings.load()));

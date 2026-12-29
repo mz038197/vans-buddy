@@ -1,3 +1,4 @@
+@import "video.css";
 html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; font-family: "Microsoft JhengHei UI", "Noto Sans TC", sans-serif; }
 /* --inset: the space between the 夥伴圖案 and the right and bottom window edges. It keeps the 聽取中 glow inside the window. */
 body { position: relative; --inset: 48px; }
@@ -37,9 +38,32 @@ body { position: relative; --inset: 48px; }
 /* 通話中 (新版): a wide green ring that goes out like a sound, so the teacher sees that the voice goes out now. */
 .buddy.in-call { box-shadow: 0 0 0 5px #34c759, 0 0 22px 10px rgba(52, 199, 89, 0.75); animation: in-call 1.6s ease-out infinite; }
 @keyframes in-call { 0% { box-shadow: 0 0 0 5px #34c759, 0 0 0 6px rgba(52, 199, 89, 0.7); } 100% { box-shadow: 0 0 0 5px #34c759, 0 0 8px 32px rgba(52, 199, 89, 0); } }
-/* 視訊 (新版): the 前台 sees a screen now. The outline is there in every state, also over the green ring of the 通話. */
-.sends-video .buddy { outline: 6px solid #ff3b30; outline-offset: 6px; }
-.video { position: absolute; right: calc(var(--inset) + 138px); bottom: calc(var(--inset) + 8px); padding: 4px 10px; border-radius: 8px; background: #ff3b30; color: #fff; font-size: 16px; font-weight: 600; white-space: nowrap; pointer-events: none; }
+/* 視訊 stays visible during every state, including dictation. */
+.sends-video::after {
+  content: ""; position: absolute; pointer-events: none;
+  right: calc(var(--inset) - 14px); bottom: calc(var(--inset) - 14px);
+  width: 148px; height: 148px; border-radius: 50%;
+  background: radial-gradient(circle, transparent 64px, #326391 65px, transparent 66px 72px, #326391 73px),
+              var(--video-gradient);
+  mask: radial-gradient(circle, transparent 64px, black 65px);
+}
+.video {
+  position: absolute; right: calc(var(--inset) + 146px); bottom: 18px;
+  max-width: 176px; box-sizing: border-box; color: #142d49;
+  background: var(--video-gradient); border: 1px solid #356b9e; border-radius: 12px;
+  box-shadow: 0 2px 8px #10295242; padding: 5px;
+}
+.video:has(#preview.hidden) { bottom: var(--inset); }
+.video-title { display: flex; align-items: center; gap: 4px; padding: 2px 4px; font-size: 15px; font-weight: 700; line-height: 20px; overflow-wrap: anywhere; text-wrap: balance; }
+#toggle-preview {
+  flex: none; width: 24px; height: 24px; cursor: pointer;
+  border: 1px solid #496b94; background: #ffffff85; color: inherit; border-radius: 7px;
+}
+#toggle-preview:hover { background: white; }
+#toggle-preview::after { content: ""; display: inline-block; width: 6px; height: 6px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+#toggle-preview[aria-expanded="false"]::after { transform: translateY(1px) rotate(225deg); }
+#preview { display: block; width: 164px; height: 92px; object-fit: contain; background: #14263a; border-radius: 7px; margin-top: 4px; }
+.sends-video .think { bottom: calc(var(--inset) + 110px); right: calc(var(--inset) + 92px); }
 /* Blink for a custom picture without an eyes-closed copy. */
 .buddy.blink { transform: scaleY(0.94); }
 

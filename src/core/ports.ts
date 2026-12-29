@@ -132,7 +132,7 @@ export type CallEvent =
   | { type: "ended"; problem?: string };
 export type Speaker = "teacher" | "front";
 
-/** A screen that the teacher can choose for the 視訊. `name`: 「螢幕 2」. `place`: where it is, so that a 組員 finds the same one. */
+/** A screen or camera that the teacher can choose for the 視訊. `name`: 「螢幕 2」. `place`: where it is, so that a 組員 finds the same one. */
 export interface VideoSource { id: string; name: string; place: string }
 
 /** The router answered, and the answer is a clear no. The message is the reason in plain words for the teacher. */
@@ -149,6 +149,7 @@ export interface Call {
   say(text: string, delegation?: string): void;
   /** Let the 前台 know `text` in silence. It does not belong to a 派工. */
   tell(text: string): void;
+  cameras(): Promise<VideoSource[]>;
   /**
    * Send the 視訊 of this source, in place of the one before. Without this call, no image goes out. Resolves when the images go out,
    * or when a newer sendVideo() or stopVideo() came. Rejects with a reason for the teacher.
@@ -206,7 +207,7 @@ export interface CallBuddyPorts extends BuddyPorts {
   slides: Slides;
   /** The screens of this computer now, for the 視訊. The first one is the main screen, and the menu shows them in the same order. */
   screens: { list(): VideoSource[] };
-  /** showVideo(): the 紅框 and the name of the source that the 前台 sees now. null: it sees nothing. */
+  /** showVideo(): the 暈彩色框 and the name of the source that the 前台 sees now. null: it sees nothing. */
   view: BuddyPorts["view"] & { showVideo(source: VideoSource | null): void };
   /** stopMember(): stop the work of one 組員, by its agentId. It does nothing when that one does not work. */
   agent: AgentPort & { stopMember(member: string): void };

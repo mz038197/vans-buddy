@@ -1,7 +1,8 @@
 // The real 通話頁: one hidden window for each 通話 (renderer/call.js). It is never shown.
 import { app, BrowserWindow, desktopCapturer, screen } from "electron";
 import path from "node:path";
-import { TEXT } from "../core/text";
+import type { VideoSource } from "../core/ports";
+import { cameraProblem, TEXT } from "../core/text";
 import { type CallPage, endCallsBeforeQuit, type LiveCallOptions, LiveCalls, type LiveEvent, type PageEvent } from "./live-call";
 
 const PAGE = path.join(__dirname, "..", "..", "renderer", "call.html");
@@ -10,11 +11,11 @@ export class WindowCallPage implements CallPage {
   private readonly win: BrowserWindow;
   private readonly loaded: Promise<void>;
   private onEvent: (event: PageEvent) => void = () => {};
-  /** The screen of the last sendVideo(), or null after a stop. */
-  private video: { readonly screen: string } | null = null;
+  private sequence = 0;
+  private video: { id: string; request: number; camera?: string } | null = null;
 
   /** `silent`: no microphone and no speaker, for a check on this computer. */
-  constructor(private readonly silent = false) {
+  constructor(private readonly silent = false, preview?: (frame: string) => void) {
     this.win = new BrowserWindow({
       show: false,
       webPreferences: {
@@ -29,7 +30,10 @@ export class WindowCallPage implements CallPage {
     const page = this.win.webContents;
     page.setAudioMuted(silent);
     page.ipc.on("call:event", (_e, event: PageEvent) => this.onEvent(event));
-    page.ipc.on("call:screen-ended", () => this.videoLost());
+    page.ipc.on("call:video-ended", (_e, request: number) => this.videoLost(request));
+    page.ipc.on("call:preview", (_e, request: number, frame: string) => {
+      if (this.video?.camera && this.video.request === request) preview?.(frame);
+    });
     page.on("render-process-gone", () => this.onEvent({ type: "lost" }));
     screen.on("display-added", this.screensChanged);
     screen.on("display-removed", this.screensChanged);
@@ -47,28 +51,39 @@ export class WindowCallPage implements CallPage {
   answer = (sdp: string) => this.run<void>("answer", sdp);
   send = (event: LiveEvent) => this.tell("send", event);
   hear = (on: boolean) => this.tell("hear", on);
+  cameras = () => this.run<VideoSource[]>("cameras").catch(() => []);
   async sendVideo(id: string): Promise<void> {
-    const video = (this.video = { screen: id });
-    // A size of 0: no pictures of the screens, only their ids.
-    const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } }).catch(() => []);
-    if (this.video !== video) return;
-    const source = sources.find((one) => one.display_id === id);
-    const { problem } = source ? await this.run<{ problem?: "refused" | "screen" }>("sendScreen", source.id).catch(() => ({ problem: "screen" as const })) : { problem: "screen" as const };
-    if (this.video !== video || !problem) return;
-    this.video = null;
-    throw new Error(problem === "refused" ? TEXT.videoNotAccepted : TEXT.videoNotOpened);
+    const request = ++this.sequence;
+    const camera = id.startsWith("camera:") ? id.slice("camera:".length) : undefined;
+    this.video = { id, request, camera };
+    let display;
+    if (!camera) {
+      // No thumbnails. A camera request never touches desktopCapturer.
+      const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } }).catch(() => []);
+      if (this.video?.request !== request) return;
+      display = sources.find((one) => one.display_id === id)?.id;
+    }
+    const { problem } = camera || display
+      ? await this.run<{ problem?: string }>("sendVideo", { request, camera, screen: display }).catch(() => ({ problem: "open" }))
+      : { problem: "open" };
+    if (this.video?.request !== request || !problem) return;
+    this.stopVideo();
+    if (problem === "refused") throw new Error(TEXT.videoNotAccepted);
+    throw new Error(camera ? cameraProblem(problem) : TEXT.videoNotOpened);
   }
   stopVideo(): void {
     this.video = null;
-    this.tell("stopScreen");
+    this.tell("stopVideo");
   }
-  /** Windows can give the number of the captured screen to another one, and then the wrong screen goes out. So stop, also when it is still there. */
-  private readonly screensChanged = () => this.videoLost();
-  private videoLost() {
+  /** Windows can reuse a display id. A monitor change does not affect a camera. */
+  private readonly screensChanged = () => {
+    if (this.video && !this.video.camera) this.videoLost(this.video.request);
+  };
+  private videoLost(request: number) {
     const { video } = this;
-    if (!video) return;
+    if (!video || video.request !== request) return;
     this.stopVideo();
-    this.onEvent({ type: "videoLost", screen: video.screen });
+    this.onEvent({ type: "videoLost", source: video.id, problem: video.camera ? TEXT.cameraLost : TEXT.videoLost });
   }
   silence(): void {
     this.video = null;
@@ -97,8 +112,8 @@ export class WindowCallPage implements CallPage {
 }
 
 /** The real `call` port. 結束夥伴 waits until its 通話 ended. */
-export function wireCalls(options: Pick<LiveCallOptions, "apiKey" | "clock" | "log" | "voice">): LiveCalls {
-  const calls = new LiveCalls({ ...options, newPage: () => new WindowCallPage() });
+export function wireCalls(options: Pick<LiveCallOptions, "apiKey" | "clock" | "log" | "voice">, preview: (frame: string) => void): LiveCalls {
+  const calls = new LiveCalls({ ...options, newPage: () => new WindowCallPage(false, preview) });
   endCallsBeforeQuit(app, calls);
   return calls;
 }

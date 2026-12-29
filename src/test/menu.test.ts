@@ -29,7 +29,7 @@ const SCREENS = [
 ];
 function videoMenu(control: { canSend: boolean; chosen: string | null }, sources = SCREENS) {
   const did: string[] = [];
-  const video = { sources, control: { ...control, send: ({ name }: { name: string }) => void did.push(name), stop: () => void did.push("stop") } };
+  const video = { sources, control: { ...control, cameras: async () => [], send: ({ name }: { name: string }) => void did.push(name), stop: () => void did.push("stop") } };
   return { did, item: buddyMenu(actions, false, video).find((i) => i.label === "傳視訊")! };
 }
 
@@ -55,4 +55,13 @@ test("不在通話中，或隱私模式開著時，「傳視訊」是灰色的�
   const { item } = videoMenu({ canSend: false, chosen: null });
   assert.equal(item.enabled, false);
   assert.equal(item.submenu, undefined);
+});
+
+test("選單列出鏡頭並勾選正在傳的那個", () => {
+  const cameras = ["前方", "桌面"].map((name) => ({ id: "camera:" + name, name: "鏡頭：" + name, place: "" }));
+  const { did, item } = videoMenu({ canSend: true, chosen: cameras[0].id }, [...SCREENS, ...cameras]);
+  assert.equal(item.submenu![2].checked, true);
+  assert.equal(item.submenu![3].label, "鏡頭：桌面");
+  item.submenu![3].click!({ checked: true });
+  assert.deepEqual(did, ["鏡頭：桌面"]);
 });
