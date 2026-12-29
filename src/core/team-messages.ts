@@ -1,6 +1,6 @@
 // What the 組長 gets to read of a 通話, and when (ADR 0012 「送多少話給組長」). A lecture goes nowhere: only a 派工, an answer of the
 // 前台, or the late rest of a sentence sends words.
-import { HANG_UP, NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE } from "./fixed-phrases";
+import { HANG_UP, NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE, STOP_VIDEO } from "./fixed-phrases";
 import type { Clock } from "./ports";
 import { NEW_SENTENCE_MS, type Line, type TeacherSentence, type Transcript } from "./transcript";
 
@@ -80,6 +80,12 @@ export class TeamMessages {
   /** The 夥伴 does nothing itself for this 派工. */
   decided(id: string): void {
     this.undecided.delete(id);
+    this.check();
+  }
+
+  /** The 夥伴 did this sentence itself, without a 派工. When one comes for it, take() gets it. */
+  leaveOut(sentence: TeacherSentence): void {
+    this.leftOut.push(sentence);
     this.check();
   }
 
@@ -251,4 +257,4 @@ export class TeamMessages {
 
 export const isTeacher = (line: Line) => line.who === "teacher";
 /** The 夥伴 can do this whole line itself. */
-const mayBeOwn = (line: Line) => isTeacher(line) && [HANG_UP, NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE].some((command) => command.find(line.text) !== null);
+const mayBeOwn = (line: Line) => isTeacher(line) && [HANG_UP, NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE, STOP_VIDEO].some((command) => command.find(line.text) !== null);

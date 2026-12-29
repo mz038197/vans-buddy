@@ -41,5 +41,7 @@ export const STOP = fixedPhrases([
   "停", "停止", "停下", "停下來", "停一下", "停掉", "中止", "取消", "算了", "不要做了", "別做了", "不用做了",
   "stop", "cancel", "never mind", "forget it",
 ], { repeated: true });
+/** 「不要看了」: the 視訊 stops. It needs no 派工. Without 視訊, it is no command. */
+export const STOP_VIDEO = fixedPhrases(["不要看了", "不要再看了", "別看了", "不用看了", "stop looking", "stop watching"], { repeated: true });
 /** 「全部停」: every 指令 stops, also the ones that wait. */
 export const STOP_ALL = fixedPhrases(["全部停", "全部停止", "stop all"], { repeated: true });

@@ -62,6 +62,12 @@ class FakePage implements CallPage {
     this.note(event.type);
   }
   hear = (on: boolean) => this.note(`hear ${on}`);
+  opensVideo: () => Promise<void> = async () => {};
+  sendVideo(screen: string) {
+    this.note(`video ${screen}`);
+    return this.opensVideo();
+  }
+  stopVideo = () => this.note("no video");
   silence = () => this.note("silence");
   close = () => this.note("close");
   private note(what: string) {
@@ -202,6 +208,59 @@ test("老師在通話中換了 key：這個通話用原來的 key 結束", async
   await w.pass(1000);
   assert.equal(w.router.calls.at(-1)!.route, CLOSE);
   assert.equal(w.router.calls.at(-1)!.key, `Bearer ${KEY}`);
+});
+
+// ---- 視訊 (VC-765) ----
+
+const SCREEN = { id: "22", name: "螢幕 2", place: "左上角 (1920, 0)，1920×1080" };
+
+test("視訊：選了螢幕才請通話頁送；開始和停止都安靜地告訴前台，不用新的通話", async () => {
+  const w = world();
+  await w.connect();
+  assert.deepEqual(w.pages[0].did, ["answer"]);
+  w.buddy.video!.send(SCREEN);
+  await flush();
+  w.buddy.video!.stop();
+  assert.deepEqual(w.pages[0].did, ["answer", "video 22", "session.instructions.append", "no video", "session.instructions.append"]);
+  const [on, off] = w.pages[0].sent as { type: string; event_id: string; delegation_id: unknown; content: string }[];
+  assert.notEqual(on.event_id, off.event_id);
+  for (const one of [on, off]) {
+    assert.equal(one.delegation_id, null);
+    assert.match(one.content, /不要說出這個改變/);
+    assert.doesNotMatch(one.content, /Say this/);
+    assert.ok(one.content.length < 400);
+  }
+  assert.match(on.content, /螢幕 2/);
+  assert.match(off.content, /看不到/);
+  assert.equal(w.router.count(SESSIONS), 1);
+});
+
+test("視訊：螢幕有變動時停止並說原因；掛斷時先停視訊，再結束通話", async () => {
+  const w = world();
+  await w.connect();
+  w.buddy.video!.send(SCREEN);
+  await flush();
+  w.pages[0].emit({ type: "videoLost", screen: "22" });
+  assert.match(w.view.bubble!, /螢幕有變動，所以視訊停了/);
+  assert.equal(w.view.state, "in-call");
+  assert.ok(w.pages[0].did.includes("no video"));
+  w.buddy.video!.send(SCREEN);
+  await flush();
+  w.buddy.click();
+  await w.pass(1000);
+  assert.deepEqual(w.pages[0].did.slice(-3), ["no video", "silence", "close"]);
+  assert.deepEqual(w.videoShown, ["螢幕 2", null, "螢幕 2", null]);
+});
+
+test("視訊：OpenAI 不接受，或螢幕打不開時，通話頁的原因給老師看，通話繼續", async () => {
+  const w = world();
+  await w.connect();
+  w.pages[0].opensVideo = () => Promise.reject(new Error("OpenAI 沒有接受視訊"));
+  w.buddy.video!.send(SCREEN);
+  await flush();
+  assert.match(w.view.bubble!, /OpenAI 沒有接受視訊/);
+  assert.equal(w.view.state, "in-call");
+  assert.deepEqual(w.pages[0].sent, []);
 });
 
 // ---- close 失敗 ----

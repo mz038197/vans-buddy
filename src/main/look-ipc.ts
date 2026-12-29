@@ -1,11 +1,12 @@
 // Wires the look of the 夥伴, 隱私模式, the voice setting and the menu
 // to the 夥伴核心, the settings JSON, the 夥伴 page and the settings window.
-import { BrowserWindow, dialog, ipcMain, Menu, type Tray } from "electron";
+import { BrowserWindow, dialog, ipcMain, Menu, screen, type Tray } from "electron";
 import path from "node:path";
 import type { BuddyCore } from "../core/buddy-core";
 import { loadLook } from "./look";
 import { TEXT } from "../core/text";
 import { buddyMenu, type MenuActions } from "./menu";
+import { videoSources } from "./screens";
 import type { PictureClick } from "./picture-click";
 import { PICTURE_STATES, type PictureState, type Settings, type SettingsStore } from "./settings";
 
@@ -39,8 +40,17 @@ export function wireLook({ root, buddy, settings, buddyWindow, tray, picture, ac
   };
   const sendLook = () => buddyWindow.webContents.send("buddy:look", loadLook(settings.load(), defaults));
 
-  const menu = () => Menu.buildFromTemplate(buddyMenu({ ...actions, setPrivacyMode }, settings.load().privacyMode));
-  const refreshMenu = () => tray.setContextMenu(menu());
+  const { video } = buddy;
+  const videoMenu = () => video && {
+    sources: videoSources(screen.getAllDisplays(), screen.getPrimaryDisplay().id, (bounds) => screen.dipToScreenRect(null, bounds)),
+    control: video,
+  };
+  const menu = () => Menu.buildFromTemplate(buddyMenu({ ...actions, setPrivacyMode }, settings.load().privacyMode, videoMenu()));
+  // With 視訊, the menu follows the 通話 and the screens of this moment, so the tray gets a new one at each right click.
+  const refreshMenu = () => {
+    if (!video) tray.setContextMenu(menu());
+  };
+  if (video) tray.on("right-click", () => tray.popUpContextMenu(menu()));
 
   // Tell the 夥伴核心, the tray and every open settings window about a change.
   const changed = (next: Settings) => {

@@ -1,13 +1,14 @@
 // The 夥伴核心 of the 新版 (ADR 0008 to 0012): the teacher talks with the 前台 in a 通話, the 組長 understands the words, and its 組員 do the work.
 // Like the old core, it gets events through its methods and acts only through the injected ports.
-import type { BuddyCore, ClickSource } from "./buddy-core";
+import type { BuddyCore, ClickSource, VideoControl } from "./buddy-core";
 import { CallDictation } from "./call-dictation";
 import { CallGuard } from "./call-guard";
 import { WaitingReports } from "./call-reports";
+import { CallVideo } from "./call-video";
 import { CALL_LIMITS, Conversation } from "./conversation";
 import type { Recording } from "./dictation";
 import { Dispatches } from "./dispatches";
-import { HANG_UP, STOP, STOP_ALL } from "./fixed-phrases";
+import { HANG_UP, STOP, STOP_ALL, STOP_VIDEO } from "./fixed-phrases";
 import { endForFront, forFront, frontInstructions } from "./front";
 import type { HeardWords } from "./heard";
 import { CommandHistory, type CommandRecord } from "./history";
@@ -70,6 +71,9 @@ interface Talk {
   guard: CallGuard | null;
   /** When the 前台 got words to say: from the 組長, or why Claude Code failed. */
   readonly saidAt: number[];
+  readonly video: CallVideo;
+  /** The start of each 「不要看了」 that stopped the 視訊. */
+  readonly videoStops: Set<number>;
   /** The last 「停」 or 「全部停」. */
   lastStop: { untilMs: number; all: boolean };
 }
@@ -252,6 +256,7 @@ export class TeamBuddy implements BuddyCore {
     });
     this.look = new TeamLook(ports.clock, ports.view, {
       call: () => this.talk && { connectedAt: this.talk.connected?.at ?? null },
+      preparingVideo: () => this.talk?.video.preparing ?? false,
       dictating: () => this.dictation,
       dictation: () => this.dictations.look,
       starting: () => this.notReady,
@@ -369,6 +374,7 @@ export class TeamBuddy implements BuddyCore {
     const transcript = new Transcript(this.ports.clock, (sentence) => {
       if (sentence.says(HANG_UP)) return this.endCall(undefined, "the teacher said it");
       this.stopWhenSaid(talk, sentence);
+      this.stopVideoWhenSaid(talk, sentence);
       talk.dispatches.update();
     });
     const decided = (id: string) => talk.connected?.messages.decided(id);
@@ -376,10 +382,20 @@ export class TeamBuddy implements BuddyCore {
       isFixed: (sentence) => [HANG_UP, STOP, STOP_ALL].some((command) => sentence.says(command)),
       onNewConversation: () => void this.newConversation(),
       onPageTurn: (id, to, sentence) => void this.turnPage(talk, id, to, sentence),
+      stoppedVideo: (sentence) => talk.videoStops.has(sentence.startMs) && sentence.says(STOP_VIDEO),
+      onVideoStop: (id, sentence) => {
+        talk.connected?.messages.take(id, sentence);
+        talk.call.say("", id);
+        this.toolGate.check();
+      },
       onOther: decided,
     });
     const idle = new IdleRule(this.ports.clock, () => this.endCall(undefined, "the 前台 did nothing for 20 seconds"));
-    const talk: Talk = { call, language, transcript, dispatches, idle, guard: null, connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false } };
+    const video = new CallVideo(call, this.ports.view, {
+      onChange: () => this.look.render(),
+      onProblem: (problem) => this.look.show(fixed(problem), true),
+    });
+    const talk: Talk = { call, language, transcript, dispatches, idle, video, videoStops: new Set(), guard: null, connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false } };
     this.talk = talk;
     if (this.recording) idle.pause("dictation");
     if (!this.hearing) call.setHearing(false);
@@ -616,10 +632,11 @@ export class TeamBuddy implements BuddyCore {
     this.dictations.language = language;
   }
 
-  /** 隱私模式 applies from the next words. The bubble changes at once. */
+  /** 隱私模式 applies from the next words. The bubble changes at once, and the 視訊 stops. */
   settingsChanged({ privacyMode }: Partial<OutputOptions>): void {
     if (privacyMode === undefined) return;
     this.look.privacyMode = privacyMode;
+    if (privacyMode) this.video.stop();
     this.look.render();
   }
 
@@ -647,6 +664,24 @@ export class TeamBuddy implements BuddyCore {
     else if (this.talk) this.endCall(TEXT.callSlept);
     this.asleep = false;
     this.updateHearing();
+  }
+
+  readonly video: VideoControl = this.videoControl();
+
+  private videoControl(): VideoControl {
+    const buddy = this;
+    return {
+      get canSend() {
+        return buddy.talk?.connected != null && !buddy.look.privacyMode;
+      },
+      get chosen() {
+        return buddy.talk?.video.chosen?.id ?? null;
+      },
+      send(source) {
+        if (this.canSend) void buddy.talk?.video.send(source);
+      },
+      stop: () => buddy.talk?.video.stop(),
+    };
   }
 
   /** 「全部停止」 in the menu. It needs no 通話 and no network. It also stops what the teacher said just before. */
@@ -1017,7 +1052,8 @@ export class TeamBuddy implements BuddyCore {
       if (talk.dispatches.has(event.id)) return;
       talk.connected?.messages.dispatched(event.id);
       talk.dispatches.add(event.id, event.atMs);
-    } else this.endCall(event.problem, event.problem ?? "the 夥伴 ends"); // Only the end of the 夥伴 gives no problem (LiveCalls.endAll).
+    } else if (event.type === "videoLost") talk.video.lost(event.source, event.problem);
+    else this.endCall(event.problem, event.problem ?? "the 夥伴 ends"); // Only the end of the 夥伴 gives no problem (LiveCalls.endAll).
   }
 
   /** 「下一頁」 and 「上一頁」: a 快速動作. When PowerPoint shows no slides, the teacher can mean another program, and that is for the 組長. */
@@ -1052,6 +1088,14 @@ export class TeamBuddy implements BuddyCore {
     talk.lastStop = { untilMs: sentence.endMs, all };
     if (sentence.startMs <= untilMs && (wasAll || !all)) return;
     this.stop(all, sentence.startMs);
+  }
+
+  /** 「不要看了」 stops the 視訊 without a 派工. The 組長 does not get the sentence. Without 視訊, it can mean something else, so then it is for the 組長. */
+  private stopVideoWhenSaid(talk: Talk, sentence: TeacherSentence) {
+    if (!talk.video.chosen || !sentence.says(STOP_VIDEO)) return;
+    talk.video.stop();
+    talk.videoStops.add(sentence.startMs);
+    talk.connected?.messages.leaveOut(sentence);
   }
 
   /**
@@ -1190,6 +1234,8 @@ export class TeamBuddy implements BuddyCore {
     talk.idle.close();
     talk.guard?.close();
     this.look.callIsOver();
+    // Only now: the last message for the 組長 tells what the 前台 saw.
+    talk.video.close();
     void talk.call.end();
     // What the teacher did not hear to its end waits now. Without a connected 通話, its sound came already.
     this.look.ring(talk.connected ? waits : undefined);
@@ -1230,7 +1276,8 @@ export class TeamBuddy implements BuddyCore {
     const n = this.sent.push(message);
     this.reading.push(message);
     const about = TEXT.messageAbout(n, reason, teacher !== undefined, maybeEcho);
-    const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), about].join("\n");
+    const { source: video } = talk.video;
+    const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), ...(video ? [TEXT.leadVideo(video.name, video.place)] : []), about].join("\n");
     if (this.ended) this.startAgain();
     if (delegation !== undefined && this.preparing && this.talk === talk) this.sayTo(talk, fixed(TEXT.stillStarting), message, "newer");
     const lost = ((teacher ? TEXT.wordsLost(lines.filter(isTeacher).map((line) => line.text).join("")) : "") + (maybeEcho ? TEXT.maybeEchoLost : "")) || undefined;

@@ -4,7 +4,7 @@ import type { HeardWords } from "./heard";
 import type { CommandRecord } from "./history";
 import type { BuddyLanguage } from "./language";
 import type { PermissionAsk, PermissionSwitches } from "./permissions";
-import type { CallBuddyPorts } from "./ports";
+import type { CallBuddyPorts, VideoSource } from "./ports";
 import type { OutputOptions } from "./presentation";
 import type { TeacherAnswer, TeacherQuestion } from "./teacher-question";
 import { TeamBuddy } from "./team-buddy";
@@ -12,6 +12,17 @@ import type { ToolGate } from "./tool-gate";
 
 /** What the teacher used for a click. buddy.log names it when the click hangs up. */
 export type ClickSource = "picture" | "wake key" | "earphone key";
+
+/** The 視訊, for the menu. Only the menu starts it: nobody can start it with words (ADR 0011). */
+export interface VideoControl {
+  /** A 通話 is connected, and 隱私模式 is off. */
+  readonly canSend: boolean;
+  /** The id of the source that the teacher chose, or null when the 視訊 is off. */
+  readonly chosen: string | null;
+  /** It does nothing when `canSend` is false: a menu can stay open for some time. */
+  send(source: VideoSource): void;
+  stop(): void;
+}
 
 /** The interface of a 夥伴核心. The old one (Buddy) and the 新版 (TeamBuddy) both have it, so the shell gives its events to both in the same way. Only what connects the 組長 needs to know which one runs. */
 export interface BuddyCore {
@@ -36,6 +47,8 @@ export interface BuddyCore {
   newConversation(): Promise<void>;
   /** 「全部停止」 in the menu. It needs no 通話 and no network. Only the 新版 has it. */
   stopAll?(): void;
+  /** Only the 新版 has it. */
+  readonly video?: VideoControl;
   /** Claude Code asks it before each step. Only the 新版 has it. */
   readonly toolGate?: ToolGate;
   history(): CommandRecord[];

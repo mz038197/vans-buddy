@@ -49,6 +49,15 @@ window.buddy.onBubble((text) => {
   bubble.classList.toggle("hidden", !text);
 });
 
+// ---- 視訊: the 紅框 and the text stay as long as the 前台 sees a screen ----
+window.buddy.onVideo((text) => {
+  const label = document.getElementById("video");
+  label.textContent = text ?? "";
+  label.classList.toggle("hidden", !text);
+  // Not on the picture: each new state replaces its classes.
+  document.body.classList.toggle("sends-video", Boolean(text));
+});
+
 // ---- cues ----
 let audioCtx = null;
 function beep(freq, ms, afterMs = 0) {

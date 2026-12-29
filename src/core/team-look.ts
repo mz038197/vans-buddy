@@ -8,6 +8,8 @@ import { TEXT } from "./text";
 export interface TeamNow {
   /** The 通話 that starts or goes on, or null. `connectedAt`: null until it connects. */
   call(): { connectedAt: number | null } | null;
+  /** The teacher chose a source for the 視訊, and no image went out yet. */
+  preparingVideo(): boolean;
   /** A 聽寫 goes on, from the press until its text is pasted. */
   dictating(): boolean;
   /** What the 夥伴圖案 shows for the 聽寫, or null. */
@@ -153,7 +155,7 @@ export class TeamLook {
     const question = this.now.question();
     if (call) {
       if (call.connectedAt === null) return { state: "connecting", bubble: TEXT.connecting };
-      const output = this.notice?.text ?? (question === null ? this.work : fixed(question));
+      const output = this.now.preparingVideo() ? fixed(TEXT.preparingVideo) : this.notice?.text ?? (question === null ? this.work : fixed(question));
       const text = output && shown(output, this.privacyMode);
       const time = callTime(this.clock.now() - call.connectedAt);
       return { state: "in-call", bubble: text === null ? TEXT.inCall(time) : TEXT.inCallWith(time, text) };

@@ -20,3 +20,39 @@ test("隱私模式是勾選項目，顯示目前的狀態；點一下就切換",
   privacy.click!({ checked: false });
   assert.equal(set, false);
 });
+
+// ---- 傳視訊 (VC-765). The old version has none: the first test has its whole menu. ----
+
+const SCREENS = [
+  { id: "11", name: "螢幕 1", place: "" },
+  { id: "22", name: "螢幕 2", place: "" },
+];
+function videoMenu(control: { canSend: boolean; chosen: string | null }, sources = SCREENS) {
+  const did: string[] = [];
+  const video = { sources, control: { ...control, send: ({ name }: { name: string }) => void did.push(name), stop: () => void did.push("stop") } };
+  return { did, item: buddyMenu(actions, false, video).find((i) => i.label === "傳視訊")! };
+}
+
+test("「傳視訊」列出每一個螢幕，沒有鏡頭；點一個就傳那個", () => {
+  const { did, item } = videoMenu({ canSend: true, chosen: null });
+  assert.deepEqual(item.submenu!.filter((i) => i.label).map((i) => [i.label, i.checked ?? false, i.enabled ?? true]), [["螢幕 1（主要）", false, true], ["螢幕 2", false, true], ["停止傳視訊", false, false]]);
+  item.submenu![1].click!({ checked: true });
+  assert.deepEqual(did, ["螢幕 2"]);
+  // With one screen, the teacher also chooses it.
+  assert.equal(videoMenu({ canSend: true, chosen: null }, [SCREENS[0]]).item.submenu![0].label, "螢幕 1（主要）");
+});
+
+test("正在傳時，那個螢幕有打勾，也可以停止", () => {
+  const { did, item } = videoMenu({ canSend: true, chosen: "22" });
+  assert.deepEqual(item.submenu!.map((i) => i.checked ?? false), [false, true, false, false]);
+  const stop = item.submenu!.at(-1)!;
+  assert.equal(stop.enabled, true);
+  stop.click!({ checked: false });
+  assert.deepEqual(did, ["stop"]);
+});
+
+test("不在通話中，或隱私模式開著時，「傳視訊」是灰色的，也打不開", () => {
+  const { item } = videoMenu({ canSend: false, chosen: null });
+  assert.equal(item.enabled, false);
+  assert.equal(item.submenu, undefined);
+});

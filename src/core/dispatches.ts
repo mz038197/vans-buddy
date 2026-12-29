@@ -1,4 +1,4 @@
-// Finds the 派工 that the 夥伴 does itself: 「下一頁」, 「上一頁」 and 「開新對話」. The 組長 gets all others.
+// Finds the 派工 that the 夥伴 does itself: 「下一頁」, 「上一頁」, 「不要看了」 and 「開新對話」. The 組長 gets all others.
 // A 派工 has only an id, so this finds its words in the 逐字稿: they can come later, or not at all.
 // It compares the times of the events, not the times when they arrive.
 import { NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE } from "./fixed-phrases";
@@ -12,6 +12,10 @@ export interface DispatchEvents {
   onPageTurn(id: string, to: PageTurn, sentence: TeacherSentence): void;
   /** The whole sentence is 「開新對話」. It ends this 通話. */
   onNewConversation(): void;
+  /** The 夥伴 stopped the 視訊 when it saw this sentence. */
+  stoppedVideo(sentence: TeacherSentence): boolean;
+  /** This 派工 is for such a sentence. */
+  onVideoStop(id: string, sentence: TeacherSentence): void;
   /** The 夥伴 does nothing itself for this 派工. It can come two times. */
   onOther(id: string): void;
 }
@@ -112,6 +116,7 @@ export class Dispatches {
     if (this.last.fixed) this.events.onOther(one.id);
     else if (words.says(NEW_CONVERSATION)) this.events.onNewConversation();
     else if (to) this.events.onPageTurn(one.id, to, words);
+    else if (this.events.stoppedVideo(words)) this.events.onVideoStop(one.id, words);
     else this.events.onOther(one.id);
   }
 

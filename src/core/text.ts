@@ -50,6 +50,20 @@ export const TEXT = {
   // ---- 通話 (新版) ----
   connecting: "正在接通…",
   inCall: (time: string) => `通話中 ${time}`,
+  // The 視訊 (ADR 0011).
+  preparingVideo: "正在準備視訊",
+  /** Beside the 夥伴圖案, as long as the 前台 sees it. */
+  sendingVideo: (name: string) => `正在傳${name}`,
+  /** `n`: 1 is the main screen. */
+  screenName: (n: number) => `螢幕 ${n}`,
+  /** In real pixels, as desktop_list_displays gives them. */
+  screenPlace: (x: number, y: number, width: number, height: number) => `左上角 (${x}, ${y})，${width}×${height}`,
+  videoNotOpened: "這個螢幕打不開，所以沒有傳視訊。通話照樣繼續。",
+  videoNotAccepted: "OpenAI 沒有接受視訊，所以這次通話不能傳。通話照樣繼續。",
+  /** A screen is gone or new. */
+  videoLost: "螢幕有變動，所以視訊停了。通話照樣繼續。還要傳時，請再選一次螢幕。",
+  /** For the 組長, before the last line of a message. `place`: where this screen is. */
+  leadVideo: (name: string, place: string) => `【正在傳${name}給前台看（${place}）。你看不到。】`,
   stoppedAfterSteps: (steps: number) => `做到第 ${steps} 步。`,
   stoppedBeforeStart: "還沒有做任何一步。",
   /** In the bubble: more results wait for the next 通話. */
@@ -241,7 +255,7 @@ export const TEXT = {
   startFailed: "夥伴無法啟動",
   cannotCreateFolder: (folder: string, message: string) => `夥伴無法建立資料夾 ${folder}。\n${message}`,
   // ---- menus and dialogs ----
-  menu: { stopAll: "全部停止", settings: "設定", privacyMode: "隱私模式", newConversation: "開新對話", quit: "結束" },
+  menu: { stopAll: "全部停止", sendVideo: "傳視訊", stopVideo: "停止傳視訊", mainScreen: (name: string) => `${name}（主要）`, settings: "設定", privacyMode: "隱私模式", newConversation: "開新對話", quit: "結束" },
   pickPicture: "選擇夥伴的圖案",
   pngPictures: "PNG 圖片",
   /**
