@@ -278,3 +278,10 @@ test("組長的說明只給組長，組員的說明只給背景組員", () => {
   assert.equal(claudeOptions.agents.member.background, true);
   assert.ok(LEAD_RULES.includes("subagent_type: member"));
 });
+
+test("組員用 Sonnet 5.6、低推理；組長的模型和推理程度不指定", () => {
+  const { claudeOptions } = teamSession();
+  assert.equal(claudeOptions.agents.member.model, "claude-sonnet-5-6");
+  assert.equal(claudeOptions.agents.member.effort, "low");
+  for (const key of ["model", "effort"]) assert.ok(!(key in claudeOptions), key);
+});
