@@ -42,9 +42,11 @@ const STOP_VIDEO = "mcp__vans__stop_video";
 const RESIZE_PREVIEW = "mcp__vans__resize_preview";
 const SEND_VIDEO = "mcp__vans__send_video";
 const END_CALL = "mcp__vans__hang_up";
-/** The only tools of the 組長: it does not work on the computer itself. */
+/** The 組長 opens a file or a folder itself when that is all that the teacher wants (ADR 0012). */
+const OPEN_FILE = "mcp__vans__open_file";
+/** The only tools of the 組長: apart from OPEN_FILE, it does not work on the computer itself. */
 const FIND_TOOL = "ToolSearch";
-const LEAD_TOOLS = new Set(["Agent", "SendMessage", FIND_TOOL, "mcp__vans__say", REGISTER_CONSENT, ANSWER_PERMISSION, STOP_MEMBER, STOP_VIDEO, SEND_VIDEO, RESIZE_PREVIEW, END_CALL]);
+const LEAD_TOOLS = new Set([OPEN_FILE, "mcp__vans__find_files", "mcp__vans__list_shortcuts", "Agent", "SendMessage", FIND_TOOL, "mcp__vans__say", REGISTER_CONSENT, ANSWER_PERMISSION, STOP_MEMBER, STOP_VIDEO, SEND_VIDEO, RESIZE_PREVIEW, END_CALL]);
 const START_MEMBER = "Agent";
 const CALL_MEMBER = "SendMessage";
 const SAY = "mcp__vans__say";
@@ -135,6 +137,8 @@ interface Sent {
   frontAnswered: boolean;
   /** The 組長 used one of its tools while it read this. */
   acted: boolean;
+  /** The 組長 opened a file itself while it read this. */
+  opened: boolean;
 }
 
 export class TeamBuddy implements BuddyCore {
@@ -183,6 +187,8 @@ export class TeamBuddy implements BuddyCore {
   private readonly records = new CommandHistory();
   /** The work for these is over, and the 組長 told no result yet. The 夥伴 closed them itself, and nobody hears of it. */
   private readonly untold = new WeakSet<CommandRecord>();
+  /** The files that the 組長 opens or opened itself, by the step that does it. It told no result of them yet. */
+  private readonly opened = new Map<string, CommandRecord>();
   /** The 組長 did not finish these messages. It reads the first one now. */
   private reading: Sent[] = [];
   /** The 組長 said that it starts something from this message. It is over at the end of the next message. */
@@ -285,6 +291,8 @@ export class TeamBuddy implements BuddyCore {
           for (const one of this.starting) if (one.id === id && !one.stopped) this.records.remove(one.record);
           this.starting = this.starting.filter((one) => one.id !== id);
         }
+        const opened = this.opened.get(id);
+        if (opened) this.endRecord(opened, ok ? { ok, text: TEXT.emptyResult } : { ok, text: TEXT.fileNotOpened });
         const added = this.added.get(id);
         if (added && ok) (added.record.additions ??= []).push({ text: added.text, at: this.ports.clock.now() });
         this.added.delete(id);
@@ -446,7 +454,7 @@ export class TeamBuddy implements BuddyCore {
     const end: CommandEnd = { ok: false, interrupted: true, text: TEXT.interrupted };
     // The 組長 did not tell these results yet, when its turn about them is maybe still on.
     const untold = this.ends > this.endsRead ? [...this.members.values()].filter(({ state, record }) => state === "rests" && this.untold.has(record)) : [];
-    const work = [...this.busy.map(([, one]) => one), ...this.asking.map(([, one]) => one), ...untold, ...this.starting.filter((one) => !one.stopped)];
+    const work = [...this.busy.map(([, one]) => one), ...this.asking.map(([, one]) => one), ...untold, ...this.starting.filter((one) => !one.stopped), ...[...this.opened.values()].map((record) => ({ thing: "", record }))];
     const lost = work.map(({ thing, record }) => ({ thing: thing || record.text, message: this.sent.find((one) => one.records.includes(record)) }));
     for (const { record } of work) this.endRecord(record, end);
     for (const [thing, message] of this.waitingThings) lost.push({ thing, message });
@@ -516,21 +524,35 @@ export class TeamBuddy implements BuddyCore {
     if (record.finishedAt === undefined) this.endRecord(record, { ok: false, stopped: true, text: "" });
   }
 
+  /** The turn in which the 組長 opens files is stopped. */
+  private cancelOpens() {
+    for (const record of this.opened.values()) this.cancelRecord(record);
+    this.opened.clear();
+  }
+
   /** The record of a result. Without a 組員 in it, the 組長 can have forgotten to tell the one that is done. */
   private recordOf(message: Sent, id?: string): CommandRecord {
     const member = this.members.get(id ?? "");
     if (member) {
       const { record } = member;
-      // Now the 組長 tells which message it is from.
-      if (!message.records.includes(record) && !record.additions) {
-        for (const one of this.sent) if (one.records.includes(record)) one.records.splice(one.records.indexOf(record), 1);
-        message.records.push(record);
-        record.text = message.heard || record.text;
-      }
+      if (!record.additions) this.belongsTo(message, record);
+      return record;
+    }
+    for (const [step, record] of this.opened) {
+      this.opened.delete(step);
+      this.belongsTo(message, record);
       return record;
     }
     const rests = [...this.members.values()].find(({ state, record }) => state === "rests" && (record.finishedAt === undefined || this.untold.has(record)) && message.records.includes(record));
     return rests?.record ?? this.beginRecord(message, "");
+  }
+
+  /** Now the 組長 tells which message this record is from. */
+  private belongsTo(message: Sent, record: CommandRecord) {
+    if (message.records.includes(record)) return;
+    for (const one of this.sent) if (one.records.includes(record)) one.records.splice(one.records.indexOf(record), 1);
+    message.records.push(record);
+    record.text = message.heard || record.text;
   }
 
   /** The 組長 gives a message to this 組員. Is it something that the teacher added? The answer to a question is not. */
@@ -767,6 +789,7 @@ export class TeamBuddy implements BuddyCore {
     this.ports.agent.cancel();
     for (const [id] of busy) this.ports.agent.stopMember(id);
     for (const { record } of [...this.members.values(), ...this.starting]) this.cancelRecord(record);
+    this.cancelOpens();
     this.reading = [];
     for (const prompt of this.prompts) prompt.stopped = true;
     this.prompts.clear();
@@ -785,6 +808,7 @@ export class TeamBuddy implements BuddyCore {
   private forgetWork() {
     this.startsFor = null;
     this.added.clear();
+    this.opened.clear();
     for (const id of this.members.keys()) this.leaveBehind(id);
     this.members.clear();
     this.starting = [];
@@ -1150,6 +1174,8 @@ export class TeamBuddy implements BuddyCore {
     if (rest) this.waitingThings.clear();
     let some = stopped.length > 0;
     let ownTurn = false;
+    /** The 組長 opened a file itself, so something is done. */
+    let opens = false;
     /** What the 組長 did not read yet, because the cancellation also ends that notice. */
     const unread: Stopped[] = [];
     if (rest) {
@@ -1160,17 +1186,19 @@ export class TeamBuddy implements BuddyCore {
       for (const prompt of this.prompts) {
         if (prompt.stopped) continue;
         if (prompt.kind === "message") some = true;
+        if (prompt.message?.opened) opens = true;
         unread.push(...prompt.tells);
         prompt.stopped = true;
       }
       ownTurn = this.ends > this.endsRead;
+      this.cancelOpens();
       this.ports.agent.cancel();
     }
     for (const [id] of atWork) this.ports.agent.stopMember(id);
     // Nobody knows if a turn of its own is on, or what it is about. So say only that it stopped.
     // The teacher means the words of the 前台.
     if (!some) this.reports.hush();
-    if (some || ownTurn || unread.length) this.tellStopped(rest ? "all" : "one", stopped, unread, some && !unread.length ? TEXT.stoppedBeforeStart : "");
+    if (some || ownTurn || unread.length) this.tellStopped(rest ? "all" : "one", stopped, unread, some && !opens && !unread.length ? TEXT.stoppedBeforeStart : "");
   }
 
   /** `waiting`: none works, and these wait for an answer. */
@@ -1265,7 +1293,7 @@ export class TeamBuddy implements BuddyCore {
   }
 
   /** What the 組長 writes in its turn goes nowhere: it speaks only with say(). */
-  private async send(talk: Talk, { reason, lines, delegation, maybeEcho }: TeamMessage, nowMs: number) {
+  private async send(talk: Talk, { reason, lines, delegation, dispatchedMs, maybeEcho }: TeamMessage, nowMs: number) {
     const teacher = lines.filter(isTeacher).at(-1);
     // Without new words, the 派工 is about the sentence before it.
     const before = this.sent.filter((m) => m.talk === talk).at(-1);
@@ -1289,9 +1317,12 @@ export class TeamBuddy implements BuddyCore {
       rest.heard = heard;
       for (const record of rest.records) record.text = heard;
     }
-    const message: Sent = { talk, delegation, teacherMs, words, heard, records: rest?.records ?? [], matter, spoke: false, started: false, frontAnswered: false, acted: false };
+    const message: Sent = { talk, delegation, teacherMs, words, heard, records: rest?.records ?? [], matter, spoke: false, started: false, frontAnswered: false, acted: false, opened: false };
     const n = this.sent.push(message);
     this.reading.push(message);
+    // How long the teacher waits before the 組長 gets it (VC-790).
+    const waited = [...(teacher ? [`${nowMs - teacher.endMs}ms after the teacher`] : []), ...(dispatchedMs === undefined ? [] : [`${nowMs - dispatchedMs}ms after the 派工`])];
+    if (waited.length) this.ports.log?.(`message ${n} to the 組長: ${waited.join(", ")}`);
     const about = TEXT.messageAbout(n, reason, teacher !== undefined, maybeEcho);
     const { source: video } = talk.video;
     const text = [...lines.map((line) => `${!isTeacher(line) ? "前台" : early(line) ? TEXT.teacherTooEarly : "老師"}：${line.text}`), ...(video ? [TEXT.leadVideo(video.name, video.place)] : []), about].join("\n");
@@ -1311,6 +1342,8 @@ export class TeamBuddy implements BuddyCore {
     } finally {
       if (this.reading.includes(message)) this.startsFor = null;
       this.reading = this.reading.filter((one) => one !== message);
+      // Its turn is over, so no result comes any more.
+      for (const [step, { finishedAt }] of this.opened) if (finishedAt !== undefined) this.opened.delete(step);
     }
     // The 前台 must not wait for words about a 派工 that has nothing to do.
     if (delegation !== undefined && this.talk === talk && !message.spoke) talk.call.say("", delegation);
@@ -1432,6 +1465,7 @@ export class TeamBuddy implements BuddyCore {
       this.waitingThings.delete(member.thing);
       return null;
     }
+    if (tool === OPEN_FILE) return this.opens(id);
     if (tool !== START_MEMBER) return null;
     const thing = typeof input.description === "string" ? input.description : "";
     if (this.full) return this.waits(thing);
@@ -1439,6 +1473,16 @@ export class TeamBuddy implements BuddyCore {
     if (!this.atWork) this.waitingThings.clear();
     this.starting.push({ id, thing, record: this.beginRecord(this.nowFor(thing), thing), stopped: false });
     this.waitingThings.delete(thing);
+    return null;
+  }
+
+  /** The 組長 opens a file itself. It must not wait for the 畫面: in that time it could not read new words of the teacher. Not one of MAX_MEMBERS. */
+  private opens(step: string): string | null {
+    if (this.dictation || !this.screen.free) return TEXT.leaderCannotOpenNow;
+    const record = this.beginRecord(this.nowFor(""), "");
+    record.entries.push({ kind: "step", title: OPEN_FILE, at: this.ports.clock.now() });
+    this.opened.set(step, record);
+    if (this.reading[0]) this.reading[0].opened = true;
     return null;
   }
 

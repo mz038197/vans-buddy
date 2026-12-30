@@ -56,6 +56,11 @@ export class ScreenTurn {
     return this.holder;
   }
 
+  /** Nobody has it or waits for it, and no tool of a stopped 組員 can still use it. */
+  get free(): boolean {
+    return this.holder === null && this.settling === null && !this.waiting.size;
+  }
+
   /** May a step of this 組員 use it now? null: yes. "wait": not yet. Else the reason why not. */
   ask(member: string, tool: string): "wait" | string | null {
     if (this.holder !== member) {

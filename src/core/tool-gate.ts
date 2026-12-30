@@ -174,6 +174,7 @@ export class ToolGate {
     this.steps.clear();
     this.lanes.clear();
     this.consents.clear();
+    this.state.screen.release("");
   }
 
   /** Something changed: answer each step that does not have to wait any more. */
@@ -194,7 +195,10 @@ export class ToolGate {
 
   /** A step that ran with the 畫面 is over. */
   private leaveScreen({ id, tool, runs }: Step, ok: boolean) {
-    if (runs && tool && usesScreen(tool)) this.state.screen.over(runs.by, id, tool, ok);
+    if (!runs || !tool || !usesScreen(tool)) return;
+    this.state.screen.over(runs.by, id, tool, ok);
+    // The 組長 only opens a file with it, and nothing tells the end of its work as for a 組員.
+    if (runs.by === "") this.state.screen.release("");
   }
 
   private decide(step: Step, request: StepRequest): "wait" | string | null {

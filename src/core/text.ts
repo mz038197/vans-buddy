@@ -205,7 +205,10 @@ export const TEXT = {
   someThing: "你交代的事",
   someThingEnglish: "what you asked for",
   frontAnswered: (words: string) => `沒有念：前台已經回答了「${words}」。意思對就不要再說。它說錯了，或沒有回答到老師，才再說一次。`,
-  onlyMembersWork: "夥伴擋住這一步：組長不自己做事。用 Agent 派一個組員去做。",
+  onlyMembersWork: "夥伴擋住這一步：組長只能直接打開檔案或資料夾，其他的事不自己做。用 Agent 派一個組員去做。",
+  leaderCannotOpenNow: "夥伴擋住這一步，所以沒有打開：別的組員正在用畫面，或老師正在聽寫。不要等，也不要再試。先說 start，再用 Agent 派一個組員打開它，並告訴它完整路徑。",
+  /** The 指令紀錄 error when the 組長 could not open a file and did not tell why. */
+  fileNotOpened: "檔案沒有打開。",
   membersFull: "夥伴擋住這一步：已經有 3 件事在做，所以這件事先排隊。夥伴會告訴老師它在排隊，你不用說。記住它，有一件做完、停掉或在等老師回答時，再派一次。",
   /** For the 前台. */
   thingWaits: (thing: string) => `${thing ? `「${thing}」` : "這件事"}等前面的事做完再做。`,
