@@ -75,50 +75,18 @@ test("組員的規則：網頁一律在夥伴分頁用 Claude in Chrome 做，op
   assert.match(section, /下載.*上傳.*列印.*對話框.*Windows 程式.*agent-desktop/);
 });
 
-test("組員的規則：每個對話第一次 navigate 之後呼叫 show_buddy_tab，它命名夥伴的分頁群組；adopt_tab 之前要先有這個群組", () => {
+test("組員的規則：按 tabId 取完整標題，只顯示一次，失敗就回報", () => {
   const section = rulesSection("## 網頁");
-  assert.match(section, /每個對話第一次 navigate 之後一定要呼叫.*「夥伴 時:分」.*學生.*「夥伴 …」/);
-  assert.match(section, /老師自己開的分頁.*這個對話已經有夥伴的分頁群組.*navigate.*mcp__vans__show_buddy_tab.*然後呼叫 mcp__vans__adopt_tab/);
+  assert.match(section, /navigate.*tabs_context_mcp.*tabId.*完整標題.*mcp__vans__show_buddy_tab 一次/);
+  assert.match(section, /網頁開好了，但沒辦法切到前面.*不要重試/);
+  assert.ok(section.indexOf("mcp__vans__show_buddy_tab") < section.indexOf("用 find 找元素"));
 });
 
-test("組員的規則：網頁工作開始時，先用 mcp__vans__show_buddy_tab 讓學生看到夥伴分頁", () => {
+test("組員的規則：只有老師指定才加入分頁，不手動重做", () => {
   const section = rulesSection("## 網頁");
-  assert.match(section, /網頁工作開始時.*mcp__vans__show_buddy_tab/);
-  assert.match(section, /show_buddy_tab.*夥伴分頁標題/);
-  assert.ok(
-    section.indexOf("mcp__vans__show_buddy_tab") < section.indexOf("用 find 找元素"),
-    "the tool comes before the clicks and reads",
-  );
-});
-
-test("組員的規則：老師自己的分頁先用 mcp__vans__adopt_tab 加入夥伴分頁，失敗才用 agent-desktop 做同樣的步驟", () => {
-  const section = rulesSection("## 網頁");
-  assert.match(section, /老師自己開的分頁.*mcp__vans__adopt_tab/);
-  assert.match(section, /adopt_tab.*失敗.*agent-desktop.*右鍵.*將分頁加入群組/);
-  assert.ok(section.indexOf("mcp__vans__adopt_tab") < section.indexOf("用 find 找元素"), "the tab joins before the clicks and reads");
-});
-
-test("組員的規則：退回 agent-desktop 時，只把舊的 Claude 群組裡的分頁移出來；老師自己的分頁群組不動，先請組長問老師", () => {
-  const section = rulesSection("## 網頁");
-  assert.match(section, /從群組中移除.*舊群組是名稱為「Claude」的群組.*✅Claude.*⌛Claude.*舊對話的「夥伴 …」群組/);
-  assert.match(section, /老師自己的分頁群組.*不要.*移出來.*請組長問老師/);
-  assert.match(section, /夥伴的分頁群組/);
-  assert.doesNotMatch(section, /夥伴的群組/, "one name: 夥伴的分頁群組");
-});
-
-test("組員的規則：adopt_tab 之前用 tabs_context_mcp（createIfEmpty: true）；夥伴的分頁群組在別的視窗時，分頁先移過去", () => {
-  const section = rulesSection("## 網頁");
-  assert.match(section, /tabs_context_mcp（createIfEmpty: true）.*mcp__vans__adopt_tab/);
-  assert.match(section, /夥伴 時:分」群組.*不要點「Claude」.*「新群組」/);
-  assert.match(section, /adopt_tab.*別的 Chrome 視窗.*移到那個視窗/);
-  assert.match(section, /失敗.*agent-desktop.*將分頁移到其他視窗.*夥伴的分頁群組所在的視窗.*將分頁加入群組/);
-});
-
-test("組員的規則：退回 agent-desktop 時，只有舊的 Claude 群組可以點「刪除群組」，不勾「不再詢問這個問題」", () => {
-  const section = rulesSection("## 網頁");
-  assert.match(section, /從群組中移除.*要移除分頁並刪除群組嗎？.*刪除群組/);
-  assert.match(section, /不要勾「不再詢問這個問題」/);
-  assert.match(section, /只有這些舊群組可以這樣刪除/);
+  assert.match(section, /老師自己開的分頁.*buddyTitles.*mcp__vans__adopt_tab.*失敗.*不要重試/);
+  assert.doesNotMatch(section, /將分頁加入群組|刪除群組|從群組中移除/);
+  assert.ok(section.indexOf("mcp__vans__adopt_tab") < section.indexOf("用 find 找元素"));
 });
 
 test("組員的規則：捷徑網址和搜尋不再直接用 open_url、web_search", () => {
@@ -151,4 +119,3 @@ test("組員的規則：「移到……」只移游標；「移到……並按�
   assert.match(section, /「移到……」.*只移游標.*不點/);
   assert.match(section, /「移到……並按下」.*「點……」.*「切到……」.*才.*點一下/);
 });
-
