@@ -137,6 +137,8 @@ interface Sent {
   frontAnswered: boolean;
   /** The 組長 used one of its tools while it read this. */
   acted: boolean;
+  /** The 組長 opened a file itself while it read this. */
+  opened: boolean;
 }
 
 export class TeamBuddy implements BuddyCore {
@@ -522,12 +524,10 @@ export class TeamBuddy implements BuddyCore {
     if (record.finishedAt === undefined) this.endRecord(record, { ok: false, stopped: true, text: "" });
   }
 
-  /** The turn in which the 組長 opens files is stopped. Returns if there were some. */
-  private cancelOpens(): boolean {
-    const some = this.opened.size > 0;
+  /** The turn in which the 組長 opens files is stopped. */
+  private cancelOpens() {
     for (const record of this.opened.values()) this.cancelRecord(record);
     this.opened.clear();
-    return some;
   }
 
   /** The record of a result. Without a 組員 in it, the 組長 can have forgotten to tell the one that is done. */
@@ -1174,6 +1174,7 @@ export class TeamBuddy implements BuddyCore {
     if (rest) this.waitingThings.clear();
     let some = stopped.length > 0;
     let ownTurn = false;
+    /** The 組長 opened a file itself, so something is done. */
     let opens = false;
     /** What the 組長 did not read yet, because the cancellation also ends that notice. */
     const unread: Stopped[] = [];
@@ -1185,11 +1186,12 @@ export class TeamBuddy implements BuddyCore {
       for (const prompt of this.prompts) {
         if (prompt.stopped) continue;
         if (prompt.kind === "message") some = true;
+        if (prompt.message?.opened) opens = true;
         unread.push(...prompt.tells);
         prompt.stopped = true;
       }
       ownTurn = this.ends > this.endsRead;
-      opens = this.cancelOpens();
+      this.cancelOpens();
       this.ports.agent.cancel();
     }
     for (const [id] of atWork) this.ports.agent.stopMember(id);
@@ -1315,7 +1317,7 @@ export class TeamBuddy implements BuddyCore {
       rest.heard = heard;
       for (const record of rest.records) record.text = heard;
     }
-    const message: Sent = { talk, delegation, teacherMs, words, heard, records: rest?.records ?? [], matter, spoke: false, started: false, frontAnswered: false, acted: false };
+    const message: Sent = { talk, delegation, teacherMs, words, heard, records: rest?.records ?? [], matter, spoke: false, started: false, frontAnswered: false, acted: false, opened: false };
     const n = this.sent.push(message);
     this.reading.push(message);
     // How long the teacher waits before the 組長 gets it (VC-790).
@@ -1480,6 +1482,7 @@ export class TeamBuddy implements BuddyCore {
     const record = this.beginRecord(this.nowFor(""), "");
     record.entries.push({ kind: "step", title: OPEN_FILE, at: this.ports.clock.now() });
     this.opened.set(step, record);
+    if (this.reading[0]) this.reading[0].opened = true;
     return null;
   }
 

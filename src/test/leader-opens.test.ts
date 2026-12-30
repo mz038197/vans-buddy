@@ -166,11 +166,16 @@ test("打開的當中說「全部停」：指令紀錄寫已取消；打開以�
   step.end(false);
   assert.deepEqual(during.buddy.history().map(({ error }) => error), [TEXT.cancelled]);
 
-  const after = await reading();
-  ask(after, "o1", "", OPEN, FILE).end();
-  after.buddy.stopAll();
-  assert.equal(after.said().at(-1)?.text.includes(TEXT.stoppedBeforeStart), false);
-  assert.deepEqual(after.buddy.history().map(({ result }) => result), [TEXT.emptyResult]);
+  for (const told of [false, true]) {
+    const after = await reading();
+    ask(after, "o1", "", OPEN, FILE).end();
+    // The turn of the 組長 still goes on after its result.
+    if (told) after.buddy.say({ kind: "done", text: "講義打開了", about: 1 });
+    after.buddy.stopAll();
+    assert.match(after.said().at(-1)!.text, new RegExp(TEXT.stopped));
+    assert.doesNotMatch(after.said().at(-1)!.text, new RegExp(TEXT.stoppedBeforeStart));
+    assert.deepEqual(after.buddy.history().map(({ result }) => result), [told ? "講義打開了" : TEXT.emptyResult]);
+  }
 });
 
 for (const how of ["exit", "gone"] as const) {
