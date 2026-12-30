@@ -1,4 +1,4 @@
-// The seven tools of the 組長 on the 夥伴 MCP (teamTools): it speaks to the teacher, and it reads the answers itself.
+// The tools of the 組長 on the 夥伴 MCP (teamTools): it speaks to the teacher, and it reads the answers itself.
 import { z } from "zod";
 import { SAY_KINDS, type LeadSays, type TeamBuddy } from "../core/team-buddy";
 import type { ConfirmedAction } from "../core/teacher-question";
@@ -108,5 +108,14 @@ export function hangUpTool(buddy: () => { hangUp(): string }): BuddyTool {
   });
 }
 
+function resizePreviewTool(buddy: () => TeamBuddy): BuddyTool {
+  return defineTool({
+    name: "resize_preview",
+    description: "Only for the 組長: resize the teacher's local camera preview by one step. Never opens a camera or changes the outgoing video.",
+    inputSchema: { step: z.enum(["larger", "smaller"]) },
+    run: ({ step }) => buddy().resizePreview(step),
+  });
+}
+
 /** All tools of the 組長. */
-export const teamTools = (buddy: () => TeamBuddy): BuddyTool[] => [sayTool(buddy), registerConsentTool(() => buddy().toolGate), answerPermissionTool(buddy), stopMemberTool(buddy), stopVideoTool(buddy), sendVideoTool(buddy), hangUpTool(buddy)];
+export const teamTools = (buddy: () => TeamBuddy): BuddyTool[] => [sayTool(buddy), registerConsentTool(() => buddy().toolGate), answerPermissionTool(buddy), stopMemberTool(buddy), stopVideoTool(buddy), sendVideoTool(buddy), resizePreviewTool(buddy), hangUpTool(buddy)];

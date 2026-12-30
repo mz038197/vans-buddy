@@ -12,6 +12,7 @@ let videoTrack = null;
 let videoRequest = null;
 /** OpenAI looks at only some of the images. */
 const IMAGES_PER_SECOND = 5;
+const PREVIEW_FPS = 30;
 let hearing = true;
 let silent = false;
 
@@ -123,7 +124,10 @@ const call = {
       if (track === videoTrack) closeVideo();
       return { problem: "refused" };
     }
+    if (!camera && track === videoTrack && senderDefaults) await setCameraLimit(null);
     if (camera && track === videoTrack) {
+      await speedUpPreview(track, localOnly);
+      if (track !== videoTrack) return {};
       const playing = preview(track, request);
       if (localOnly && !(await playing)) {
         if (track === videoTrack) closeVideo();
@@ -152,6 +156,43 @@ function closeVideo() {
   videoTrack = null;
   video?.sender.replaceTrack(null).catch(() => {}); // The connection is closed.
 }
+// replaceTrack reuses the sender. Do not carry one camera's limit over to the next source.
+let senderDefaults;
+async function setCameraLimit(rate) {
+  try {
+    const parameters = video.sender.getParameters();
+    if (parameters.encodings.length !== 1) return false;
+    const encoding = parameters.encodings[0];
+    senderDefaults ??= { maxFramerate: encoding.maxFramerate };
+    const original = senderDefaults.maxFramerate;
+    if (rate) encoding.maxFramerate = Math.min(original ?? rate, rate);
+    else if (original === undefined) delete encoding.maxFramerate;
+    else encoding.maxFramerate = original;
+    await video.sender.setParameters(parameters);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Keep the negotiated capture dimensions. Only raise the camera rate after the sender accepts its limit.
+async function speedUpPreview(track, localOnly) {
+  const { width, height, frameRate } = track.getSettings();
+  if (!width || !height || !frameRate || frameRate >= PREVIEW_FPS) {
+    if (!localOnly && senderDefaults) await setCameraLimit(null);
+    return;
+  }
+  if (!localOnly && !(await setCameraLimit(frameRate))) return;
+  if (track !== videoTrack) return;
+  try {
+    await track.applyConstraints({
+      width: { exact: width }, height: { exact: height }, frameRate: { ideal: PREVIEW_FPS },
+    });
+  } catch {
+    // Unsupported settings leave the original capture in place.
+  }
+}
+
 // A local thumbnail from the same track. Never open a second camera or write a frame to disk.
 let stopPreview;
 function preview(track, request) {
@@ -160,13 +201,14 @@ function preview(track, request) {
   player.srcObject = new MediaStream([track]);
   const playing = player.play().then(() => true, () => false);
   const canvas = document.createElement("canvas");
-  canvas.width = 320;
+  canvas.width = Math.min(720, track.getSettings().width || 720);
   const timer = setInterval(() => {
     if (!player.videoWidth || player.readyState < 2) return;
-    canvas.height = Math.round(canvas.width * player.videoHeight / player.videoWidth);
+    const height = Math.round(canvas.width * player.videoHeight / player.videoWidth);
+    if (canvas.height !== height) canvas.height = height;
     canvas.getContext("2d").drawImage(player, 0, 0, canvas.width, canvas.height);
     window.callHost.preview(request, canvas.toDataURL("image/jpeg", 0.75));
-  }, 200);
+  }, 1000 / PREVIEW_FPS);
   stopPreview = () => {
     clearInterval(timer);
     player.srcObject = null;

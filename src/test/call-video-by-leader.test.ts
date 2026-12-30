@@ -204,3 +204,37 @@ test("從螢幕切到鏡頭時如果找不到鏡頭，就停止舊影像，只�
   assert.match(w.f.view.bubble!, /找不到/);
   assert.equal(w.f.view.state, "in-call");
 });
+
+test("組長逐級調整鏡頭預覽，兩端停住。重新開鏡頭回到中，不能改螢幕", async () => {
+  const w = await connected(ONE);
+  w.call.cameras = async () => [{ id: "camera:usb", name: "鏡頭：桌面", place: "" }];
+  await w.buddy.sendVideo(undefined, true);
+  for (const step of ["larger", "larger", "smaller", "smaller", "smaller"] as const) w.buddy.resizePreview(step);
+  assert.deepEqual(w.call.videoLog, ["send 鏡頭：桌面"]);
+  await w.buddy.sendVideo(1);
+  w.buddy.resizePreview("larger");
+  await w.buddy.sendVideo(undefined, true);
+  assert.deepEqual(w.f.previewWidths, [480, 720, 480, 240, 480]);
+});
+
+test("前台派工，只有組長能用 resize_preview 調整本機預覽", async (t) => {
+  assert.match(frontInstructions("zh-TW"), /鏡頭預覽/);
+  assert.match(LEAD_RULES, /resize_preview/);
+  const tool = "mcp__vans__resize_preview";
+  assert.ok(teamSession().claudeOptions.agents.member.disallowedTools.includes(tool));
+  const w = await atWork(t, { prompts: [[[{ tool, input: { step: "larger" } }]]] },
+    [...teacherSays(9000, ["畫面放大一點"]), ...delegation(11000, "v")]);
+  const call = w.calls.started[0];
+  call.cameras = async () => [{ id: "camera:usb", name: "鏡頭：前方", place: "" }];
+  await w.pass(8000);
+  await w.buddy.sendVideo(undefined, true);
+  await w.until(() => w.f.previewWidths.includes(720));
+  assert.deepEqual(call.videoLog, ["send 鏡頭：前方"]);
+});
+
+test("組員嘗試調整鏡頭預覽時，關卡拒絕", async (t) => {
+  const step = { tool: "mcp__vans__resize_preview", input: { step: "smaller" } };
+  const w = await atWork(t, { prompts: [[[start("m1", [step])]]] }, ONE_THING);
+  await w.until(() => w.told().includes(TEXT.memberCannotResizePreview));
+  assert.deepEqual(w.f.previewWidths, []);
+});

@@ -134,6 +134,7 @@ export const TEXT = {
   memberWorksInFront: "夥伴擋住這一步：組員不能在背景執行指令，請用 Bash 或 PowerShell 在前景跑，等它跑完。",
   memberCannotStop: "夥伴擋住這一步：組員不能停掉組員。有需要時告訴組長。",
   memberCannotStopVideo: "夥伴擋住這一步：組員不能停止傳視訊。有需要時告訴組長。",
+  memberCannotResizePreview: "夥伴擋住這一步：只有組長可以調整鏡頭預覽。",
   memberCannotSendVideo: "夥伴擋住這一步：組員不能打開傳視訊。有需要時告訴組長。",
   memberCannotHangUp: "夥伴擋住這一步：組員不能結束通話。有需要時告訴組長。",
   leaderStopped: "夥伴擋住這一步：老師說停。這一輪先結束，不要再做。",

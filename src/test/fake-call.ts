@@ -27,9 +27,10 @@ export function makeCallFakes({ call = {}, ...opts }: Parameters<typeof makeFake
     { id: "11", name: "螢幕 1", place: "左上角 (0, 0)，1920×1080" },
     { id: "22", name: "螢幕 2", place: "左上角 (1920, 0)，2880×1800" },
   ];
-  const view = { ...f.ports.view, showVideo: (source: VideoSource | null) => void videoShown.push(source && source.name) };
+  const previewWidths: number[] = [];
+  const view = { ...f.ports.view, setPreviewWidth: (width: number) => previewWidths.push(width), showVideo: (source: VideoSource | null) => void videoShown.push(source && source.name) };
   const ports: CallBuddyPorts = { ...f.ports, agent, call: calls, slides, screens: { list: () => screens }, view };
-  return { ...f, ports, calls, slides, screens, videoShown };
+  return { ...f, ports, calls, slides, screens, videoShown, previewWidths };
 }
 
 /** A slide show runs and each step works, unless the test gives another answer. */
