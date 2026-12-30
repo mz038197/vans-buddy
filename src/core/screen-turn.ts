@@ -29,6 +29,11 @@ const NEEDS_NO_READ = new Set([
 export const readsWindow = (tool: string) => READS.has(tool);
 export const needsRead = (tool: string) => (tool.startsWith(DESKTOP) || inPage(tool)) && !NEEDS_NO_READ.has(tool);
 
+/** To do a step again after the teacher agreed to it, a 組員 can need these first. */
+export const looksAgain = (tool: string) => readsWindow(tool) || showsPage(tool) || tool === `${PAGE}dialog_status`;
+/** Must a 組員 that waited for the teacher look again before this step? Another 組員 can show another page in that time, so each step in a page needs it. */
+export const mustLookAgain = (tool: string) => needsRead(tool) || inPage(tool);
+
 export class ScreenTurn {
   private holder: string | null = null;
   /** The steps with the 畫面 that run now. */

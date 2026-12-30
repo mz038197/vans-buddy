@@ -12,6 +12,8 @@ const REFS = ["ref_id", "ref"];
 const desktopKey = (by: string, ref: string) => `${by}|desktop|${ref}`;
 /** Agent Browser gives each element its own number, also in another tab. */
 const pageKey = (by: string, ref: string) => `${by}|page|${ref}`;
+/** An element without a name of its own: the words in it. */
+const pageWordsKey = (by: string, ref: string) => `${by}|page words|${ref}`;
 const dialogKey = (by: string) => `${by}|dialog`;
 const tabKey = (tab: unknown) => `|tab ${String(tab)}|`;
 
@@ -41,7 +43,10 @@ export class ElementNames {
   /** The name of what this step points at. undefined: it points at nothing, or nobody knows. */
   of(by: string, tool: string, input: StepInput): string | undefined {
     if (tool === `${PAGE}dialog_accept`) return this.names.get(dialogKey(by));
-    if (inPage(tool)) return this.names.get(pageKey(by, pageRef(input.selector) ?? ""));
+    if (inPage(tool)) {
+      const ref = pageRef(input.selector) ?? "";
+      return this.names.get(pageKey(by, ref)) ?? this.names.get(pageWordsKey(by, ref));
+    }
     const ref = REFS.map((field) => input[field]).find((value) => typeof value === "string");
     if (ref === undefined) return undefined;
     return this.names.get(tool.startsWith(CHROME) ? `${by}${tabKey(input.tabId)}${String(ref)}` : desktopKey(by, String(ref)));
@@ -54,11 +59,21 @@ export class ElementNames {
     if (hasDialog === true && typeof message === "string") this.set(dialogKey(by), message);
     // A step with `observe` gives the whole page, or only the lines that are different now.
     const after = observation?.snapshot;
-    for (const text of [snapshot, after?.tree])
-      if (typeof text === "string") for (const [ref, name] of elementsOfPage(text)) this.set(pageKey(by, ref), name);
-    // The words in an element can be in a line that did not change. So no name here does not mean that it has none now.
-    for (const [ref, name] of elementsOfPage(after?.treeChange?.lines?.join("\n") ?? ""))
-      if (name || !this.names.has(pageKey(by, ref))) this.set(pageKey(by, ref), name);
+    for (const text of [snapshot, after?.tree]) if (typeof text === "string") this.learnElements(by, text, true);
+    if (!after?.treeChange) return;
+    // The lines do not tell all words that are in an element now, or whose words changed. So an element without a name of its own must be read again.
+    this.forget((key) => key.startsWith(pageWordsKey(by, "")));
+    this.learnElements(by, after.treeChange.lines?.join("\n") ?? "", false);
+  }
+
+  /** `whole`: the text has all the words that are in its elements. */
+  private learnElements(by: string, text: string, whole: boolean) {
+    for (const [ref, { name, words }] of elementsOfPage(text)) {
+      this.names.delete(pageKey(by, ref));
+      this.names.delete(pageWordsKey(by, ref));
+      if (name) this.set(pageKey(by, ref), name);
+      else if (whole) this.set(pageWordsKey(by, ref), words);
+    }
   }
 
   private learnWindow(by: string, text: string) {
@@ -127,20 +142,21 @@ function pageAnswer(response: unknown): PageAnswer {
  * `- button "送出" [ref=e3]` in a snapshot of Agent Browser. A `div` that takes clicks can have no name of its own. Then the words in the lines under it tell what it is:
  * `- generic [ref=e7] clickable` and under it `  - StaticText "送出"`.
  */
-function elementsOfPage(text: string): Map<string, string> {
-  const found = new Map<string, string>();
+function elementsOfPage(text: string): Map<string, { name: string; words: string }> {
+  const found = new Map<string, { name: string; words: string }>();
   /** The elements without a name that the line is in. */
-  let open: { depth: number; ref: string }[] = [];
+  let open: { depth: number; element: { words: string } }[] = [];
   for (const line of text.split("\n")) {
     const parts = /^(\s*)- [^\s"[]+(?: "((?:[^"\\]|\\.)*)")?(.*)$/.exec(line);
     if (!parts) continue;
     const [depth, name, rest] = [parts[1]!.length, parts[2], parts[3]!];
     open = open.filter((one) => one.depth < depth);
-    if (name) for (const { ref } of open) found.set(ref, `${found.get(ref)} ${name}`.trim());
+    if (name) for (const { element } of open) element.words = `${element.words} ${name}`.trim();
     const ref = /^\s*\[(?:[^\]"]*[\s,])?ref=(e\d+)[\],]/.exec(rest)?.[1];
     if (!ref) continue;
-    found.set(ref, name ?? "");
-    if (!name) open.push({ depth, ref });
+    const element = { name: name ?? "", words: "" };
+    found.set(ref, element);
+    if (!name) open.push({ depth, element });
   }
   return found;
 }

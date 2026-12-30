@@ -16,8 +16,7 @@ import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
 import { DEFAULT_PERMISSION_SWITCHES, permissionRules, type PermissionAsk, type PermissionSwitches } from "./permissions";
 import type { Call, CallBuddyPorts, CallEvent, PageTurn } from "./ports";
 import { around, type CommandEnd, failure, fixed, ofEnd, type Output, type OutputOptions, secret, shown } from "./privacy";
-import { showsPage } from "./page-steps";
-import { needsRead, readsWindow, ScreenTurn } from "./screen-turn";
+import { looksAgain, mustLookAgain, ScreenTurn } from "./screen-turn";
 import type { StepInput } from "./step-check";
 import { TeamLook } from "./team-look";
 import { isTeacher, type MessageReason, TeamMessages, type TeamMessage } from "./team-messages";
@@ -963,7 +962,7 @@ export class TeamBuddy implements BuddyCore {
     if (this.renewing || this.oldMembers.has(member)) return ask.options.find((o) => o.kind === "reject_once")?.optionId ?? null;
     const grant = this.grants.get(member);
     // The teacher agreed to this step before. To read the window again belongs to it.
-    if (grant && (grant.tool === ask.tool || readsWindow(ask.tool ?? "") || showsPage(ask.tool ?? ""))) {
+    if (grant && (grant.tool === ask.tool || looksAgain(ask.tool ?? ""))) {
       if (grant.tool === ask.tool) this.grants.delete(member);
       return ask.options.find((o) => o.kind === "allow_once")?.optionId ?? null;
     }
@@ -1041,7 +1040,7 @@ export class TeamBuddy implements BuddyCore {
   /** The teacher agreed to a step of this 組員. Must it come again, so that the 組員 reads the window first, or so that it waits for the last words? */
   private mustComeAgain(id: string, tool = ""): boolean {
     this.worksAgain(id);
-    if (!this.readsLastWords && !this.held.includes(id) && (!usesScreen(tool) || (!needsRead(tool) && !this.dictation && this.screen.takeFree(id)))) return false;
+    if (!this.readsLastWords && !this.held.includes(id) && (!usesScreen(tool) || (!mustLookAgain(tool) && !this.dictation && this.screen.takeFree(id)))) return false;
     this.grants.set(id, { tool, ends: null });
     const member = this.members.get(id);
     if (member) this.waitsForTeacher(member);

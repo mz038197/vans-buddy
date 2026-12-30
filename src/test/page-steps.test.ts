@@ -79,13 +79,32 @@ test("專用 Chrome：點擊以後按鈕換了名稱，附的差異也算讀過"
   assert.equal(await step("click", { selector: "@e6" }), TEXT.needsConsent(["pay"]));
 });
 
-test("專用 Chrome：附的差異只有元素那一行、沒有裡面的字時，留著讀過的名稱", async () => {
-  const { step } = work();
+const DELTA = (startLine: number, ...lines: string[]) => answer({ clicked: "@e6", observation: { snapshot: { baseRevision: 1, kind: "delta", revision: 2, changes: [], treeChange: { deleteCount: lines.length, lines, startLine } } } });
+const UNNAMED = "- generic [ref=e8, checked=true] clickable [cursor:pointer, onclick]";
+
+test("專用 Chrome：附的差異看不出沒有名稱的元素裡有什麼字，所以要再讀才能點它；有名稱的元素不用", async () => {
+  // Only the line of the element, only the words in it, or another line.
+  for (const delta of [DELTA(7, UNNAMED), DELTA(8, '  - StaticText "付款"'), DELTA(5, '- button "下一步" [ref=e6]')]) {
+    const { step } = work();
+    await step("show_page");
+    await step("snapshot", {}, READ);
+    await step("click", { selector: "@e6", observe: true }, delta);
+    assert.equal(await step("click", { selector: "@e8" }), TEXT.readPageElement);
+    assert.equal(await step("click", { selector: "@e5" }), TEXT.needsConsent(["delete"]));
+    assert.equal(await step("click", { selector: "@e6" }), null);
+    await step("snapshot", {}, READ);
+    assert.equal(await step("click", { selector: "@e8" }), TEXT.needsConsent(["delete"]));
+  }
+});
+
+test("專用 Chrome：別的組員讀過網頁，自己只拿到附的差異時，不能點沒有名稱的元素", async () => {
+  const { gate, step } = work();
   await step("show_page");
   await step("snapshot", {}, READ);
-  const lines = ["- generic [ref=e8, checked=true] clickable [cursor:pointer, onclick]"];
-  await step("click", { selector: "@e6", observe: true }, answer({ clicked: "@e6", observation: { snapshot: { baseRevision: 1, kind: "delta", revision: 2, changes: [], treeChange: { deleteCount: 1, lines, startLine: 7 } } } }));
-  assert.equal(await step("click", { selector: "@e8" }), TEXT.needsConsent(["delete"]));
+  gate["state"].screen.release("m1");
+  await step("show_page", {}, "", "m2");
+  await step("press", { key: "Tab", observe: true }, DELTA(7, UNNAMED), "m2");
+  assert.equal(await step("click", { selector: "@e8" }, "", "m2"), TEXT.readPageElement);
 });
 
 test("專用 Chrome：關分頁和關閉的按鍵要同意；別的按鍵照做", async () => {
