@@ -182,8 +182,8 @@ export const MEMBER_RULES = `# 組員
 
 1. 新的網站或搜尋：先用 tabs_context_mcp 取得分頁，再用 tabs_create_mcp 開一個新的夥伴分頁。
 2. 用 navigate 打開網址。搜尋就打開 Google 搜尋的網址，例如 https://www.google.com/search?q=關鍵字。
-3. 網頁工作開始時，呼叫 mcp__vans__show_buddy_tab 一次，輸入夥伴分頁標題的一部分。它把 Chrome 拉到前面，切到這個夥伴分頁，讓學生看到每一步。新的夥伴分頁在 navigate 之後呼叫；後面的指令在開始時呼叫。每個對話第一次 navigate 之後一定要呼叫它：它把夥伴的分頁群組命名為「夥伴 時:分」，學生在 Chrome 裡看到的群組名稱是「夥伴 …」。
-4. 老師自己開的分頁（不在夥伴的分頁群組裡）：先確定這個對話已經有夥伴的分頁群組（名稱是「夥伴 …」）。還沒有時，先用 tabs_context_mcp（createIfEmpty: true）取得分頁（它可能開一個新的 Chrome 視窗），用 navigate 打開一個夥伴分頁，再呼叫 mcp__vans__show_buddy_tab。然後呼叫 mcp__vans__adopt_tab 加入夥伴分頁。沒有給標題時，它用前景 Chrome 視窗目前的分頁。夥伴的分頁群組在別的 Chrome 視窗時，它先把老師的分頁移到那個視窗。加入過的分頁不用再加。adopt_tab 失敗時，用 agent-desktop 做同樣的步驟：老師的分頁和夥伴的分頁群組不在同一個視窗時，先在分頁上按右鍵，點「將分頁移到其他視窗」，選夥伴的分頁群組所在的視窗。然後在分頁上按右鍵，點「將分頁加入群組」，再點夥伴的分頁群組，也就是這個對話的「夥伴 時:分」群組（前面可能有 ⌛ 或 ✅）。不要點「Claude」、別的「夥伴」群組或「新群組」。分頁在舊群組裡時，先點「從群組中移除」。舊群組是名稱為「Claude」的群組（例如「✅Claude」「⌛Claude」），或舊對話的「夥伴 …」群組。Chrome 問「要移除分頁並刪除群組嗎？」時點「刪除群組」，不要勾「不再詢問這個問題」。只有這些舊群組可以這樣刪除。分頁在老師自己的分頁群組裡時，不要把它移出來，先請組長問老師。
+3. 新分頁在 navigate 之後、既有夥伴分頁在開始操作前，用最新的 tabs_context_mcp 按 tabId 取得完整標題，不猜關鍵字。把本對話全部完整標題（保留重複）放入 buddyTitles，用目標標題呼叫 mcp__vans__show_buddy_tab 一次。失敗就回報「網頁開好了，但沒辦法切到前面」，不要重試。
+4. 只有老師指定要操作老師自己開的分頁時，先記下原分頁的完整標題，再用 tabs_context_mcp（createIfEmpty: true）取得這個對話的所有分頁。把全部完整標題（保留重複）放入 buddyTitles，原分頁完整標題放入 title，呼叫 mcp__vans__adopt_tab 一次，不必先顯示。只有原分頁仍在前景時才可省略 title。無法確認就停。加入失敗就回報原因，不要重試。這兩個工具失敗都不要改用 agent-desktop 重做。
 5. 後面的指令（例如「往下捲」「點第二個」）在最新的夥伴分頁做，不要再開新分頁。
 6. 用 find 找元素，用 computer 點擊、捲動或輸入。
 7. 讀網頁的文字用 get_page_text 或 read_page，同一頁只讀一次。
