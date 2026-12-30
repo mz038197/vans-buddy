@@ -14,7 +14,7 @@ const LIVE = "⌛夥伴 14:05";
 function showBuddyTab(command: DesktopCommand) {
   const tool = buddyTabTools(command, new FakeClock(), () => SESSION).find((t) => t.name === "show_buddy_tab");
   assert.ok(tool, "show_buddy_tab exists");
-  return async (title: string) => tool.run({ title }, { signal: new AbortController().signal });
+  return async (title: string, buddyTitles = [title]) => tool.run({ title, buddyTitles }, { signal: new AbortController().signal });
 }
 
 test("夥伴的分頁群組名稱：每個對話一個，「夥伴 時:分」，用對話開始的時間", () => {
@@ -70,6 +70,17 @@ test("顯示夥伴分頁：只查一次，選最後一個同名 Claude 分頁，
   assert.deepEqual(d.log.map((line) => line.split(" ")[0]), ["list-windows", "find", "click", "focus-window"]);
 });
 
+test("顯示夥伴分頁：兩個視窗有同名分頁時，優先選清單符合本對話的群組", async () => {
+  const d = fakeChrome([
+    { id: "old", tabs: [inGroup("Wiki", "✅Claude")] },
+    { id: "new", tabs: [inGroup("Mail", "Claude"), inGroup("Wiki", "Claude")] },
+  ], { focused: "old" });
+  await showBuddyTab(d.command)("Wiki", ["Wiki", "Mail"]);
+  assert.equal(d.focused(), "new");
+  assert.equal(d.selectedTab("new"), inGroup("Wiki", "Claude"));
+  assert.equal(d.log.filter((line) => line.startsWith("find ")).length, 2);
+});
+
 test("顯示夥伴分頁：目標已在前景時不點擊也不切換視窗", async () => {
   const d = fakeChrome([{ id: "w", tabs: [inGroup("Wiki", "✅Claude"), inGroup("Wiki A", "Claude")] }], { focused: "w" });
   await showBuddyTab(d.command)("Wiki");
@@ -115,6 +126,6 @@ test("顯示夥伴分頁：找到分頁以後組員被停掉時，不切換分�
     return result;
   };
   const tool = buddyTabTools(command, new FakeClock(), () => SESSION).find((t) => t.name === "show_buddy_tab")!;
-  await assert.rejects(async () => tool.run({ title: "法國鬥牛犬" }, { signal: new AbortController().signal, stopped: stop.signal }));
+  await assert.rejects(async () => tool.run({ title: "法國鬥牛犬", buddyTitles: ["法國鬥牛犬"] }, { signal: new AbortController().signal, stopped: stop.signal }));
   assert.ok(!d.log.some((c) => c.includes("click") || c.includes("focus-window")), JSON.stringify(d.log));
 });

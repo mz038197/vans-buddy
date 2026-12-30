@@ -113,7 +113,7 @@ interface LocatedTab {
 }
 
 /** Unlike display, joining a group needs a unique match for the whole list from tabs_context_mcp. */
-function destination(all: LocatedTab[], titles: string[], name: string): LocatedTab {
+function matchingGroups(all: LocatedTab[], titles: string[], name: string): LocatedTab[][] {
   const expected = [...titles].sort();
   const groups = new Map<string, LocatedTab[]>();
   for (const item of all) {
@@ -124,10 +124,14 @@ function destination(all: LocatedTab[], titles: string[], name: string): Located
     members.push(item);
     groups.set(key, members);
   }
-  const candidates = [...groups.values()].filter((members) => {
+  return [...groups.values()].filter((members) => {
     const actual = members.map(({ tab }) => tabTitle(tab.name)).sort();
     return actual.length === expected.length && actual.every((title, i) => title === expected[i]);
   });
+}
+
+function destination(all: LocatedTab[], titles: string[], name: string): LocatedTab {
+  const candidates = matchingGroups(all, titles, name);
   const match = candidates[0]?.[0];
   if (!match || candidates.length !== 1 || all.some(({ win, tab }) =>
     baseName(groupOf(tab.name)) === name && (win !== match.win || groupOf(tab.name) !== groupOf(match.tab.name))
@@ -135,23 +139,35 @@ function destination(all: LocatedTab[], titles: string[], name: string): Located
   return match;
 }
 
-/** Display only. Prefer the frontmost matching window and the last matching tab in strip order. */
-export async function showBuddyTab(desktop: DesktopCommand, name: string, title: string, stopped?: AbortSignal): Promise<string> {
+/** Chrome exposes strip order, not creation time. Display may fall back to the last match in the frontmost matching window. */
+export async function showBuddyTab(desktop: DesktopCommand, name: string, title: string, buddyTitles: string[], stopped?: AbortSignal): Promise<string> {
   const command = untilStopped(desktop, stopped);
   const windows = await chromeWindows(command);
   if (!windows.length) throw new Error(REASON.noChrome);
+  let fallback: LocatedTab | undefined;
   for (const win of windows) {
-    const tabs = await findTabs(command, win.id, title);
-    const pick = tabs.filter((tab) => {
+    // Across windows, distinguish an old Claude group by the other titles in the current conversation.
+    const tabs = await findTabs(command, win.id, windows.length === 1 ? title : undefined);
+    const matches = tabs.filter((tab) => {
       const group = baseName(groupOf(tab.name));
       return tabTitle(tab.name).toLowerCase() === title.toLowerCase() && (group === name || group === CHROME_TEXT.claudeGroup);
-    }).at(-1);
-    if (!pick) continue;
-    if (!pick.states?.includes("selected")) await command(["click", pick.ref_id]);
-    if (!win.is_focused) await command(["focus-window", "--window-id", win.id, "--headed"]);
-    return tabTitle(pick.name);
+    });
+    const last = matches.at(-1);
+    if (!last) continue;
+    fallback ??= { win, tab: last };
+    if (windows.length === 1) break;
+    const groups = matchingGroups(tabs.map((tab) => ({ win, tab })), buddyTitles, name);
+    const current = matches.filter((tab) => groups.some((group) => group.some((item) => item.tab === tab))).at(-1);
+    if (current) {
+      fallback = { win, tab: current };
+      break;
+    }
   }
-  throw new Error(REASON.noBuddyTab(title));
+  if (!fallback) throw new Error(REASON.noBuddyTab(title));
+  const { win, tab } = fallback;
+  if (!tab.states?.includes("selected")) await command(["click", tab.ref_id]);
+  if (!win.is_focused) await command(["focus-window", "--window-id", win.id, "--headed"]);
+  return tabTitle(tab.name);
 }
 
 /**
@@ -259,7 +275,7 @@ class Adoption {
     }
     const targets = all.filter(({ win, tab }) => this.title
       ? tabTitle(tab.name) === this.title
-      : win === windows[0] && tab.states?.includes("selected"));
+      : win.is_focused && tab.states?.includes("selected"));
     const target = targets[0];
     if (!target) throw new Error(this.title ? REASON.noTab(this.title) : REASON.noSelectedTab);
     if (targets.length !== 1) throw new Error(REASON.ambiguous);
@@ -450,17 +466,19 @@ export async function adoptTab(
 
 /** `groupName` gives the 夥伴 tab group name of the current 對話 (buddyGroupName of the session start). */
 export function buddyTabTools(command: DesktopCommand, clock: Clock, groupName: () => string): BuddyTool[] {
+  const buddyTitles = z.array(z.string().min(1)).min(1).describe("All full tab titles from this conversation's tabs_context_mcp, including duplicates.");
   return [
     defineTool({
       name: "show_buddy_tab",
       description: "Show a buddy or Claude tab without renaming. Call once after navigate for a new tab, " +
         "or once before work on an existing tab. Stop on failure. Never retry.",
       inputSchema: {
+        buddyTitles,
         title: z.string().min(1).describe("Full current title for the target tabId from the latest tabs_context_mcp."),
       },
-      run: async ({ title }, { stopped }) => {
+      run: async ({ title, buddyTitles }, { stopped }) => {
         try {
-          return `已顯示夥伴分頁「${await showBuddyTab(command, groupName(), title, stopped)}」`;
+          return `已顯示夥伴分頁「${await showBuddyTab(command, groupName(), title, buddyTitles, stopped)}」`;
         } catch (err) {
           stopped?.throwIfAborted();
           throw new Error("網頁開好了，但沒辦法切到前面。不要重試。", { cause: err });
@@ -473,7 +491,7 @@ export function buddyTabTools(command: DesktopCommand, clock: Clock, groupName: 
         "Use the latest tabs_context_mcp list. No show_buddy_tab needed. Stop on failure. Never retry.",
       inputSchema: {
         title: z.string().min(1).optional().describe("Exact teacher tab title. Omit only if the original tab is still selected in front."),
-        buddyTitles: z.array(z.string().min(1)).min(1).describe("All full tab titles from this conversation's tabs_context_mcp, including duplicates."),
+        buddyTitles,
       },
       run: async ({ title, buddyTitles }, { stopped }) => {
         try {

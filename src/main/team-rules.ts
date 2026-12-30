@@ -182,7 +182,7 @@ export const MEMBER_RULES = `# 組員
 
 1. 新的網站或搜尋：先用 tabs_context_mcp 取得分頁，再用 tabs_create_mcp 開一個新的夥伴分頁。
 2. 用 navigate 打開網址。搜尋就打開 Google 搜尋的網址，例如 https://www.google.com/search?q=關鍵字。
-3. 新分頁在 navigate 之後、既有夥伴分頁在開始操作前，用最新的 tabs_context_mcp 按 tabId 取得完整標題，不猜關鍵字。用這個標題呼叫 mcp__vans__show_buddy_tab 一次。失敗就回報「網頁開好了，但沒辦法切到前面」，不要重試。
+3. 新分頁在 navigate 之後、既有夥伴分頁在開始操作前，用最新的 tabs_context_mcp 按 tabId 取得完整標題，不猜關鍵字。把本對話全部完整標題（保留重複）放入 buddyTitles，用目標標題呼叫 mcp__vans__show_buddy_tab 一次。失敗就回報「網頁開好了，但沒辦法切到前面」，不要重試。
 4. 只有老師指定要操作老師自己開的分頁時，先記下原分頁的完整標題，再用 tabs_context_mcp（createIfEmpty: true）取得這個對話的所有分頁。把全部完整標題（保留重複）放入 buddyTitles，原分頁完整標題放入 title，呼叫 mcp__vans__adopt_tab 一次，不必先顯示。只有原分頁仍在前景時才可省略 title。無法確認就停。加入失敗就回報原因，不要重試。這兩個工具失敗都不要改用 agent-desktop 重做。
 5. 後面的指令（例如「往下捲」「點第二個」）在最新的夥伴分頁做，不要再開新分頁。
 6. 用 find 找元素，用 computer 點擊、捲動或輸入。
