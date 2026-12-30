@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { MEMBER_RULES } from "../main/team-rules";
+import { LEAD_RULES, MEMBER_RULES } from "../main/team-rules";
 import { ensureWorkspace } from "../main/workspace";
 
 /** One "## " section of the rules, up to the next "## " heading. */
@@ -38,7 +38,7 @@ test("組員的規則：先用捷徑清單，再用夥伴 MCP 的工具，而且
   assert.match(MEMBER_RULES, /list_shortcuts/);
   assert.match(MEMBER_RULES, /不要搜尋/);
   assert.match(MEMBER_RULES, /不能新增或修改捷徑/);
-  for (const tool of ["open_url", "web_search", "find_files", "open_file"]) assert.match(MEMBER_RULES, new RegExp(`mcp__vans__${tool}`));
+  for (const tool of ["open_page", "find_files", "open_file"]) assert.match(MEMBER_RULES, new RegExp(`mcp__vans__${tool}`));
 });
 
 test("組員的規則：讀一段文字時，讀那個區域一次，不要一直用 desktop_find 找", () => {
@@ -59,41 +59,35 @@ test("組員的規則：表單欄位先用 set_value，不用 type", () => {
   assert.match(section, /表單欄位.*desktop_set_value.*desktop_type/);
 });
 
-test("組員的規則：網頁一律在夥伴分頁用 Claude in Chrome 做，open_url 和 web_search 只是退回", () => {
-  const section = rulesSection("## 網頁");
+test("組員的規則：網頁開在專用 Chrome，後面的指令接著用目前網頁", () => {
+  const section = rulesSection("## 網頁（專用 Chrome）");
   assert.match(section, /打開網址.*搜尋.*捷徑.*點擊.*填表.*讀網頁/);
-  assert.match(section, /夥伴分頁/);
-  assert.match(section, /mcp__claude-in-chrome__/);
   assert.match(section, /不要用 agent-desktop 操作瀏覽器/);
-  assert.match(section, /新的網站或搜尋.*開一個新的夥伴分頁/);
-  assert.match(section, /往下捲.*點第二個.*最新的夥伴分頁/);
-  assert.match(section, /做完不關夥伴分頁.*老師要求.*才關/);
-  assert.match(section, /蓋過.*做完就關/);
+  assert.match(section, /往下捲.*點第二個.*目前網頁.*mcp__vans__show_page.*不要重新打開/);
+  assert.match(section, /做完不關夥伴分頁.*老師要求.*才關.*老師同意/);
+  assert.match(section, /再試一次.*還是不行.*告訴組長.*不要改用別的方法/);
   assert.match(section, /用 Edge.*agent-desktop/);
-  assert.match(section, /Claude in Chrome 不能用時.*不說話.*mcp__vans__open_url.*mcp__vans__web_search.*agent-desktop/);
-  assert.match(section, /只讀一次/);
   assert.match(section, /下載.*上傳.*列印.*對話框.*Windows 程式.*agent-desktop/);
+  assert.doesNotMatch(section, /mcp__claude-in-chrome__/);
 });
 
-test("組員的規則：按 tabId 取完整標題，只顯示一次，失敗就回報", () => {
-  const section = rulesSection("## 網頁");
-  assert.match(section, /navigate.*tabs_context_mcp.*tabId.*完整標題.*mcp__vans__show_buddy_tab 一次/);
-  assert.match(section, /網頁開好了，但沒辦法切到前面.*不要重試/);
-  assert.ok(section.indexOf("mcp__vans__show_buddy_tab") < section.indexOf("用 find 找元素"));
-});
-
-test("組員的規則：只有老師指定才加入分頁，不手動重做", () => {
-  const section = rulesSection("## 網頁");
-  assert.match(section, /老師自己開的分頁.*buddyTitles.*mcp__vans__adopt_tab.*失敗.*不要重試/);
+test("組員的規則：只有老師指定他自己開的分頁時，才用 Claude in Chrome；只加入一次，不手動重做", () => {
+  const section = rulesSection("## 老師自己開的分頁");
+  assert.match(section, /用我開的這個分頁.*mcp__claude-in-chrome__/);
+  assert.match(section, /buddyTitles.*mcp__vans__adopt_tab 一次.*失敗.*不要重試/);
   assert.doesNotMatch(section, /將分頁加入群組|刪除群組|從群組中移除/);
-  assert.ok(section.indexOf("mcp__vans__adopt_tab") < section.indexOf("用 find 找元素"));
+  assert.equal(MEMBER_RULES.split("mcp__claude-in-chrome__").length, 2, "in no other section");
 });
 
-test("組員的規則：捷徑網址和搜尋不再直接用 open_url、web_search", () => {
-  const section = rulesSection("## 捷徑清單");
-  assert.doesNotMatch(section, /網址用 mcp__vans__open_url/);
-  assert.doesNotMatch(section, /搜尋…」用 mcp__vans__web_search/);
-  assert.match(section, /網址.*網頁段落/);
+test("組員的規則：老師只要答案時用 WebSearch 和 WebFetch，不開瀏覽器；要看網頁時才開", () => {
+  const section = rulesSection("## 查資料");
+  assert.match(section, /只要答案.*WebSearch.*WebFetch.*不要開瀏覽器/);
+  assert.match(section, /要看網頁.*網頁段落/);
+  assert.match(section, /要登入.*WebFetch 讀不到.*夥伴分頁/);
+});
+
+test("規則裡沒有刪掉的工具", () => {
+  assert.doesNotMatch(LEAD_RULES + MEMBER_RULES, /show_buddy_tab|open_url|web_search/);
 });
 
 test("組員的規則：移到或切到 AI 窗時用 mcp__vans__go_to_ai_window，不用 desktop_find", () => {

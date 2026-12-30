@@ -11,8 +11,11 @@ const SESSION = "夥伴 14:05";
 /** The same group as Chrome shows it while Claude in Chrome works: with a status mark in front. */
 const LIVE = "⌛夥伴 14:05";
 
-function adopt(command: DesktopCommand, clock = new FakeClock()) {
-  const tool = buddyTabTools(command, clock, () => SESSION).find((t) => t.name === "adopt_tab");
+/** The 專用 Chrome is not open. */
+const noPages = { chromePid: async () => null, usesTeacherTab: () => {} };
+
+function adopt(command: DesktopCommand, clock = new FakeClock(), pages: Parameters<typeof buddyTabTools>[3] = noPages) {
+  const tool = buddyTabTools(command, clock, () => SESSION, pages).find((t) => t.name === "adopt_tab");
   assert.ok(tool, "adopt_tab exists");
   return async (title?: string, buddyTitles = ["新分頁"]) => tool.run({ title, buddyTitles }, { signal: new AbortController().signal });
 }
@@ -41,7 +44,7 @@ test("加入夥伴分頁：改名中止時還原剪貼簿，不再送出改名",
     if (args[0] === "clipboard-set") stop.abort();
     return result;
   };
-  const tool = buddyTabTools(command, new FakeClock(), () => SESSION).find((t) => t.name === "adopt_tab")!;
+  const tool = buddyTabTools(command, new FakeClock(), () => SESSION, noPages).find((t) => t.name === "adopt_tab")!;
   await assert.rejects(async () => tool.run({ title: "Gmail", buddyTitles: ["Wiki"] }, { signal: stop.signal, stopped: stop.signal }));
   await settle();
   assert.equal(d.clipboard(), "老師的文字");
@@ -61,7 +64,7 @@ test("加入夥伴分頁：沒有給標題時，把前景 Chrome 視窗目前的
   const d = fakeChrome([{ id: "w-1", tabs: ["Gmail", "Example Domain", inGroup("法國鬥牛犬", "✅Claude"), BUDDY], selected: 1 }], { focused: "w-1" });
   const reply = await adopt(d.command)();
   assert.equal(d.tabs("w-1")[1], inGroup("Example Domain", LIVE));
-  assert.match(reply, /已加入夥伴分頁「Example Domain」/);
+  assert.match(reply, /已把「Example Domain」加入群組/);
   assert.equal(d.menuOpen(), false);
 });
 
@@ -88,7 +91,7 @@ test("加入夥伴分頁：給完整標題時，不選其他視窗的相似標�
   const reply = await adopt(d.command)("中央氣象署 - 天氣預報");
   assert.equal(d.tabs("w-2")[1], inGroup("中央氣象署 - 天氣預報", LIVE));
   assert.equal(d.tabs("w-3")[0], "中央氣象署 - 首頁", "the other window stays as it was");
-  assert.match(reply, /已加入夥伴分頁「中央氣象署 - 天氣預報」/);
+  assert.match(reply, /已把「中央氣象署 - 天氣預報」加入群組/);
 });
 
 test("加入夥伴分頁：分頁在背後的視窗時，先把那個視窗拉到前面再按右鍵", async () => {
@@ -107,7 +110,7 @@ test("加入夥伴分頁：分頁在背後的視窗時，先把那個視窗拉�
 test("加入夥伴分頁：分頁已經在這個對話的夥伴分頁群組裡時（不管狀態符號），馬上成功，不按右鍵", async () => {
   const d = fakeChrome([{ id: "w-1", tabs: [inGroup("法國鬥牛犬 - 维基百科", "✅夥伴 14:05")] }]);
   const reply = await adopt(d.command)("法國鬥牛犬 - 维基百科", ["法國鬥牛犬 - 维基百科"]);
-  assert.match(reply, /「法國鬥牛犬 - 维基百科」已經是夥伴分頁/);
+  assert.match(reply, /「法國鬥牛犬 - 维基百科」已經在群組裡/);
   assert.ok(!d.log.some((c) => c.startsWith("mouse-click")));
 });
 
@@ -196,13 +199,13 @@ test("加入夥伴分頁：時限是 5 秒；agent-desktop 一直沒有回應時
   clock.advance(1);
   await run;
   assert.equal(outcome, REASON.tooLate(5_000) + "不要重試。");
-  assert.equal(outcome, "加入夥伴分頁超過 5 秒，放棄了。不要重試。");
+  assert.equal(outcome, "加入群組超過 5 秒，放棄了。不要重試。");
 });
 
 test("加入夥伴分頁：時限過後才打開的右鍵選單，等那個指令結束後也會關掉", async () => {
   const clock = new FakeClock();
   const d = fakeChrome([{ id: "w-1", tabs: ["Example Domain", BUDDY] }], { hold: "mouse-click" });
-  const run = adoptTab(d.command, clock, SESSION, ["新分頁"], "Example Domain", 5_000);
+  const run = adoptTab(d.command, clock, SESSION, ["新分頁"], "Example Domain", undefined, 5_000);
   const failed = assert.rejects(run, { message: REASON.tooLate(5_000) });
   await settle();
   assert.ok(d.log.some((c) => c.startsWith("mouse-click")), "the right-click is in flight");
@@ -237,7 +240,7 @@ test("加入夥伴分頁：夥伴的分頁群組在別的 Chrome 視窗時，先
     { focused: "w-1" },
   );
   const reply = await adopt(d.command)();
-  assert.match(reply, /已加入夥伴分頁「Example Domain」/);
+  assert.match(reply, /已把「Example Domain」加入群組/);
   assert.deepEqual(d.tabs("w-1"), ["Gmail"]);
   assert.deepEqual(d.tabs("w-2"), [BUDDY, inGroup("Example Domain", LIVE)]);
   assert.equal(d.menuOpen(), false);
@@ -277,7 +280,7 @@ test("加入夥伴分頁：要移到別的視窗時，時限是 10 秒", async (
   assert.equal(outcome, "running");
   clock.advance(1);
   await run;
-  assert.equal(outcome, "加入夥伴分頁超過 10 秒，放棄了。不要重試。");
+  assert.equal(outcome, "加入群組超過 10 秒，放棄了。不要重試。");
 });
 
 test("加入夥伴分頁：做到一半組員被停掉時，不再做後面的步驟，並關掉打開的選單", async () => {
@@ -288,9 +291,29 @@ test("加入夥伴分頁：做到一半組員被停掉時，不再做後面的�
     if (args[0] === "mouse-click") stop.abort();
     return result;
   };
-  const tool = buddyTabTools(command, new FakeClock(), () => SESSION).find((t) => t.name === "adopt_tab")!;
+  const tool = buddyTabTools(command, new FakeClock(), () => SESSION, noPages).find((t) => t.name === "adopt_tab")!;
   await assert.rejects(async () => tool.run({ buddyTitles: ["新分頁"] }, { signal: new AbortController().signal, stopped: stop.signal }));
   await settle();
   assert.deepEqual(d.tabs("w-1"), ["Example Domain", BUDDY]);
   assert.equal(d.menuOpen(), false);
+});
+
+test("加入夥伴分頁：專用 Chrome 也開著時，不找它的分頁；按鍵和選單只對老師的那個視窗", async () => {
+  const d = fakeChrome([
+    { id: "w-buddy", pid: 77, tabs: ["Gmail"] },
+    { id: "w-1", tabs: ["Gmail", inGroup("清單", "Claude")] },
+  ]);
+  const titles: string[] = [];
+  await adopt(d.command, undefined, { chromePid: async () => 77, usesTeacherTab: (title) => void titles.push(title) })("Gmail", ["清單"]);
+  assert.deepEqual(d.tabs("w-1"), [inGroup("Gmail", SESSION), inGroup("清單", SESSION)]);
+  assert.deepEqual(d.tabs("w-buddy"), ["Gmail"]);
+  assert.deepEqual(titles, ["Gmail"], "it is the 目前網頁 now");
+  assert.ok(!d.log.some((line) => line.includes("w-buddy") || (/^(?:press|find)/.test(line) && line.includes("--app"))), d.log.join("\n"));
+});
+
+test("加入夥伴分頁：失敗時，目前網頁不變", async () => {
+  const d = fakeChrome([{ id: "w-1", tabs: ["Gmail", BUDDY] }]);
+  const titles: string[] = [];
+  await assert.rejects(adopt(d.command, undefined, { chromePid: async () => null, usesTeacherTab: (title) => void titles.push(title) })("沒有這一頁"));
+  assert.deepEqual(titles, []);
 });

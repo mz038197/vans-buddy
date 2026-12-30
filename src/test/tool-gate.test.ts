@@ -62,7 +62,7 @@ test("subagent 的步驟不等叫它的那一步；它裡面失敗的步驟，�
 });
 
 test("聽寫時：不用畫面的步驟照做，用畫面的步驟等；貼上以後才繼續", async (t) => {
-  for (const tool of [CLICK, "mcp__vans__show_buddy_tab", "mcp__vans__open_url"]) {
+  for (const tool of [CLICK, "mcp__vans__show_page", "mcp__vans__open_page"]) {
     const w = await atWork(t, [[{ tool: FIND }, { tool }]]);
     await w.pass(3500);
     w.buddy.wakeKeyDown();

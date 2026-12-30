@@ -1,5 +1,6 @@
 // Who uses the 畫面 now (ADR 0010): one 組員 at a time, from its first step with the 畫面 until its work is over or it waits for the teacher.
 // Between two steps of one 組員 nobody else gets it, because the words of the next step would go into the wrong window.
+import { inPage, PAGE, showsPage } from "./page-steps";
 import type { Clock } from "./ports";
 import { TEXT } from "./text";
 
@@ -17,14 +18,16 @@ const SETTLE_MS = 3000;
 
 const DESKTOP = "mcp__agent-desktop__desktop_";
 /** After one of these, the 組員 knows what is in the window now. */
-const READS = new Set(["snapshot", "find", "screenshot"].map((tool) => DESKTOP + tool));
+const READS = new Set([...["snapshot", "find", "screenshot"].map((tool) => DESKTOP + tool), ...["snapshot", "screenshot", "get_text"].map((tool) => PAGE + tool)]);
 /** These need no new look at the window: they change nothing in it, or they only bring one to the front. */
 const NEEDS_NO_READ = new Set([
   ...READS,
   ...["get", "is", "wait", "list_windows", "list_apps", "list_displays", "list_surfaces", "launch", "focus_window", "restore"].map((tool) => DESKTOP + tool),
+  // dialog_accept: the 工具關卡 itself wants dialog_status after each show_page. A snapshot fails while the dialog is open.
+  ...["get_url", "get_title", "wait_ms", "wait_for_selector", "wait_for_text", "wait_for_load", "dialog_status", "dialog_accept", "dialog_dismiss"].map((tool) => PAGE + tool),
 ]);
 export const readsWindow = (tool: string) => READS.has(tool);
-export const needsRead = (tool: string) => tool.startsWith(DESKTOP) && !NEEDS_NO_READ.has(tool);
+export const needsRead = (tool: string) => (tool.startsWith(DESKTOP) || inPage(tool)) && !NEEDS_NO_READ.has(tool);
 
 export class ScreenTurn {
   private holder: string | null = null;
@@ -46,6 +49,8 @@ export class ScreenTurn {
   private readonly readNow = new Set<string>();
   /** They were away from the 畫面, or the teacher answered them. They must read the window before they do something in it. */
   private readonly unread = new Set<string>();
+  /** It brought a page of the 專用 Chrome to the front and did not leave the 畫面 since then. All 組員 share the one tab that Agent Browser works in, so the others can change it. */
+  private shown: string | null = null;
   private timer: unknown = null;
 
   /** `changed`: another 組員 can get it now. */
@@ -69,6 +74,10 @@ export class ScreenTurn {
         this.watch();
         return "wait";
       }
+    }
+    if (inPage(tool) && this.shown !== member) {
+      this.take(member);
+      return TEXT.showPageFirst;
     }
     if (!this.unread.has(member) || !needsRead(tool)) return null;
     // It has its turn, and it reads next.
@@ -98,6 +107,7 @@ export class ScreenTurn {
     this.usedAt = this.clock.now();
     if (!ok) this.failed = { member, at: this.usedAt };
     if (ok && readsWindow(tool)) this.readNow.add(member);
+    if (ok && showsPage(tool)) this.shown = member;
     this.watch();
   }
 
@@ -145,6 +155,7 @@ export class ScreenTurn {
     this.answered.delete(member);
     if (this.holder !== member) return;
     this.holder = null;
+    this.shown = null;
     this.running.clear();
     this.readNow.delete(member);
     this.unread.add(member);

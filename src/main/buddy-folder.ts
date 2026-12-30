@@ -12,12 +12,14 @@ export interface BuddyFolder {
   electron: string;
   /** ~/.vansbuddy/agent-desktop: the state of agent-desktop. Only agent-desktop makes it (see AgentDesktopOptions.home). */
   agentDesktop: string;
+  /** ~/.vansbuddy/agent-browser: the settings of Agent Browser and the 專用 Chrome with its logins (ADR 0013). */
+  agentBrowser: string;
 }
 
 /** The paths of the 夥伴資料夾 in the teacher's user home dir. It does not touch the disk. */
 export function buddyFolderPaths(home: string): BuddyFolder {
   const root = path.join(home, ".vansbuddy");
-  return { root, workspace: path.join(root, "workspace"), electron: path.join(root, "electron"), agentDesktop: path.join(root, "agent-desktop") };
+  return { root, workspace: path.join(root, "workspace"), electron: path.join(root, "electron"), agentDesktop: path.join(root, "agent-desktop"), agentBrowser: path.join(root, "agent-browser") };
 }
 
 /**

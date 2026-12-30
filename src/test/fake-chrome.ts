@@ -1,4 +1,4 @@
-// A fake zh-TW Chrome on a fake desktop for the 夥伴分頁 tools (show_buddy_tab, adopt_tab). It never runs the real program.
+// A fake zh-TW Chrome on a fake desktop for the 夥伴分頁 tools (adopt_tab). It never runs the real program.
 import assert from "node:assert/strict";
 import type { DesktopCommand } from "../main/desktop-types";
 
@@ -6,6 +6,8 @@ export interface FakeWindow {
   id: string;
   /** The program of the window. Default: chrome.exe. */
   app?: string;
+  /** The process of the program. Default: 11. */
+  pid?: number;
   tabs: string[];
   /** The index of the selected tab. Default: 0. */
   selected?: number;
@@ -248,6 +250,7 @@ export function fakeChrome(windows: FakeWindow[], opts: FakeChromeOptions = {}) 
           .map((w) => ({
             app_name: w.app ?? "chrome.exe",
             id: w.id,
+            pid: w.pid ?? 11,
             title: isChrome(w) ? `${plain(w.tabs[selectedOf(w)] ?? "")} - Google Chrome` : w.tabs[0] ?? "",
             is_focused: w.id === focused,
             minimized: false,

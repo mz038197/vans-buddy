@@ -4,14 +4,8 @@ import type { DeskActions } from "./desk-tools";
 import type { Shortcut } from "./settings";
 
 export interface DeskSystem {
-  /** Electron shell.openExternal. */
-  openExternal(url: string): Promise<void>;
   /** Electron shell.openPath: "" on success, otherwise the error text. */
   openPath(file: string): Promise<string>;
-  /** Start a program and do not wait for it. */
-  launch(exe: string, args: string[]): Promise<void>;
-  /** The full path of a program, or null when it is not installed. */
-  findExe(name: string): string | null;
   /** Run a PowerShell script and return its stdout. */
   powershell(script: string): Promise<string>;
   /** The folder that find_files searches, for example C:\Users\<name>. */
@@ -19,10 +13,6 @@ export interface DeskSystem {
 }
 
 const MAX_RESULTS = 20;
-
-export function googleSearchUrl(query: string): string {
-  return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
-}
 
 /** The words of a find_files query, without characters that could leave a SQL string or act as LIKE wildcards. */
 function searchWords(query: string): string[] {
@@ -62,18 +52,9 @@ function urlToPath(url: string): string {
   return url.slice(5).replace(/^\/+(?=[a-z]:)/i, "").replace(/\//g, "\\");
 }
 
-export function createDeskActions(system: DeskSystem, shortcuts: () => readonly Shortcut[]): DeskActions {
+/** `openPage`: opens an HTML file in the 專用 Chrome (ADR 0013). */
+export function createDeskActions(system: DeskSystem, shortcuts: () => readonly Shortcut[], openPage: (file: string, stopped?: AbortSignal) => Promise<unknown>): DeskActions {
   return {
-    async openUrl(url) {
-      if (!/^https?:\/\//i.test(url)) throw new Error(`這不是 http 或 https 網址：${url}`);
-      await system.openExternal(url);
-    },
-    async webSearch(query) {
-      const url = googleSearchUrl(query);
-      const chrome = system.findExe("chrome.exe");
-      if (chrome) await system.launch(chrome, [url]);
-      else await system.openExternal(url);
-    },
     async findFiles(query) {
       if (!searchWords(query).length) return [];
       const out = await system.powershell(windowsSearchScript(windowsSearchSql(query, system.homeDir)));
@@ -82,7 +63,8 @@ export function createDeskActions(system: DeskSystem, shortcuts: () => readonly 
         .map((l) => urlToPath(l.trim()))
         .filter(Boolean);
     },
-    async openFile(file) {
+    async openFile(file, stopped) {
+      if (/\.html?$/i.test(file)) return void (await openPage(file, stopped));
       const error = await system.openPath(file);
       if (error) throw new Error(`打不開 ${file}：${error}`);
     },

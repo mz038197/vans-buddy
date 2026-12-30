@@ -758,9 +758,9 @@ test("Claude Code 先報那一步失敗，才說組員停掉了：畫面也等 3
 test("老師同意以後直接做的那一步，停的時候也等 3 秒；還在等權限的那一步不用等", async () => {
   for (const agreed of [true, false]) {
     const w = await working(2, [...ONE_THING, ...answer(9000, "可以")]);
-    w.step("m1", "mcp__vans__open_url");
+    w.step("m1", "mcp__vans__open_page");
     await w.pass();
-    void w.buddy.permissionRequest(permission("mcp__vans__open_url"), "m1");
+    void w.buddy.permissionRequest(permission("mcp__vans__open_page"), "m1");
     w.buddy.say(question("要打開網頁嗎？", "m1"));
     await w.to(13_000);
     if (agreed) assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionAnswered(true));

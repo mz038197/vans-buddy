@@ -1,12 +1,12 @@
-// The 夥伴分頁 tools of the 夥伴 MCP (ADR-0004): fixed agent-desktop steps on Chrome, with no model turn between them.
-// 顯示夥伴分頁 (show_buddy_tab, VC-13). 加入夥伴分頁 (adopt_tab, VC-14) uses the same command port.
+// The tool of the 夥伴 MCP for 「用我開的這個分頁」 (adopt_tab, VC-14, ADR-0004): fixed agent-desktop steps on the Chrome of the teacher, with no model turn between them.
+// The pages that the 夥伴 opens itself are in another Chrome (buddy-pages.ts).
 // Tests give a fake command port and a fake clock. The real ones are AgentDesktop.command and the main clock.
 import { z } from "zod";
 import type { Clock } from "../core/ports";
 import { defineTool, type BuddyTool } from "./buddy-mcp";
 import { centreOf, untilStopped, type Bounds, type DesktopCommand, type WindowInfo } from "./desktop-types";
 
-/** The texts of zh-TW Chrome that the 夥伴分頁 tools read. Keep them in this one place. */
+/** The texts of zh-TW Chrome that adopt_tab reads. Keep them in this one place. */
 export const CHROME_TEXT = {
   app: "chrome.exe",
   /** The note that Chrome adds to the name of a tab in a group, for example ` - 屬於「✅Claude」群組`. */
@@ -48,12 +48,11 @@ export function buddyGroupName(startMs: number): string {
   return `${CHROME_TEXT.buddyGroupStart}${two(at.getHours())}:${two(at.getMinutes())}`;
 }
 
-/** The failure reasons of the 夥伴分頁 tools. The model reads them and decides what to do next. */
+/** The failure reasons of adopt_tab. The model reads them and decides what to do next. */
 export const REASON = {
   noChrome: "找不到 Chrome 視窗。",
   noTab: (title: string) => `Chrome 裡找不到標題有「${title}」的分頁。`,
   noSelectedTab: "Chrome 裡找不到目前的分頁。",
-  noBuddyTab: (title: string) => `Chrome 裡找不到標題有「${title}」的夥伴分頁。`,
   noLiveGroup: (name: string) => `無法確認這個對話的夥伴分頁群組「${name}」。`,
   ambiguous: "無法確認要加入的分頁。",
   noGroupEditor: "按右鍵後，分頁群組的名稱編輯框沒有打開，沒有改名。",
@@ -64,7 +63,7 @@ export const REASON = {
   noBuddyWindowItem: "「將分頁移到其他視窗」裡認不出夥伴的分頁群組所在的視窗。",
   noAddToGroup: `Chrome 的分頁選單裡沒有「${CHROME_TEXT.addToGroup}」。`,
   noBuddyGroup: `「${CHROME_TEXT.addToGroup}」裡沒有這個對話的夥伴分頁群組。`,
-  tooLate: (limitMs: number) => `加入夥伴分頁超過 ${limitMs / 1000} 秒，放棄了。`,
+  tooLate: (limitMs: number) => `加入群組超過 ${limitMs / 1000} 秒，放棄了。`,
 } as const;
 
 interface TabMatch {
@@ -77,12 +76,12 @@ interface TabMatch {
  * The Chrome windows, the focused one first. When no Chrome window is focused (for example the 夥伴 or another
  * program is in front), the list-windows order stays. We assume that this order is the Z order: agent-desktop
  * lists the windows with EnumWindows, which starts at the top window. So the first one is the Chrome window
- * nearest the front.
+ * nearest the front. `buddyChrome`: the process of the 專用 Chrome. Its windows are not the teacher's.
  */
-async function chromeWindows(command: DesktopCommand): Promise<WindowInfo[]> {
+async function chromeWindows(command: DesktopCommand, buddyChrome: number | null): Promise<WindowInfo[]> {
   const list = ((await command(["list-windows", "--app", CHROME_TEXT.app])) ?? []) as WindowInfo[];
   // The delete-group dialog is a chrome.exe window too, but it has no tabs.
-  return list.filter((w) => w.title !== CHROME_TEXT.deleteGroupDialogTitle).sort((a, b) => Number(!!b.is_focused) - Number(!!a.is_focused));
+  return list.filter((w) => w.title !== CHROME_TEXT.deleteGroupDialogTitle && (buddyChrome === null || w.pid !== buddyChrome)).sort((a, b) => Number(!!b.is_focused) - Number(!!a.is_focused));
 }
 
 /** All tabs of a window whose name has `text` in it, case ignored, in tab order. */
@@ -112,7 +111,7 @@ interface LocatedTab {
   tab: TabMatch;
 }
 
-/** Unlike display, joining a group needs a unique match for the whole list from tabs_context_mcp. */
+/** Joining a group needs a unique match for the whole list from tabs_context_mcp. */
 function matchingGroups(all: LocatedTab[], titles: string[], name: string): LocatedTab[][] {
   const expected = [...titles].sort();
   const groups = new Map<string, LocatedTab[]>();
@@ -139,37 +138,6 @@ function destination(all: LocatedTab[], titles: string[], name: string): Located
   return match;
 }
 
-/** Chrome exposes strip order, not creation time. Display may fall back to the last match in the frontmost matching window. */
-export async function showBuddyTab(desktop: DesktopCommand, name: string, title: string, buddyTitles: string[], stopped?: AbortSignal): Promise<string> {
-  const command = untilStopped(desktop, stopped);
-  const windows = await chromeWindows(command);
-  if (!windows.length) throw new Error(REASON.noChrome);
-  let fallback: LocatedTab | undefined;
-  for (const win of windows) {
-    // Across windows, distinguish an old Claude group by the other titles in the current conversation.
-    const tabs = await findTabs(command, win.id, windows.length === 1 ? title : undefined);
-    const matches = tabs.filter((tab) => {
-      const group = baseName(groupOf(tab.name));
-      return tabTitle(tab.name).toLowerCase() === title.toLowerCase() && (group === name || group === CHROME_TEXT.claudeGroup);
-    });
-    const last = matches.at(-1);
-    if (!last) continue;
-    fallback ??= { win, tab: last };
-    if (windows.length === 1) break;
-    const groups = matchingGroups(tabs.map((tab) => ({ win, tab })), buddyTitles, name);
-    const current = matches.filter((tab) => groups.some((group) => group.some((item) => item.tab === tab))).at(-1);
-    if (current) {
-      fallback = { win, tab: current };
-      break;
-    }
-  }
-  if (!fallback) throw new Error(REASON.noBuddyTab(title));
-  const { win, tab } = fallback;
-  if (!tab.states?.includes("selected")) await command(["click", tab.ref_id]);
-  if (!win.is_focused) await command(["focus-window", "--window-id", win.id, "--headed"]);
-  return tabTitle(tab.name);
-}
-
 /**
  * Rename a group of a window: right-click its chip, and in the editor (its title field has the focus at once) paste
  * the new name and press Enter. set-value does not keep the name and a click on the field closes the editor, so the
@@ -190,15 +158,15 @@ async function renameGroup(command: DesktopCommand, cleanup: DesktopCommand, win
     () => null,
   )) as { match?: TabMatch | null } | null;
   if (!field?.match?.states?.includes("focused")) {
-    await cleanup(["press", "escape", "--app", CHROME_TEXT.app]).catch(() => {});
+    await cleanup(["press", "escape", "--window-id", win.id]).catch(() => {});
     throw new Error(REASON.noGroupEditor);
   }
   const saved = await clipboardText(command);
   try {
     await setClipboard(command, name);
-    for (const key of ["ctrl+a", "ctrl+v", "return"]) await command(["press", key, "--app", CHROME_TEXT.app]);
+    for (const key of ["ctrl+a", "ctrl+v", "return"]) await command(["press", key, "--window-id", win.id]);
   } catch (err) {
-    await cleanup(["press", "escape", "--app", CHROME_TEXT.app]).catch(() => {});
+    await cleanup(["press", "escape", "--window-id", win.id]).catch(() => {});
     throw err;
   } finally {
     if (saved !== null) await setClipboard(cleanup, saved);
@@ -250,6 +218,8 @@ class Adoption {
   onMove: () => void = () => {};
   /** The Chrome menus that this run opened and that are still open, the outer one first. */
   private openMenus: OpenMenu[] = [];
+  /** The window that they are in. With the 專用 Chrome there are two Chrome programs, so `--app` alone does not tell which one. */
+  private menuWindow = "";
 
   constructor(
     private readonly command: DesktopCommand,
@@ -258,6 +228,7 @@ class Adoption {
     private readonly name: string,
     private readonly buddyTitles: string[],
     private readonly title: string | undefined,
+    private readonly buddyChrome: () => Promise<number | null>,
     public limitMs: number,
   ) {}
 
@@ -267,7 +238,7 @@ class Adoption {
   private step: DesktopCommand = (args) => (this.late ? Promise.reject(this.tooLate()) : this.command(args));
 
   async run(): Promise<AdoptResult> {
-    const windows = await chromeWindows(this.step);
+    const windows = await chromeWindows(this.step, await this.buddyChrome());
     if (!windows.length) throw new Error(REASON.noChrome);
     const all: LocatedTab[] = [];
     for (const win of windows) {
@@ -308,7 +279,7 @@ class Adoption {
   async closeMenus(): Promise<void> {
     while (this.openMenus.length) {
       try {
-        await this.command(["press", "escape", "--app", CHROME_TEXT.app]);
+        await this.command(["press", "escape", "--window-id", this.menuWindow]);
       } catch {
         return;
       }
@@ -365,6 +336,7 @@ class Adoption {
     // The --xy= form, because a screen left of or above the main screen has negative coordinates.
     await this.step(["mouse-click", "--headed", "--button", "right", `--xy=${x},${y}`]);
     this.openMenus = ["tab menu"];
+    this.menuWindow = win.id;
     return this.menuItems((list) => list.length > 0);
   }
 
@@ -377,9 +349,7 @@ class Adoption {
     for (let attempt = 0; attempt < 6; attempt++) {
       if (attempt) await this.pause(100);
       try {
-        // --surface menu finds the open menu by --app also with several Chrome windows (checked on real Chrome).
-        // A find by --app without --surface fails then, see renameGroup.
-        const data = (await this.step(["find", "--app", CHROME_TEXT.app, "--surface", "menu", "--role", "menuitem", "--limit", "0"])) as {
+        const data = (await this.step(["find", "--window-id", this.menuWindow, "--surface", "menu", "--role", "menuitem", "--limit", "0"])) as {
           matches?: MenuItem[];
         };
         items = data?.matches ?? [];
@@ -420,12 +390,13 @@ export async function adoptTab(
   name: string,
   buddyTitles: string[],
   title?: string,
+  buddyChrome: () => Promise<number | null> = async () => null,
   limitMs = ADOPT_LIMIT_MS,
   moveLimitMs = ADOPT_MOVE_LIMIT_MS,
   stopped?: AbortSignal,
 ): Promise<AdoptResult> {
   stopped?.throwIfAborted();
-  const adoption = new Adoption(command, clock, name, buddyTitles, title, limitMs);
+  const adoption = new Adoption(command, clock, name, buddyTitles, title, buddyChrome, limitMs);
   const start = clock.now();
   let handle: unknown;
   let fail: (err: Error) => void = () => {};
@@ -464,39 +435,23 @@ export async function adoptTab(
   }
 }
 
-/** `groupName` gives the 夥伴 tab group name of the current 對話 (buddyGroupName of the session start). */
-export function buddyTabTools(command: DesktopCommand, clock: Clock, groupName: () => string): BuddyTool[] {
+/** `groupName` gives the 夥伴 tab group name of the current 對話 (buddyGroupName of the session start). `pages`: the 專用 Chrome, which is not the teacher's. */
+export function buddyTabTools(command: DesktopCommand, clock: Clock, groupName: () => string, pages: { chromePid(): Promise<number | null>; usesTeacherTab(title: string): void }): BuddyTool[] {
   const buddyTitles = z.array(z.string().min(1)).min(1).describe("All full tab titles from this conversation's tabs_context_mcp, including duplicates.");
   return [
     defineTool({
-      name: "show_buddy_tab",
-      description: "Show a buddy or Claude tab without renaming. Call once after navigate for a new tab, " +
-        "or once before work on an existing tab. Stop on failure. Never retry.",
-      inputSchema: {
-        buddyTitles,
-        title: z.string().min(1).describe("Full current title for the target tabId from the latest tabs_context_mcp."),
-      },
-      run: async ({ title, buddyTitles }, { stopped }) => {
-        try {
-          return `已顯示夥伴分頁「${await showBuddyTab(command, groupName(), title, buddyTitles, stopped)}」`;
-        } catch (err) {
-          stopped?.throwIfAborted();
-          throw new Error("網頁開好了，但沒辦法切到前面。不要重試。", { cause: err });
-        }
-      },
-    }),
-    defineTool({
       name: "adopt_tab",
       description: "Only when the teacher asks: add one ungrouped tab to the verified group. " +
-        "Use the latest tabs_context_mcp list. No show_buddy_tab needed. Stop on failure. Never retry.",
+        "Use the latest tabs_context_mcp list. Stop on failure. Never retry.",
       inputSchema: {
         title: z.string().min(1).optional().describe("Exact teacher tab title. Omit only if the original tab is still selected in front."),
         buddyTitles,
       },
       run: async ({ title, buddyTitles }, { stopped }) => {
         try {
-          const tab = await adoptTab(command, clock, groupName(), buddyTitles, title, undefined, undefined, stopped);
-          return tab.already ? `「${tab.title}」已經是夥伴分頁。` : `已加入夥伴分頁「${tab.title}」。`;
+          const tab = await adoptTab(command, clock, groupName(), buddyTitles, title, () => pages.chromePid(), undefined, undefined, stopped);
+          pages.usesTeacherTab(tab.title);
+          return tab.already ? `「${tab.title}」已經在群組裡，可以操作了。` : `已把「${tab.title}」加入群組，可以操作了。`;
         } catch (err) {
           stopped?.throwIfAborted();
           throw new Error(`${err instanceof Error ? err.message : String(err)}不要重試。`);

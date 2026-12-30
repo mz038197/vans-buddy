@@ -7,6 +7,7 @@
 import { switchForTool } from "./permissions";
 import { Consents } from "./consent";
 import { ElementNames } from "./element-names";
+import { inPage, pageStepRefused, showsPage } from "./page-steps";
 import type { Clock } from "./ports";
 import type { ScreenTurn } from "./screen-turn";
 import { seenActions, type StepInput } from "./step-check";
@@ -57,13 +58,13 @@ const LOST_MS = 5000;
 /** A step can wait long. The gate answers before the hook of Claude Code gives up (ANSWER_LIMIT_S), so both know the same. */
 const WAIT_LIMIT_MS = 9 * 60_000;
 
-/** These bring a window to the front. They are outside the 權限開關 「操作畫面」. */
+/** These bring a window to the front, or work in the page that is there. They are outside the 權限開關 「操作畫面」. */
 const FRONT_TOOLS = new Set([
-  ...["show_buddy_tab", "adopt_tab", "open_url", "web_search", "open_file"].map((tool) => `mcp__vans__${tool}`),
+  ...["adopt_tab", "open_file"].map((tool) => `mcp__vans__${tool}`),
   // They can open a new Chrome window.
   ...["tabs_context_mcp", "tabs_create_mcp"].map((tool) => `mcp__claude-in-chrome__${tool}`),
 ]);
-export const usesScreen = (tool: string) => switchForTool(tool) === "desktop" || FRONT_TOOLS.has(tool);
+export const usesScreen = (tool: string) => switchForTool(tool) === "desktop" || FRONT_TOOLS.has(tool) || showsPage(tool) || inPage(tool);
 /** Only the 組長 reads the answer of the teacher, so no subagent can register a 同意. */
 const REGISTER_CONSENT = "mcp__vans__register_consent";
 /** ACP does not show these calls in time, or not at all (claude-agent-acp 0.113.0). So the gate can hear of one for the first time when it asks. */
@@ -228,7 +229,10 @@ export class ToolGate {
     if (refused !== null) return { blocked: refused, result: "refused" };
     step.permitted = true;
     if (tool === REGISTER_CONSENT && by !== "") return { blocked: TEXT.onlyLeaderRegisters, result: "not the leader" };
-    const actions = seenActions(tool, input, this.names.of(by, tool, input));
+    const name = this.names.of(by, tool, input);
+    const notAllowed = pageStepRefused(tool, input, name);
+    if (notAllowed !== null) return { blocked: notAllowed, result: "not in a page" };
+    const actions = seenActions(tool, input, name);
     const missing = this.consents.missing(by, actions);
     if (missing.length) return { blocked: TEXT.needsConsent(missing), result: "no consent" };
     return { blocked: null, result: actions.length ? "consent" : "runs" };

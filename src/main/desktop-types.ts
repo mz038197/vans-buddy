@@ -27,6 +27,8 @@ export interface Bounds {
 export interface WindowInfo {
   id: string;
   title?: string;
+  /** The process of the program. The 專用 Chrome and the Chrome of the teacher are two processes. */
+  pid?: number;
   is_focused?: boolean;
   minimized?: boolean;
   /** The screen bounds of the window, when agent-desktop gives them. */

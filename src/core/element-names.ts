@@ -1,4 +1,5 @@
 // What each agent read of the windows and the web pages, so that the 工具關卡 knows what 「點 e5」 clicks (ADR 0012).
+import { inPage, PAGE, pageRef, showsPage } from "./page-steps";
 import type { StepInput } from "./step-check";
 
 const CHROME = "mcp__claude-in-chrome__";
@@ -9,6 +10,9 @@ const MAX_NAMES = 20_000;
 const REFS = ["ref_id", "ref"];
 
 const desktopKey = (by: string, ref: string) => `${by}|desktop|${ref}`;
+/** Agent Browser gives each element its own number, also in another tab. */
+const pageKey = (by: string, ref: string) => `${by}|page|${ref}`;
+const dialogKey = (by: string) => `${by}|dialog`;
 const tabKey = (tab: unknown) => `|tab ${String(tab)}|`;
 
 export class ElementNames {
@@ -18,6 +22,8 @@ export class ElementNames {
   /** A tool gave a result. `by`: the subagent that called it. */
   learn(by: string, tool: string, input: StepInput, response: unknown): void {
     if (tool.startsWith(DESKTOP)) for (const text of textsOf(response)) this.learnWindow(by, text);
+    if (showsPage(tool)) this.names.delete(dialogKey(by)); // Another page, or it was away.
+    if (inPage(tool)) return this.learnPage(by, response);
     if (!tool.startsWith(CHROME)) return;
     const tab = tabKey(input.tabId);
     if (tool === `${CHROME}navigate`) return this.forget((key) => key.includes(tab));
@@ -34,9 +40,25 @@ export class ElementNames {
 
   /** The name of what this step points at. undefined: it points at nothing, or nobody knows. */
   of(by: string, tool: string, input: StepInput): string | undefined {
+    if (tool === `${PAGE}dialog_accept`) return this.names.get(dialogKey(by));
+    if (inPage(tool)) return this.names.get(pageKey(by, pageRef(input.selector) ?? ""));
     const ref = REFS.map((field) => input[field]).find((value) => typeof value === "string");
     if (ref === undefined) return undefined;
     return this.names.get(tool.startsWith(CHROME) ? `${by}${tabKey(input.tabId)}${String(ref)}` : desktopKey(by, String(ref)));
+  }
+
+  private learnPage(by: string, response: unknown) {
+    const { hasDialog, message, snapshot, observation } = pageAnswer(response);
+    // The next dialog can ask something else.
+    this.names.delete(dialogKey(by));
+    if (hasDialog === true && typeof message === "string") this.set(dialogKey(by), message);
+    // A step with `observe` gives the whole page, or only the lines that are different now.
+    const after = observation?.snapshot;
+    for (const text of [snapshot, after?.tree])
+      if (typeof text === "string") for (const [ref, name] of elementsOfPage(text)) this.set(pageKey(by, ref), name);
+    // The words in an element can be in a line that did not change. So no name here does not mean that it has none now.
+    for (const [ref, name] of elementsOfPage(after?.treeChange?.lines?.join("\n") ?? ""))
+      if (name || !this.names.has(pageKey(by, ref))) this.set(pageKey(by, ref), name);
   }
 
   private learnWindow(by: string, text: string) {
@@ -81,6 +103,46 @@ function elementOfLine(line: string): { ref: string; name: string } | null {
   if (!inPage && !found) return null;
   const [ref, words] = inPage ? [inPage[2], inPage[1] + inPage[3]] : [found![1], found![2]];
   return { ref, name: /"(.*?)"/.exec(words)?.[1] ?? "" };
+}
+
+/** The parts of an Agent Browser result that tell what is in the page. */
+interface PageAnswer {
+  hasDialog?: unknown;
+  message?: unknown;
+  snapshot?: unknown;
+  observation?: { snapshot?: { tree?: unknown; treeChange?: { lines?: string[] } } };
+}
+
+/** Claude Code gives the hook the JSON of the tool (its structuredContent), not the text that the tool also has. */
+function pageAnswer(response: unknown): PageAnswer {
+  try {
+    const { response: answer } = JSON.parse(textsOf(response).join("\n")) as { response?: { data?: PageAnswer | null } };
+    return answer?.data ?? {};
+  } catch {
+    return {}; // Nobody read anything, so the 工具關卡 lets no click run.
+  }
+}
+
+/**
+ * `- button "送出" [ref=e3]` in a snapshot of Agent Browser. A `div` that takes clicks can have no name of its own. Then the words in the lines under it tell what it is:
+ * `- generic [ref=e7] clickable` and under it `  - StaticText "送出"`.
+ */
+function elementsOfPage(text: string): Map<string, string> {
+  const found = new Map<string, string>();
+  /** The elements without a name that the line is in. */
+  let open: { depth: number; ref: string }[] = [];
+  for (const line of text.split("\n")) {
+    const parts = /^(\s*)- [^\s"[]+(?: "((?:[^"\\]|\\.)*)")?(.*)$/.exec(line);
+    if (!parts) continue;
+    const [depth, name, rest] = [parts[1]!.length, parts[2], parts[3]!];
+    open = open.filter((one) => one.depth < depth);
+    if (name) for (const { ref } of open) found.set(ref, `${found.get(ref)} ${name}`.trim());
+    const ref = /^\s*\[(?:[^\]"]*[\s,])?ref=(e\d+)[\],]/.exec(rest)?.[1];
+    if (!ref) continue;
+    found.set(ref, name ?? "");
+    if (!name) open.push({ depth, ref });
+  }
+  return found;
 }
 
 /** The texts in the result of an MCP tool. */
