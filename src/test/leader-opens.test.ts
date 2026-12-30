@@ -204,3 +204,13 @@ test("組長的說明：什麼事自己打開，什麼事照舊派組員", () =>
   const section = LEAD_RULES.slice(LEAD_RULES.indexOf("## 直接打開"), LEAD_RULES.indexOf("## 派組員"));
   for (const part of ["mcp__vans__open_file", "mcp__vans__find_files", "只找一次", "不說 start", "翻到第 5 頁", "搜尋網路", "打開程式", "網址", "改派組員"]) assert.ok(section.includes(part), part);
 });
+
+test("組長的說明：Windows 的常用資料夾用英文名稱或已知路徑找，不打開名稱相似的檔案", () => {
+  const opening = LEAD_RULES.split("## 直接打開")[1].split("\n## ")[0];
+  const rule = opening.split("\n").find((line) => line.includes("常用資料夾")) ?? "";
+  for (const [spoken, real] of [["下載", "Downloads"], ["桌面", "Desktop"], ["文件", "Documents"], ["圖片", "Pictures"], ["音樂", "Music"], ["影片", "Videos"]]) {
+    assert.ok(rule.includes(`${spoken}是 ${real}`), spoken);
+  }
+  assert.match(rule, /已經知道完整路徑時直接打開/);
+  assert.match(rule, /最後一段正好是這個名稱的資料夾/);
+});
