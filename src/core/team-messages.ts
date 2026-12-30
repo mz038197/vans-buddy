@@ -12,6 +12,8 @@ export interface TeamMessage {
   lines: Line[];
   /** The 派工. Only with "dispatch". */
   delegation?: string;
+  /** When the 派工 came, in the 通話. Only with "dispatch", and not when the 夥伴 gave it back. */
+  dispatchedMs?: number;
   /** A 派工, but the echo rule left out a sentence that is newer than the words of the teacher. So maybe the teacher said something. */
   maybeEcho?: true;
 }
@@ -201,7 +203,7 @@ export class TeamMessages {
     this.emptyAt = maybeEcho || lines.some(isTeacher) ? null : at;
     this.sentPieces = this.transcript.pieceCount;
     this.sentEndMs = Math.max(this.sentEndMs, ...lines.filter(isTeacher).map((line) => line.endMs));
-    this.events.onMessage({ reason, lines, ...(delegation !== undefined && { delegation }), ...(maybeEcho && { maybeEcho }) });
+    this.events.onMessage({ reason, lines, ...(delegation !== undefined && { delegation }), ...(at !== null && { dispatchedMs: at }), ...(maybeEcho && { maybeEcho }) });
   }
 
   /** Older words go nowhere. */
