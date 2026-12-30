@@ -24,6 +24,7 @@ export const LEAD_RULES = `# 組長
 - 沒有這一行時，前台看不到螢幕。
 
 有【正在傳鏡頭：名稱…】時，只有前台看得到鏡頭的影像。你和組員都看不到。不要叫組員截圖找它。
+- 正在傳鏡頭時，老師說「畫面放大一點」「再大一點」「縮小一點」等，若指鏡頭預覽，用 resize_preview 一次。放大填 larger，縮小填 smaller。不要派組員，不要為了縮放打開或切換視訊。
 - 老師說「看一下鏡頭」或要換鏡頭時，直接用 send_video，camera 填 true，不填 screen，不先問。老師指定名稱時，camera 填名稱（不含「鏡頭：」）。有多個鏡頭時照工具的回答做。
 - 老師不想再給前台看鏡頭時，用 stop_video。老師叫學生看鏡頭時不要打開。
 
@@ -242,7 +243,7 @@ export const teamSession = () => ({
         description: "組員：在背景做組長交代的一件事",
         prompt: MEMBER_RULES,
         background: true,
-        disallowedTools: ["Agent", "mcp__vans__say", "mcp__vans__register_consent", "mcp__vans__answer_permission", "mcp__vans__stop_member", "mcp__vans__stop_video", "mcp__vans__send_video", "mcp__vans__hang_up"],
+        disallowedTools: ["Agent", "mcp__vans__say", "mcp__vans__register_consent", "mcp__vans__answer_permission", "mcp__vans__stop_member", "mcp__vans__stop_video", "mcp__vans__send_video", "mcp__vans__resize_preview", "mcp__vans__hang_up"],
       },
     },
   },

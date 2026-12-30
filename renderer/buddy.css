@@ -49,11 +49,11 @@ body { position: relative; --inset: 48px; }
 }
 .video {
   position: absolute; right: calc(var(--inset) + 146px); bottom: 18px;
-  max-width: 176px; box-sizing: border-box; color: #142d49;
+  max-width: calc(100vw - 208px); box-sizing: border-box; color: #142d49;
   background: var(--video-gradient); border: 1px solid #356b9e; border-radius: 12px;
   box-shadow: 0 2px 8px #10295242; padding: 5px;
 }
-.video:has(#preview.hidden) { bottom: var(--inset); }
+.video:has(#preview.hidden) { max-width: 176px; bottom: var(--inset); }
 .video-title { display: flex; align-items: center; gap: 4px; padding: 2px 4px; font-size: 15px; font-weight: 700; line-height: 20px; overflow-wrap: anywhere; text-wrap: balance; }
 #toggle-preview {
   flex: none; width: 24px; height: 24px; cursor: pointer;
@@ -62,7 +62,9 @@ body { position: relative; --inset: 48px; }
 #toggle-preview:hover { background: white; }
 #toggle-preview::after { content: ""; display: inline-block; width: 6px; height: 6px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
 #toggle-preview[aria-expanded="false"]::after { transform: translateY(1px) rotate(225deg); }
-#preview { display: block; width: 164px; height: 92px; object-fit: contain; background: #14263a; border-radius: 7px; margin-top: 4px; }
+#preview { display: block; width: min(720px, calc(100vw - 220px), calc((100vh - 110px) * 16 / 9)); aspect-ratio: 16 / 9; height: auto; object-fit: contain; background: #14263a; border-radius: 7px; margin-top: 4px; }
+body:has(#preview:not(.hidden)) .bubble { max-width: 154px; right: 28px; }
+body:has(#preview:not(.hidden)) .video-title { max-height: 60px; overflow: hidden; }
 .sends-video .think { bottom: calc(var(--inset) + 110px); right: calc(var(--inset) + 92px); }
 /* Blink for a custom picture without an eyes-closed copy. */
 .buddy.blink { transform: scaleY(0.94); }

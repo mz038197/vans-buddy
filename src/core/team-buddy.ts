@@ -39,11 +39,12 @@ const ANSWER_PERMISSION = "mcp__vans__answer_permission";
 const REGISTER_CONSENT = "mcp__vans__register_consent";
 const STOP_MEMBER = "mcp__vans__stop_member";
 const STOP_VIDEO = "mcp__vans__stop_video";
+const RESIZE_PREVIEW = "mcp__vans__resize_preview";
 const SEND_VIDEO = "mcp__vans__send_video";
 const END_CALL = "mcp__vans__hang_up";
 /** The only tools of the 組長: it does not work on the computer itself. */
 const FIND_TOOL = "ToolSearch";
-const LEAD_TOOLS = new Set(["Agent", "SendMessage", FIND_TOOL, "mcp__vans__say", REGISTER_CONSENT, ANSWER_PERMISSION, STOP_MEMBER, STOP_VIDEO, SEND_VIDEO, END_CALL]);
+const LEAD_TOOLS = new Set(["Agent", "SendMessage", FIND_TOOL, "mcp__vans__say", REGISTER_CONSENT, ANSWER_PERMISSION, STOP_MEMBER, STOP_VIDEO, SEND_VIDEO, RESIZE_PREVIEW, END_CALL]);
 const START_MEMBER = "Agent";
 const CALL_MEMBER = "SendMessage";
 const SAY = "mcp__vans__say";
@@ -557,6 +558,11 @@ export class TeamBuddy implements BuddyCore {
     // Maybe the question was which one to stop.
     this.questions.goesOn({ member: id });
     return TEXT.stoppedByLeader(tellMember(stopped), this.talk?.connected != null, this.placeFree());
+  }
+
+  resizePreview(step: "larger" | "smaller"): string {
+    const width = this.talk?.video.resizePreview(step);
+    return width ? `鏡頭預覽的目標寬度為 ${width}。` : "沒有鏡頭預覽。不要開啟或切換視訊。";
   }
 
   /** The 組長 understood that the teacher does not want the 前台 to see the video any more. Returns what the 組長 must know. */
@@ -1397,7 +1403,7 @@ export class TeamBuddy implements BuddyCore {
       // It goes on after the 組員 is done, and then the 夥伴 cannot stop it.
       if (tool === "Monitor" || ((tool === "Bash" || tool === "PowerShell") && input.run_in_background === true)) return TEXT.memberWorksInFront;
       // The 夥伴 does not hear of a subagent of a 組員, so it could not stop it.
-      return { [START_MEMBER]: TEXT.memberCannotStart, [SAY]: TEXT.memberCannotSpeak, [ANSWER_PERMISSION]: TEXT.memberCannotPermit, [STOP_MEMBER]: TEXT.memberCannotStop, [STOP_VIDEO]: TEXT.memberCannotStopVideo, [SEND_VIDEO]: TEXT.memberCannotSendVideo, [END_CALL]: TEXT.memberCannotHangUp }[tool] ?? null;
+      return { [START_MEMBER]: TEXT.memberCannotStart, [SAY]: TEXT.memberCannotSpeak, [ANSWER_PERMISSION]: TEXT.memberCannotPermit, [STOP_MEMBER]: TEXT.memberCannotStop, [STOP_VIDEO]: TEXT.memberCannotStopVideo, [SEND_VIDEO]: TEXT.memberCannotSendVideo, [RESIZE_PREVIEW]: TEXT.memberCannotResizePreview, [END_CALL]: TEXT.memberCannotHangUp }[tool] ?? null;
     }
     // Claude Code needs a moment to end a turn that was stopped, also one without a prompt. The end of the notice shows that it is over. stop_video and hang_up may still run: they only end what the 前台 sees, or the 通話.
     if (tool !== STOP_VIDEO && tool !== END_CALL && [...this.prompts].some((prompt) => prompt.stopped || prompt.kind === "allStopped")) return TEXT.leaderStopped;

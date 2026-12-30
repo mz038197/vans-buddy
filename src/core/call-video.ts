@@ -10,6 +10,15 @@ export class CallVideo {
   /** The 前台 thinks that it sees something. */
   private told = false;
   private choice = 0;
+  private previewWidth = 480;
+
+  resizePreview(step: "larger" | "smaller"): number | null {
+    if (!this.sent?.id.startsWith("camera:")) return null;
+    const width = Math.min(720, Math.max(240, this.previewWidth + (step === "larger" ? 240 : -240)));
+    if (width !== this.previewWidth) this.view.setPreviewWidth(width);
+    this.previewWidth = width;
+    return width;
+  }
 
   /** A stop or a newer choice cancels the lookup, even before a device opens. */
   async findCameras() {
@@ -62,6 +71,10 @@ export class CallVideo {
     this.sent = mine;
     this.told = true;
     this.view.showVideo(mine);
+    if (mine.id.startsWith("camera:")) {
+      this.previewWidth = 480;
+      this.view.setPreviewWidth(this.previewWidth);
+    }
     this.call.tell(seesVideo(mine.name));
     this.events.onChange();
     return null;

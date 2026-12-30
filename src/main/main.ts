@@ -16,6 +16,7 @@ import { monthlyUsageText } from "./live-usage";
 import { commandContext, wireBuddyMcp } from "./buddy-mcp-wiring";
 import { buddyGroupName, buddyTabTools } from "./buddy-tab";
 import { wireEarphoneKey } from "./earphone-key-ipc";
+import { BUDDY_SIZE, previewBounds } from "./preview-bounds";
 import { BUDDY_WINDOW_STYLE } from "./look";
 import { wireLook } from "./look-ipc";
 import { askRulesFile, wirePermissions } from "./permission-ipc";
@@ -43,7 +44,7 @@ const ROOT = path.join(__dirname, "..", "..");
 const ICON = path.join(ROOT, "assets", "fadou-superhero.png");
 const PRELOAD = path.join(__dirname, "preload.js");
 // The 夥伴 window. It fits the 120 px 夥伴圖案, the bubble above it and the 聽取中 glow (--inset in renderer/buddy.css): change them together.
-const BUDDY_SIZE = { width: 380, height: 300 };
+let previewWidth = 0;
 
 let buddyWindow: BrowserWindow | null = null;
 let settingsWindow: BrowserWindow | null = null;
@@ -137,9 +138,11 @@ function start() {
       showBubble: (text) => send("buddy:bubble", text),
       hideBubble: () => send("buddy:bubble", null),
       playCue: (cue) => send("buddy:cue", cue),
+      setPreviewWidth: resizeBuddy,
       showVideo: (source) => {
         log(source ? `video ${source.name}` : "video off");
         const camera = source?.id.startsWith("camera:");
+        if (!camera && previewWidth) resizeBuddy(0);
         send("buddy:video", source && { text: TEXT.sendingVideo(source.name), camera });
         if (source && !camera) flashScreen(source.id);
       },
@@ -273,7 +276,16 @@ function startPosition(settings: SettingsStore): { x: number; y: number } {
   return { x: area.x + area.width - BUDDY_SIZE.width - 24, y: area.y + area.height - BUDDY_SIZE.height - 24 };
 }
 
+function resizeBuddy(width: number) {
+  if (!buddyWindow) return;
+  previewWidth = width;
+  const bounds = buddyWindow.getBounds();
+  const area = screen.getDisplayNearestPoint({ x: bounds.x + bounds.width - 108, y: bounds.y + bounds.height - 108 }).workArea;
+  buddyWindow.setBounds(previewBounds(bounds, area, width));
+}
+
 function wireDrag(settings: SettingsStore) {
+  screen.on("display-metrics-changed", () => { if (previewWidth) resizeBuddy(previewWidth); });
   let origin: { mouseX: number; mouseY: number; winX: number; winY: number } | null = null;
   ipcMain.on("buddy:drag-start", (_e, mouseX: number, mouseY: number) => {
     if (!buddyWindow) return;
@@ -282,12 +294,15 @@ function wireDrag(settings: SettingsStore) {
   });
   ipcMain.on("buddy:drag-move", (_e, mouseX: number, mouseY: number) => {
     if (!buddyWindow || !origin) return;
-    buddyWindow.setBounds({ x: origin.winX + mouseX - origin.mouseX, y: origin.winY + mouseY - origin.mouseY, ...BUDDY_SIZE });
+    const bounds = { ...buddyWindow.getBounds(), x: origin.winX + mouseX - origin.mouseX, y: origin.winY + mouseY - origin.mouseY };
+    buddyWindow.setBounds(previewWidth ? previewBounds(bounds, screen.getDisplayNearestPoint({ x: mouseX, y: mouseY }).workArea, previewWidth) : bounds);
   });
   ipcMain.on("buddy:drag-end", () => {
     origin = null;
     if (!buddyWindow) return;
-    const [x, y] = buddyWindow.getPosition() as [number, number];
+    const bounds = buddyWindow.getBounds();
+    const x = bounds.x + bounds.width - BUDDY_SIZE.width;
+    const y = bounds.y + bounds.height - BUDDY_SIZE.height;
     settings.update({ position: { x, y } });
   });
 }

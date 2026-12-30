@@ -181,7 +181,7 @@ export interface CallBuddyPorts extends BuddyPorts {
   /** The screens of this computer now, for the 視訊. The first one is the main screen, and the menu shows them in the same order. */
   screens: { list(): VideoSource[] };
   /** showVideo(): the 暈彩色框 and the name of the source that the 前台 sees now. null: it sees nothing. */
-  view: BuddyPorts["view"] & { showVideo(source: VideoSource | null): void };
+  view: BuddyPorts["view"] & { showVideo(source: VideoSource | null): void; setPreviewWidth(width: number): void };
   /** stopMember(): stop the work of one 組員, by its agentId. It does nothing when that one does not work. */
   agent: AgentPort & { stopMember(member: string): void };
 }
