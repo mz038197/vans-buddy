@@ -155,3 +155,24 @@ test("停掉排隊的事：它不會再開始", async () => {
   await w.agent.over("m1");
   assert.equal(w.agent.letters.length, 3);
 });
+
+test("老師回答以後，那個組員又在做了：「停」停正在用畫面的它，不是另一件", async () => {
+  const w = await inCall([...TWO, ...reads(9500, "打開講義", "要打開哪一份？"), ...wants(13_000, "第二份"), ...teacherSays(19_000, ["停"])]);
+  w.jev.answer = (said) => ({ choice: said === "第二份" ? 1 : "新的事" });
+  await w.to(9000);
+  w.buddy.say("m1", { kind: "question", text: "要打開哪一份？", thing: "打開講義" });
+  await w.agent.over("m1");
+  await w.to(17_000);
+  await w.does("m1", "mcp__agent-desktop__desktop_snapshot");
+  assert.equal((await w.step("m1", PRESS, { combo: "right" })).answer, null);
+  await w.to(22_000);
+  assert.deepEqual(w.agent.cancelled, ["m1"]);
+});
+
+test("別種說法的停晚到一個字：不會再停下一件", async () => {
+  const w = await inCall([...TWO, ...teacherSays(10_000, ["先不要弄", "了"], { blanks: false }).map((one, i) => (i ? { ...one, at: one.at + 1500 } : one))]);
+  w.jev.answer = (said) => ({ choice: said.startsWith("先不要弄") ? "要停" : "新的事" });
+  await w.to(16_000);
+  assert.ok(w.jev.asked.some((one) => one.老師剛說的話 === "先不要弄了"));
+  assert.deepEqual(w.agent.cancelled, ["m2"]);
+});

@@ -8,7 +8,7 @@ import { CallVideo } from "./call-video";
 import { CALL_LIMITS, Conversation } from "./conversation";
 import type { Recording } from "./dictation";
 import { Dispatches } from "./dispatches";
-import { HANG_UP, STOP, STOP_ALL } from "./fixed-phrases";
+import { HANG_UP, NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE, STOP, STOP_ALL } from "./fixed-phrases";
 import { endForFront, forFront, frontInstructions } from "./front";
 import type { HeardWords } from "./heard";
 import { CommandHistory, type CommandRecord } from "./history";
@@ -41,6 +41,8 @@ const QUIET_TOOLS = new Set(["ToolSearch", "mcp__vans__say", REGISTER_CONSENT, "
 
 /** The 前台 gets the 登記表 at most so often. */
 const STATUS_MS = 3000;
+/** Two orders one after the other have a shorter pause than this. An estimate. */
+const SAME_BREATH_MS = 3000;
 /** The teacher can answer 「是哪一件？」 in this time. An estimate. */
 const WHICH_LIMIT_MS = 2 * 60_000;
 /** A 組員 gets at most so many lines about what the others did. */
@@ -82,7 +84,9 @@ interface Said extends Sentence {
   readonly before: readonly Line[];
   /** What the 前台 saw then. The words can wait, also until the 通話 is over. */
   readonly video: { name: string; place: string } | null;
-  /** It is the late rest of that one. */
+  /** Of `before`: said just before it with the same 派工, and nobody else gets it. */
+  readonly also: readonly Line[];
+  /** It is the late rest of that one, or that one with more words. */
   readonly restOf?: Said;
   /** The things that got it. */
   readonly things: Thing[];
@@ -102,6 +106,8 @@ export class TeamBuddy implements BuddyCore {
   private readonly waitingWords = new Map<Thing, Said[]>();
   /** The last sentence that went out. Its late rest can still come. */
   private lastSaid: Said | null = null;
+  /** The last sentence without a 派工. It can come again with more words. */
+  private lastHeard: Said | null = null;
   /** The 前台 asked which thing this sentence is about. */
   private which: { said: Said; untilMs: number } | null = null;
   /** The teacher switched this tool off. `agreed`: the 組員 may do one step with it. */
@@ -211,7 +217,7 @@ export class TeamBuddy implements BuddyCore {
       before: (member) => this.beforeTurn(member),
       onTurnOver: (member, given, end) => this.turnOver(member, given, end),
     });
-    this.things = new Things<Said>({ screen: () => this.screen.user, asked: (thing) => this.questions.openOf(thing.member) });
+    this.things = new Things<Said>({ screen: () => this.screen.user, asked: (thing) => this.questions.openOf(thing.member), answered: (thing) => this.questions.isRead(thing.member) });
     this.line = new SaidLine<Said>(clock, ports.jev, this.things, {
       known: (said) => (said.restOf?.things.length ? { act: "give", things: said.restOf.things, isNew: false } : undefined),
       onChoice: (said, choice, again) => this.chosen(said, choice, again),
@@ -313,22 +319,30 @@ export class TeamBuddy implements BuddyCore {
     if (!teacher) return this.noWords(talk, delegation, maybeEcho === true);
     // The 夥伴 stopped already when it saw the words.
     if (STOP.find(teacher.text) || STOP_ALL.find(teacher.text)) return this.answered(talk, delegation);
-    const { lastSaid } = this;
-    const restOf = reason === "rest" && lastSaid?.talk === talk ? lastSaid : undefined;
+    const { lastSaid, lastHeard } = this;
+    const rest = reason === "rest" && lastSaid?.talk === talk ? lastSaid : undefined;
+    const grows = lastHeard?.talk === talk && lastHeard.startMs === teacher.startMs && lastHeard.words !== teacher.text && teacher.text.startsWith(lastHeard.words);
+    const restOf = rest ?? (grows ? lastHeard : undefined);
+    const also = reason === "dispatch" ? saidJustBefore(lines, teacher) : [];
+    // One 派工 can be for more than one order, so Jev gets each sentence. With an empty 登記表, one 組員 gets them all.
+    const each = this.things.all.length > 0;
+    if (each) for (const line of also) this.line.add({ talk, words: line.text, startMs: line.startMs, endMs: line.endMs, ordered: true, before: [], also: [], video: talk.video.source, things: [], spoke: false, passedBy: new Set() });
     const said: Said = {
       talk,
-      words: restOf ? restOf.words + teacher.text : teacher.text,
+      words: rest ? rest.words + teacher.text : teacher.text,
       startMs: restOf?.startMs ?? teacher.startMs,
       endMs: teacher.endMs,
       delegation: delegation ?? restOf?.delegation,
       before: restOf?.before ?? lines.filter((line) => line.startMs < teacher.startMs),
+      also: restOf?.also ?? (each ? [] : also),
       video: talk.video.source,
       restOf,
       things: [],
       spoke: false,
       passedBy: new Set(),
     };
-    if (reason !== "heard") this.lastSaid = said;
+    if (reason === "heard") this.lastHeard = said;
+    else this.lastSaid = said;
     if (delegation !== undefined) {
       this.ports.log?.(`words go out: ${[`${nowMs - teacher.endMs}ms after the teacher`, ...(dispatchedMs === undefined ? [] : [`${nowMs - dispatchedMs}ms after the 派工`])].join(", ")}`);
       if (this.preparing && this.talk === talk) this.sayTo(talk, fixed(TEXT.stillStarting), said, "newer");
@@ -363,14 +377,21 @@ export class TeamBuddy implements BuddyCore {
     } else if (choice.act !== "not") {
       if (!again) {
         if (choice.act === "give") for (const thing of choice.things) this.give(said, thing);
-        else if (!choice.all && choice.things.length) this.stopThings(choice.things);
-        else this.stop(choice.all, said.startMs);
+        else this.stopChosen(said, choice);
       }
-      if (choice.isNew && dispatched) this.begin(said);
+      if (choice.isNew && (dispatched || said.ordered)) this.begin(said);
       this.which = null;
     }
     if (dispatched && !said.things.length) this.nothingFor(said);
     this.changed();
+  }
+
+  /** The same sentence can come again with more words, after its thing is gone from the 登記表. Then it must not stop the next one. */
+  private stopChosen({ talk, startMs, endMs }: Said, { things, all }: Extract<Choice<Said>, { act: "stop" }>) {
+    const last = talk.lastStop;
+    talk.lastStop = { untilMs: Math.max(last.untilMs, endMs), all };
+    if (!all && things.length) this.stopThings(things);
+    else if (startMs > last.untilMs || (all && !last.all)) this.stop(all, startMs);
   }
 
   /** The words for this sentence, with the one that the 前台 asked about. */
@@ -437,11 +458,18 @@ export class TeamBuddy implements BuddyCore {
       this.waitingWords.get(thing)?.push(said);
       return;
     }
-    const answers = this.questions.told(thing.member, said.talk, said.startMs);
-    if (answers) this.screen.answeredFor(thing.member);
-    else if (!said.restOf && !thing.asks) (thing.record.additions ??= []).push({ text: said.words, at: this.ports.clock.now() });
-    const hint = said.restOf ? TEXT.restOfWords : answers ? TEXT.maybeAnswer : thing.asks ? TEXT.notHeardQuestion : thing.done ? TEXT.moreForDone(thing.name) : TEXT.moreWords;
-    this.deliver(said, thing, thing.member, hint);
+    if (!said.restOf && !thing.asks) (thing.record.additions ??= []).push({ text: said.words, at: this.ports.clock.now() });
+    const hint = this.hintFor(said, thing, thing.member);
+    this.deliver(said, thing, thing.member, said.restOf?.things.includes(thing) ? TEXT.restOfWords : hint);
+  }
+
+  /** What the 組員 must know about these words. From now on, they can be the answer to its question. */
+  private hintFor(said: Said, thing: Thing, member: MemberId): string {
+    if (this.questions.told(member, said.talk, said.startMs)) {
+      this.screen.answeredFor(member);
+      return TEXT.maybeAnswer;
+    }
+    return thing.asks ? TEXT.notHeardQuestion : thing.done ? TEXT.moreForDone(thing.name) : TEXT.moreWords;
   }
 
   private deliver(said: Said, thing: Thing, member: MemberId, hint: string, by?: MemberId) {
@@ -453,12 +481,12 @@ export class TeamBuddy implements BuddyCore {
     const atWork = this.members.atWork(member);
     const words = said.restOf && said.restOf.things.includes(thing) ? said.words.slice(said.restOf.words.length) : this.fullWords(said);
     const { video } = said;
-    const before = said.restOf ? [] : said.before.map((line) => `${isTeacher(line) ? TEXT.teacherBefore : "前台"}：${line.text}`);
+    const before = said.restOf ? [] : said.before.map((line) => `${said.also.includes(line) ? TEXT.teacherAlso : isTeacher(line) ? TEXT.teacherBefore : "前台"}：${line.text}`);
     this.members.give(member, {
       source: said,
       text: [
         ...(atWork ? [] : [this.newsFor(member)]),
-        TEXT.membersNow(MEMBER_IDS.map((id) => this.memberNow(id, member))),
+        TEXT.membersNow(MEMBER_IDS.map((id) => this.memberNow(id, member, hint === TEXT.withoutJev))),
         ...(by === undefined ? [] : [TEXT.passedBy(by)]),
         ...before,
         `老師：${words}`,
@@ -469,9 +497,11 @@ export class TeamBuddy implements BuddyCore {
     this.addNews(member, `老師對 ${member}：${words}`);
   }
 
-  private memberNow(id: MemberId, reader: MemberId): string {
+  /** `all`: with all that the 登記表 has. */
+  private memberNow(id: MemberId, reader: MemberId, all: boolean): string {
     const thing = this.things.of(id);
-    const now = !thing ? "有空" : `「${thing.name}」${thing.done ? "剛做完" : thing.asks ? "在等老師回答" : "在做"}`;
+    if (thing && all && id !== reader) return `${id}：${TEXT.memberThing(thing.name, this.things.stepOf(thing), thing.words, this.questions.openOf(id))}`;
+    const now = !thing ? "有空" : `「${thing.name}」${thing.done ? "剛做完" : this.things.waits(thing) ? "在等老師回答" : "在做"}`;
     return `${id}${id === reader ? "（你）" : ""}：${now}`;
   }
 
@@ -506,6 +536,7 @@ export class TeamBuddy implements BuddyCore {
     if (thing && !thing.done && !stopped && !goesOn) {
       // It used the answer without words: the question was no question for a 同意.
       if (steps && this.questions.cannotRegister(member) === null) this.questionOver(member);
+      else this.questions.waitsAgain(member);
       if (error !== undefined) this.tellResult(thing, { ok: false, text: error });
       else if (!this.questions.has(member)) this.finish(thing);
     }
@@ -754,8 +785,7 @@ export class TeamBuddy implements BuddyCore {
     this.leave(said, thing);
     if (target) {
       said.things.push(target);
-      if (this.questions.told(to as MemberId, said.talk, said.startMs)) this.screen.answeredFor(to as MemberId);
-      this.deliver(said, target, to as MemberId, target.asks ? TEXT.maybeAnswer : target.done ? TEXT.moreForDone(target.name) : TEXT.moreWords, member);
+      this.deliver(said, target, to as MemberId, this.hintFor(said, target, to as MemberId), member);
     } else this.begin(said);
     this.changed();
     return TEXT.passedOn;
@@ -886,6 +916,7 @@ export class TeamBuddy implements BuddyCore {
     this.look.privacyMode = privacyMode;
     if (privacyMode) this.video.stop();
     this.look.render();
+    this.tellStatus();
   }
 
   heardWordsChanged(words: HeardWords): void {
@@ -1268,7 +1299,20 @@ export class TeamBuddy implements BuddyCore {
 }
 
 const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+const isFixed = (text: string) => [HANG_UP, NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE, STOP, STOP_ALL].some((command) => command.find(text) !== null);
 const howFar = ({ steps }: Thing) => (steps ? TEXT.stoppedAfterSteps(steps) : TEXT.stoppedBeforeStart);
+
+/** The sentences that the teacher said right before `last`, without a long pause. The 夥伴 does the fixed ones itself. */
+function saidJustBefore(lines: readonly Line[], last: Line): Line[] {
+  const near: Line[] = [];
+  let { startMs } = last;
+  for (const line of lines.filter((one) => isTeacher(one) && one.startMs < last.startMs).reverse()) {
+    if (startMs - line.endMs > SAME_BREATH_MS) break;
+    ({ startMs } = line);
+    if (!isFixed(line.text)) near.unshift(line);
+  }
+  return near;
+}
 
 /** What the 前台 answered by itself to these words, or "". After a 組員 spoke, the 前台 can only pass on its words. */
 function answerOfFront({ talk, startMs }: Said): string {

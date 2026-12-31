@@ -108,6 +108,10 @@ export const TEXT = {
   passedBy: (member: string) => `【${member} 轉給你：它覺得這句話和你的事有關】`,
   /** Words that nobody got yet. They can be a lecture. */
   teacherBefore: "老師（在這之前說的，不一定是對夥伴說的）",
+  /** Nobody else gets this one. */
+  teacherAlso: "老師（剛剛也說了，沒有交給別人）",
+  /** With all of the 登記表 that a 組員 needs to know whose thing it is. */
+  memberThing: (name: string, step: string, words: string, question: string | null) => `「${name}」${step}，老師交代時說「${words}」${question === null ? "" : `，問了老師「${question}」`}`,
   /** The last sentence was not clear, so the 前台 asked which thing it is about. */
   withAnswer: (words: string, answer: string) => `${words}（夥伴問是哪一件，老師回答：${answer}）`,
   newThing: "（夥伴：這是新的事，交給你做。）",

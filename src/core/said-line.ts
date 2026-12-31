@@ -5,7 +5,8 @@ import type { Clock } from "./ports";
 import type { Thing, Things } from "./things";
 
 /** One sentence. `startMs`: when the teacher said it, in its 通話. */
-export interface Sentence { readonly words: string; readonly startMs: number; readonly delegation?: string }
+/** `ordered`: it came with a later sentence that has the 派工. So the 派工 can be for this one too. */
+export interface Sentence { readonly words: string; readonly startMs: number; readonly delegation?: string; readonly ordered?: boolean }
 
 /** What to do, with the things of the moment when Jev got the 登記表. `null`: Jev did not answer. */
 export type Choice<S> =
@@ -24,11 +25,13 @@ export interface SaidLineEvents<S> {
   onIdle(): void;
 }
 
+const ANSWERS_KEPT = 10;
+
 export class SaidLine<S extends Sentence> {
   private line: { sentence: S; dropped: boolean }[] = [];
   private running = false;
-  /** The last answer for a sentence that had no 派工 yet. */
-  private last: { words: string; startMs: number; choice: Choice<S> } | null = null;
+  /** The last answers. A sentence can come again with its 派工. */
+  private answers: { words: string; startMs: number; choice: Choice<S> }[] = [];
 
   constructor(private readonly clock: Clock, private readonly jev: JevPort, private readonly things: Things<S>, private readonly events: SaidLineEvents<S>, private readonly log?: (line: string) => void) {}
 
@@ -53,18 +56,17 @@ export class SaidLine<S extends Sentence> {
     this.running = true;
     for (let one = this.line[0]; one; one = this.line[0]) {
       const { sentence } = one;
-      const { last } = this;
       // It can still get its 派工.
-      if (sentence.delegation === undefined && !this.things.live.length) {
+      if (sentence.delegation === undefined && !(sentence.ordered ? this.things.all : this.things.live).length) {
         this.line.shift();
         continue;
       }
-      const again = last !== null && last.words === sentence.words && last.startMs === sentence.startMs;
-      const choice = this.events.known(sentence) ?? (again ? last.choice : await this.choose(sentence.words));
-      this.last = { words: sentence.words, startMs: sentence.startMs, choice };
+      const before = this.answers.find(({ words, startMs }) => words === sentence.words && startMs === sentence.startMs);
+      const choice = this.events.known(sentence) ?? (before ? before.choice : await this.choose(sentence.words));
+      if (!before) this.answers = [...this.answers.slice(1 - ANSWERS_KEPT), { words: sentence.words, startMs: sentence.startMs, choice }];
       this.line.shift();
       if (one.dropped) continue;
-      this.events.onChoice(sentence, choice, again);
+      this.events.onChoice(sentence, choice, before !== undefined);
     }
     this.running = false;
     this.events.onIdle();

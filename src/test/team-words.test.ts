@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { TeamBuddy } from "../core/team-buddy";
 import type { MemberId } from "../core/things";
-import { frontSays, teacherSays } from "./fake-call";
+import { delegation, frontSays, teacherSays } from "./fake-call";
 import { inCall, ONE_THING, OPEN, wants } from "./fake-team";
 
 type Work = Awaited<ReturnType<typeof inCall>>;
@@ -107,7 +107,7 @@ test("派工晚到的新事：派工來了才做，而且 Jev 只問一次", asy
   const w = await inCall([...ONE_THING, ...teacherSays(5000, ["查明天的天氣"]), ...wants(5000, "查明天的天氣").filter(({ event }) => event.type === "delegation").map((one) => ({ ...one, at: 9500 }))]);
   await w.to(9000);
   assert.equal(w.agent.letters.length, 1);
-  await w.to(11_000);
+  await w.to(12_000);
   assert.deepEqual(words(w), ["m1 幫我打開講義", "m2 查明天的天氣"]);
   assert.equal(w.jev.asked.length, 1);
 });
@@ -189,4 +189,47 @@ test("前台安靜地收到每件事做到哪裡；隱私模式不寫名稱", as
   await w.does("m1", "Read");
   await w.pass(4000);
   assert.match(w.calls.started[0]!.told.at(-1)!, /現在的事：\n1\. 正在讀檔案（做了 2 步）/);
+});
+
+test("兩句連著交代、只有一個派工：兩件都做；中間的講課不做", async () => {
+  const w = await inCall([...ONE_THING, ...teacherSays(6000, ["放音樂"]), ...teacherSays(7600, ["植物需要陽光"]), ...teacherSays(9600, ["查明天的天氣"]), ...delegation(11_000, "b")]);
+  w.jev.answer = (said) => ({ choice: said === "植物需要陽光" ? "不是對夥伴說的" : "新的事" });
+  await w.to(14_000);
+  assert.deepEqual(w.jev.asked.map((one) => one.老師剛說的話).sort(), ["放音樂", "植物需要陽光", "查明天的天氣"].sort());
+  assert.match(w.agent.of("m2").join(), /老師：放音樂/);
+  assert.match(w.agent.of("m3").join(), /老師：查明天的天氣/);
+  assert.equal(w.agent.letters.length, 3);
+});
+
+test("登記表是空的，兩句連著交代：同一個組員兩句都收到，知道前一句沒有別人做；更早的講課只是背景", async () => {
+  const w = await inCall([...teacherSays(500, ["植物需要陽光"]), ...teacherSays(8000, ["放音樂"]), ...teacherSays(9500, ["查明天的天氣"]), ...delegation(11_000, "b")]);
+  await w.to(14_000);
+  assert.equal(w.agent.letters.length, 1);
+  assert.match(w.agent.letters[0]!.text, /不一定是對夥伴說的）：植物需要陽光\n老師（剛剛也說了，沒有交給別人）：放音樂\n老師：查明天的天氣/);
+});
+
+test("同一句話晚到幾個字：同一個組員只收到多出來的字", async () => {
+  const w = await inCall([...ONE_THING, ...teacherSays(6000, ["字改大", "一點"], { blanks: false }).map((one, i) => (i ? { ...one, at: one.at + 1500 } : one))]);
+  w.jev.answer = () => ({ choice: 1 });
+  await w.to(12_000);
+  const got = w.agent.of("m1").slice(1).map((text) => /老師：(.*)/.exec(text)![1]);
+  assert.deepEqual(got, ["字改大", "一點"]);
+});
+
+test("Jev 沒有回答：有空的組員看得到別人那件事的原話、做到哪裡和問題", async () => {
+  const w = await inCall([...ONE_THING, ...wants(6000, "第二份")]);
+  w.jev.answer = () => Promise.reject(new Error("no answer"));
+  await w.to(5000);
+  says(w.buddy, "m1", "question", "要打開哪一份？", "打開講義");
+  await w.agent.over("m1");
+  await w.to(10_000);
+  assert.match(w.agent.of("m2")[0]!, /m1：「打開講義」在等老師回答，老師交代時說「幫我打開講義」，問了老師「要打開哪一份？」/);
+});
+
+test("通話中打開隱私模式：前台馬上收到沒有名稱的登記表", async () => {
+  const w = await inCall(ONE_THING);
+  await w.to(8000);
+  w.buddy.settingsChanged({ privacyMode: true });
+  await w.pass(100);
+  assert.doesNotMatch(w.calls.started[0]!.told.at(-1)!, /講義/);
 });

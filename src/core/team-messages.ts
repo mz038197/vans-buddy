@@ -237,8 +237,8 @@ export class TeamMessages {
     if (dispatch) {
       const limit = dispatch.at + LIMIT_MS;
       const last = lines.filter(isTeacher).at(-1);
-      // Jev has the answer for these words already.
-      if (last && this.heardAt.get(last.startMs) === last.text) return { reason: "dispatch", at: Math.max(dispatch.at, this.wordsAt + SETTLE_MS) };
+      // Jev has the answer for these words already. When they are old, the 派工 is maybe for words that still come.
+      if (last && this.heardAt.get(last.startMs) === last.text) return { reason: "dispatch", at: dispatch.at - last.endMs > SOON_MS ? limit : Math.max(dispatch.at, this.wordsAt + SETTLE_MS) };
       return { reason: "dispatch", at: first ? Math.min(limit, Math.max(dispatch.at, this.wordsAt) + SETTLE_MS) : limit };
     }
     if (!first) return null;

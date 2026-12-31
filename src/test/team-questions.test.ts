@@ -141,3 +141,25 @@ test("掛斷以後：問題留到下次通話先念，老師回答以後照樣�
   await w.pass(9000);
   assert.match(registers(w), /已經登記/);
 });
+
+test("回答以後馬上掛斷：照樣算回答，可以登記", async () => {
+  const w = await asking([...reads(5500, "刪名單", QUESTION), ...teacherSays(9000, ["可以刪"]), ...teacherSays(10_600, ["先這樣"])]);
+  await w.to(13_000);
+  assert.equal(w.calls.started[0]!.endCalls, 1);
+  assert.match(w.agent.of("m1").at(-1)!, /老師：可以刪\n.*可能是回答/);
+  assert.match(registers(w), /已經登記/);
+});
+
+test("一個組員在做老師的回答時，前台念下一個問題；那句話不是回答時，它的問題排到後面再等", async () => {
+  const w = await asking([...reads(5500, "刪名單", QUESTION), ...wants(9000, "好像不對")], [...ONE_THING]);
+  w.jev.answer = () => ({ choice: 1 });
+  asks(w, "m1");
+  await w.to(12_500);
+  assert.equal(w.buddy.registerConsent("m2", ["delete"]).includes("你還沒有問老師"), true);
+  assert.equal(w.f.view.state, "in-call");
+  await w.agent.over("m1");
+  await w.pass(100);
+  assert.equal(w.said().filter((text) => text.includes(QUESTION)).length, 2);
+  await w.to(12_500 + 10 * 60_000);
+  assert.ok(w.agent.of("m1").at(-1)!.includes(QUESTION), "10 分鐘以後說沒有回答");
+});

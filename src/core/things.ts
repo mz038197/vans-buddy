@@ -33,7 +33,12 @@ export interface Thing<Source> {
 }
 
 /** `asked`: the 前台 has the question of this thing now. */
-export interface ThingsNow<Source> { screen(): string | null; asked(thing: Thing<Source>): string | null }
+export interface ThingsNow<Source> {
+  screen(): string | null;
+  asked(thing: Thing<Source>): string | null;
+  /** The teacher said something to its question, and its 組員 works on that now. */
+  answered(thing: Thing<Source>): boolean;
+}
 
 export class Things<Source> {
   private list: Thing<Source>[] = [];
@@ -52,7 +57,12 @@ export class Things<Source> {
   }
   /** A 組員 works on these. */
   get working(): Thing<Source>[] {
-    return this.live.filter((one) => one.member !== null && !one.asks);
+    return this.live.filter((one) => one.member !== null && !this.waits(one));
+  }
+
+  /** It waits for the teacher. */
+  waits(thing: Thing<Source>): boolean {
+    return thing.asks && !this.now.answered(thing);
   }
 
   add(thing: Thing<Source>): void {
@@ -77,14 +87,14 @@ export class Things<Source> {
   toStop(): Thing<Source> | undefined {
     const { working, live } = this;
     const screen = this.now.screen();
-    return working.find((one) => one.member === screen) ?? working.at(-1) ?? live.filter((one) => one.asks).at(-1) ?? live.at(-1);
+    return working.find((one) => one.member === screen) ?? working.at(-1) ?? live.filter((one) => this.waits(one)).at(-1) ?? live.at(-1);
   }
 
   /** How far it is, in plain words. */
   stepOf(thing: Thing<Source>): string {
     if (thing.done) return TEXT.stepDone;
     if (this.now.asked(thing) !== null) return TEXT.stepAsks;
-    if (thing.asks) return TEXT.stepWillAsk;
+    if (this.waits(thing)) return TEXT.stepWillAsk;
     return thing.member === null ? TEXT.stepQueued : thing.step;
   }
 
@@ -99,7 +109,7 @@ export class Things<Source> {
 
   /** For the 前台, so that it can answer 「做到哪了」 itself. 隱私模式 leaves the names out. */
   status(privacyMode: boolean): string {
-    const lines = this.list.map((thing, i) => TEXT.statusLine(i + 1, privacyMode ? null : thing.name, this.stepOf(thing), thing.done || thing.asks || thing.member === null ? 0 : thing.steps));
+    const lines = this.list.map((thing, i) => TEXT.statusLine(i + 1, privacyMode ? null : thing.name, this.stepOf(thing), thing.done || this.waits(thing) || thing.member === null ? 0 : thing.steps));
     return lines.join("\n");
   }
 }

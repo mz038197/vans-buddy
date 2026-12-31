@@ -30,6 +30,10 @@ interface Question<Talk> {
   answers: number[];
   /** The teacher said something new after the 前台 read it. It stays over the end of the 通話. */
   replied: boolean;
+  /** Its 組員 works on words that can be the answer, so the next question can be open. */
+  read: boolean;
+  /** The last 通話 that had it, and when it was read there. The last words of that 通話 can still come. */
+  ended: { talk: Talk; readMs: number } | null;
   timer: unknown;
 }
 
@@ -48,7 +52,7 @@ export interface TeamQuestionEvents {
 }
 
 export class TeamQuestions<Talk> {
-  /** The first one is open. */
+  /** The first one that is not `read` is open. */
   private list: Question<Talk>[] = [];
   /** The question that the next 通話 starts with. */
   private opened: Question<Talk> | null = null;
@@ -59,7 +63,7 @@ export class TeamQuestions<Talk> {
   constructor(private readonly clock: Clock, private readonly events: TeamQuestionEvents) {}
 
   private get open(): Question<Talk> | null {
-    return this.list[0] ?? null;
+    return this.list.find(({ read }) => !read) ?? null;
   }
   /** The open question, with the name of its thing. Also when the teacher said something after it: only the 組員 knows if that was the answer. */
   get waiting(): string | null {
@@ -68,6 +72,10 @@ export class TeamQuestions<Talk> {
   /** The open question when it is from this 組員. */
   openOf(member: MemberId | null): string | null {
     return this.open && this.open.member === member ? this.open.text : null;
+  }
+  /** This 組員 works on words that can be the answer to its question. */
+  isRead(member: MemberId | null): boolean {
+    return this.list.some((one) => one.member === member && one.read);
   }
   /** This 組員 asked, and its question is not over. */
   has(member: MemberId): boolean {
@@ -78,7 +86,7 @@ export class TeamQuestions<Talk> {
   ask(member: MemberId, text: string, named: string): "asked" | "kept" | "queued" {
     const before = this.list.findIndex((one) => one.member === member);
     const old = this.list[before];
-    const one: Question<Talk> = { member, text, named, talk: null, askedMs: 0, opening: false, againMs: null, answers: [], replied: false, timer: null };
+    const one: Question<Talk> = { member, text, named, talk: null, askedMs: 0, opening: false, againMs: null, answers: [], replied: false, read: false, ended: null, timer: null };
     if (old) {
       this.clock.clearTimeout(old.timer);
       this.list[before] = one;
@@ -89,15 +97,19 @@ export class TeamQuestions<Talk> {
     return this.call ? "asked" : "kept";
   }
 
+  private limit(one: Question<Talk>) {
+    this.clock.clearTimeout(one.timer);
+    one.timer = this.clock.setTimeout(() => {
+      this.end(one.member);
+      this.events.timeout(one.member, one.text);
+    }, ANSWER_LIMIT_MS);
+  }
+
   /** The first question is open from now on. */
   private begin(again = false) {
     const { open, call } = this;
     if (open) {
-      this.clock.clearTimeout(open.timer);
-      open.timer = this.clock.setTimeout(() => {
-        this.end(open.member);
-        this.events.timeout(open.member, open.text);
-      }, ANSWER_LIMIT_MS);
+      this.limit(open);
       if (call) {
         open.talk = call.talk;
         this.read(open);
@@ -136,10 +148,11 @@ export class TeamQuestions<Talk> {
 
   /** The 通話 is over. The open question waits for the next one, and its time goes on. */
   disconnected(): void {
-    const { open } = this;
-    if (open) {
-      open.replied = this.isAnswered(open);
-      open.talk = null;
+    for (const one of this.list) {
+      const readMs = this.lastWordMs(one);
+      one.ended = one.talk !== null && readMs !== null ? { talk: one.talk, readMs } : null;
+      one.replied = this.isAnswered(one);
+      one.talk = null;
     }
     this.call = null;
     this.opened = null;
@@ -207,10 +220,28 @@ export class TeamQuestions<Talk> {
 
   /** The 組員 gets words that the teacher started to say at `startMs` in `talk`. Returns if they can be the answer to its question. */
   told(member: MemberId, talk: Talk, startMs: number): boolean {
-    const { open } = this;
-    if (open?.member !== member || open.talk !== talk) return false;
-    open.answers.push(startMs);
-    return this.isAnswered({ ...open, answers: [startMs] });
+    const one = this.list.find((q) => q.member === member);
+    if (!one || (one !== this.open && !one.read)) return false;
+    if (one.talk === talk) {
+      one.answers.push(startMs);
+      if (!this.isAnswered({ ...one, answers: [startMs] })) return false;
+    } else if (one.ended?.talk === talk && startMs >= one.ended.readMs) one.replied = true;
+    else return false;
+    if (one.read) return true;
+    one.read = true;
+    this.clock.clearTimeout(one.timer);
+    this.begin();
+    return true;
+  }
+
+  /** The turn of this 組員 is over, and the words were not the answer: its question waits again, behind the others. */
+  waitsAgain(member: MemberId): void {
+    const one = this.list.find((q) => q.member === member);
+    if (!one?.read) return;
+    one.read = false;
+    this.list = [...this.list.filter((q) => q !== one), one];
+    if (this.open === one) this.limit(one);
+    this.events.onChange();
   }
 
   /** Can words of the teacher from `startMs` be the first answer to the open question? */
@@ -231,8 +262,9 @@ export class TeamQuestions<Talk> {
     return one !== this.open || (this.readMs(one) === null && this.lastWordMs(one) === null) ? "not read" : "no new words";
   }
 
-  /** The answers until now do not count any more. The teacher must say something new. */
+  /** The answers until now do not count any more. The teacher must say something new, and a 組員 that works on an answer must ask again. */
   forgetAnswers(): void {
+    this.list = this.list.filter(({ read }) => !read);
     for (const one of this.list) Object.assign(one, { answers: [], replied: false });
   }
 
