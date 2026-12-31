@@ -87,10 +87,11 @@ export class TeamQuestions<Talk> {
     const before = this.list.findIndex((one) => one.member === member);
     const old = this.list[before];
     const one: Question<Talk> = { member, text, named, talk: null, askedMs: 0, opening: false, againMs: null, answers: [], replied: false, read: false, ended: null, timer: null };
-    if (old) {
-      this.clock.clearTimeout(old.timer);
-      this.list[before] = one;
-    } else this.list.push(one);
+    this.clock.clearTimeout(old?.timer);
+    // The question of another one can be open since the teacher answered the old one.
+    if (old?.read) this.list.splice(before, 1);
+    if (old && !old.read) this.list[before] = one;
+    else this.list.push(one);
     if (this.open !== one) return "queued";
     // The 前台 did not read the same words before, so it can say them in its own words.
     this.begin(old?.text === text);
@@ -234,13 +235,16 @@ export class TeamQuestions<Talk> {
     return true;
   }
 
-  /** The turn of this 組員 is over, and the words were not the answer: its question waits again, behind the others. */
+  /** The turn of this 組員 is over, and the words were not the answer: its question waits for new words, behind the others. */
   waitsAgain(member: MemberId): void {
     const one = this.list.find((q) => q.member === member);
     if (!one?.read) return;
-    one.read = false;
+    Object.assign(one, { read: false, replied: false, answers: [], ended: null });
     this.list = [...this.list.filter((q) => q !== one), one];
-    if (this.open === one) this.limit(one);
+    if (this.open !== one) return;
+    // The 前台 of a new 通話 did not get it yet.
+    if (this.call && one.talk !== this.call.talk) return this.begin();
+    this.limit(one);
     this.events.onChange();
   }
 
@@ -262,10 +266,9 @@ export class TeamQuestions<Talk> {
     return one !== this.open || (this.readMs(one) === null && this.lastWordMs(one) === null) ? "not read" : "no new words";
   }
 
-  /** The answers until now do not count any more. The teacher must say something new, and a 組員 that works on an answer must ask again. */
+  /** The answers until now do not count any more. The teacher must say something new. */
   forgetAnswers(): void {
-    this.list = this.list.filter(({ read }) => !read);
-    for (const one of this.list) Object.assign(one, { answers: [], replied: false });
+    for (const one of this.list) Object.assign(one, { answers: [], replied: false, ended: null });
   }
 
   /** Nobody needs the answer to the question of this 組員 any more. */

@@ -176,3 +176,21 @@ test("別種說法的停晚到一個字：不會再停下一件", async () => {
   assert.ok(w.jev.asked.some((one) => one.老師剛說的話 === "先不要弄了"));
   assert.deepEqual(w.agent.cancelled, ["m2"]);
 });
+
+test("停的後面晚到一個字，Jev 說是另一件：另一件照樣做，也不會收到那句話", async () => {
+  for (const late of [{ choice: 1 }, { choice: "要停", mentioned: [1] }]) {
+    const w = await inCall([...TWO, ...teacherSays(10_000, ["先不要弄", "了"], { blanks: false }).map((one, i) => (i ? { ...one, at: one.at + 1500 } : one))]);
+    w.jev.answer = (said) => (said === "先不要弄" ? { choice: "要停" } : said === "先不要弄了" ? late : { choice: "新的事" });
+    await w.to(16_000);
+    assert.deepEqual(w.agent.cancelled, ["m2"]);
+    assert.equal(w.agent.of("m1").length, 1);
+  }
+});
+
+test("停的那句話後面還有別的交代：照樣給那一件", async () => {
+  const w = await inCall([...TWO, ...teacherSays(10_000, ["先不要查", "講義改成第二章"], { blanks: false }).map((one, i) => (i ? { ...one, at: one.at + 1500 } : one))]);
+  w.jev.answer = (said) => ({ choice: said === "先不要查" ? "要停" : said.startsWith("先不要查") ? 1 : "新的事" });
+  await w.to(17_000);
+  assert.deepEqual(w.agent.cancelled, ["m2"]);
+  assert.match(w.agent.of("m1").at(-1)!, /講義改成第二章/);
+});

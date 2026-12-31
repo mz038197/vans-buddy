@@ -163,3 +163,53 @@ test("一個組員在做老師的回答時，前台念下一個問題；那句�
   await w.to(12_500 + 10 * 60_000);
   assert.ok(w.agent.of("m1").at(-1)!.includes(QUESTION), "10 分鐘以後說沒有回答");
 });
+
+test("一個組員做老師的回答時又問：不會蓋掉前台正在念的另一個問題", async () => {
+  const w = await asking([...wants(5200, "寄成績單"), ...reads(9000, "刪名單", QUESTION), ...wants(12_500, "好像是"), ...reads(16_500, "寄信", "要寄給小明嗎？"), ...wants(20_000, "可以寄")]);
+  w.jev.answer = (said) => ({ choice: said === "寄成績單" ? "新的事" : said === "可以寄" ? 2 : 1 });
+  await w.to(8500);
+  asks(w, "m2", "要寄給小明嗎？", "寄信");
+  await w.agent.over("m2");
+  await w.to(16_000);
+  assert.ok(w.said().at(-1)!.includes("要寄給小明嗎？"));
+  asks(w, "m1", "要刪哪一份？");
+  await w.to(24_000);
+  assert.match(w.agent.of("m2").at(-1)!, /老師：可以寄\n.*可能是回答/);
+  assert.match(w.buddy.registerConsent("m2", ["send"]), /已經登記/);
+  await w.pass(100);
+  assert.ok(w.said().at(-1)!.includes("要刪哪一份？"));
+});
+
+for (const [when, early] of [["那一輪結束以後才", true], ["那一輪還沒結束就", false]] as const) {
+  test(`回答得不清楚就掛斷，${when}打下一通：前台再問，舊的回答不能登記，新的回答才算`, async () => {
+    const w = await asking([...reads(5500, "刪名單", QUESTION), ...wants(9000, "好像不對"), ...teacherSays(12_000, ["先這樣"])]);
+    w.jev.answer = () => ({ choice: 1 });
+    await w.to(15_000);
+    if (early) await w.agent.over("m1");
+    const call = await w.callAgain([...reads(3000, "刪名單", QUESTION), ...wants(7000, "可以刪")]);
+    if (!early) await w.agent.over("m1");
+    await w.pass(2500);
+    assert.match(registers(w), /還沒有聽完你的問題/);
+    await w.pass(3500);
+    assert.match(registers(w), /還沒有說新的話/);
+    await w.pass(6000);
+    assert.ok(call.setup.opening?.includes(QUESTION) || call.said.some(({ text }) => text.includes(QUESTION)));
+    assert.match(w.agent.of("m1").at(-1)!, /老師：可以刪\n.*可能是回答/);
+    assert.match(registers(w), /已經登記/);
+  });
+}
+
+test("等回答的事不會安靜地結束：停了另一件以後問題還在；最後沒有說結果時，前台告訴老師", async () => {
+  const w = await asking([...wants(5200, "查天氣"), ...reads(9000, "刪名單", QUESTION), ...wants(12_500, "好像不對"), ...teacherSays(16_500, ["停"])]);
+  w.jev.answer = (said) => ({ choice: said === "查天氣" ? "新的事" : 1 });
+  await w.to(16_000);
+  await w.to(19_000);
+  await w.agent.over("m1");
+  await w.pass(100);
+  assert.notEqual(w.buddy.history().find(({ text }) => text === "幫我打開講義")!.result, "完成了。");
+  assert.match(registers(w), /還沒有說新的話|還沒有聽完/);
+  await w.pass(10 * 60_000);
+  await w.agent.over("m1");
+  await w.pass(3000);
+  assert.ok(w.said().some((text) => text.includes("沒有說結果")) || w.bubble()?.includes("沒有說結果"), JSON.stringify(w.said()));
+});

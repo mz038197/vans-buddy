@@ -29,6 +29,8 @@ export const TEXT = {
   privateFailed: "失敗",
   /** The result when Claude Code says nothing after its last tool call. The 夥伴核心 says it. */
   emptyResult: "完成了。",
+  /** Its 組員 asked the teacher, and then told no result. */
+  overWithoutResult: "結束了，但是沒有說結果，請看一下。",
   // How far a thing in the 登記表 is, for Jev and the 前台.
   stepStarts: "開始處理",
   stepQueued: "還在排隊",

@@ -28,6 +28,8 @@ export interface Thing<Source> {
   spoke: boolean;
   /** Its 組員 asked the teacher, and the answer is not used yet. */
   asks: boolean;
+  /** Its 組員 asked the teacher something, so the teacher must hear that it is over. */
+  asked: boolean;
   /** It stays until its 組員 takes the next thing, so that the teacher can say 「剛剛那張」. */
   done: boolean;
 }

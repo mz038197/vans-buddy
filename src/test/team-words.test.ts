@@ -233,3 +233,12 @@ test("通話中打開隱私模式：前台馬上收到沒有名稱的登記表",
   await w.pass(100);
   assert.doesNotMatch(w.calls.started[0]!.told.at(-1)!, /講義/);
 });
+
+test("講了很久才交代一件事：只有緊接在前面的兩句也問 Jev，其他的講課不送", async () => {
+  const lecture = Array.from({ length: 12 }, (_, i) => teacherSays(8000 + i * 3000, [`植物需要陽光${"一二三四五六七八九十上下"[i]}`])).flat();
+  const w = await inCall([...ONE_THING, ...lecture, ...wants(44_000, "查明天的天氣")], (_text, member, buddy) => says(buddy, member, "done", "好了", "講義"));
+  w.jev.answer = (said) => ({ choice: said.startsWith("植物") ? "不是對夥伴說的" : "新的事" });
+  await w.to(50_000);
+  assert.deepEqual(w.jev.asked.map((one) => one.老師剛說的話), ["植物需要陽光上", "植物需要陽光下", "查明天的天氣"]);
+  assert.equal(w.agent.letters.length, 2);
+});
