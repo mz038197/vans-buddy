@@ -36,12 +36,7 @@ export const DEFAULT_PERMISSION_SWITCHES: PermissionSwitches = {
   web: true,
 };
 
-/**
- * The Claude Code permission rules for each switch.
- * They are `ask` rules, not `deny` rules: an `ask` rule still sends a permission request in
- * bypassPermissions mode, so the 夥伴 can ask the teacher and allow the tool one time.
- * A `deny` rule blocks the tool silently.
- */
+/** The tools of each switch: a tool, or all tools of an MCP server. */
 export const SWITCH_RULES: Record<PermissionSwitch, string[]> = {
   commands: ["Bash", "PowerShell"],
   files: ["Edit", "Write", "NotebookEdit"],
@@ -54,43 +49,12 @@ export const SWITCH_RULES: Record<PermissionSwitch, string[]> = {
   web: ["WebSearch", "WebFetch"],
 };
 
-/** The rules for the switches that are off. All on gives no rules. */
-export function permissionRules(switches: PermissionSwitches): string[] {
-  return PERMISSION_SWITCHES.filter((s) => !switches[s.name]).flatMap((s) => SWITCH_RULES[s.name]);
-}
-
 /** The switch whose rule matches a tool name, for example `mcp__agent-desktop__desktop_click` → `desktop`. */
 export function switchForTool(tool: string): PermissionSwitch | null {
   for (const { name } of PERMISSION_SWITCHES) {
     if (SWITCH_RULES[name].some((rule) => tool === rule || tool.startsWith(`${rule}__`))) return name;
   }
   return null;
-}
-
-/** The kind of an answer option in an ACP permission request. */
-export type PermissionOptionKind = "allow_once" | "allow_always" | "reject_once" | "reject_always";
-
-/** A permission request from Claude Code: a tool that a switched-off 權限開關 covers. */
-export interface PermissionAsk {
-  /** The tool name, for example `PowerShell` or `mcp__agent-desktop__desktop_click`. */
-  tool?: string;
-  /** The title that Claude Code shows for the tool call. */
-  title?: string;
-  options: { optionId: string; kind: PermissionOptionKind }[];
-  /** Aborts when Claude Code cancels the request. */
-  signal?: AbortSignal;
-}
-
-/** The 確認點 question for a permission request. It names the switch the teacher knows. */
-export function permissionQuestion(ask: PermissionAsk): string {
-  const name = ask.tool ? switchForTool(ask.tool) : null;
-  const label = name ? shortLabel(TEXT.permissionLabels[name]) : ask.title || ask.tool || TEXT.unknownTool;
-  return TEXT.permissionQuestion(label);
-}
-
-/** The label without the part in brackets: 「執行指令（Bash、PowerShell）」 → 「執行指令」. */
-function shortLabel(label: string): string {
-  return label.replace(/（.*）$/, "");
 }
 
 /** Saved switches from JSON: a missing or bad value is on. */

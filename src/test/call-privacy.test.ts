@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TeamBuddy } from "../core/team-buddy";
 import { delegation, type FakeCall, frontSays, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
-import { FakeLead } from "./fake-lead";
+import { FakeTeam } from "./fake-members";
 import { audio, flush } from "./fakes";
 
 const asks = (startMs: number, text: string, id: string) => [...teacherSays(startMs, [text]), ...delegation(startMs + text.length * 150 + 500, id)];
@@ -15,10 +15,10 @@ const CONTENT = /王小明|成績|60|音量/;
 
 /** The 新版 with 隱私模式 on, in a 通話 that is connected now. */
 async function inCall(script: TimedEvent[] = asks(500, OPEN, "a"), privacyMode = true) {
-  const agent = new FakeLead();
+  const agent = new FakeTeam();
   const f = makeCallFakes({ agent, transcript: "今天交作業", call: { connectMs: 1700, script } });
   const buddy = new TeamBuddy(f.ports);
-  agent.leads(buddy);
+  agent.workFor(buddy);
   const privacy = (on: boolean) => buddy.settingsChanged({ privacyMode: on });
   privacy(privacyMode);
   /** Every bubble of the test, also one that was there only for a moment. */
@@ -200,11 +200,11 @@ test("下次通話的指令紀錄沒有指令和結果；關掉後又有", async
   await t.pass(4000);
   t.buddy.click();
   const records = (call: FakeCall) => call.setup.history!.map((l) => l.text).filter((text) => text.startsWith("指令紀錄"));
-  assert.deepEqual(records(await t.callAgain()), ["指令紀錄：結果：完成"]);
+  assert.deepEqual(records(await t.callAgain()), ["指令紀錄：結果：完成", "指令紀錄：還在做。"]);
   t.noContent();
   t.buddy.click();
   t.privacy(false);
-  assert.deepEqual(records(await t.callAgain()), [`指令紀錄：「${OPEN}」。結果：王小明 60 分。`]);
+  assert.deepEqual(records(await t.callAgain()), [`指令紀錄：「${OPEN}」。結果：王小明 60 分。`, "指令紀錄：「把音量調小」。還在做。"]);
 });
 
 // ---- 聽寫 ----

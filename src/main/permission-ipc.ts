@@ -1,7 +1,6 @@
-// 權限開關 (#9): the settings window switches, and the Claude Code permission file.
+// 權限開關 (#9): the switches in the settings window.
 import { ipcMain } from "electron";
 import { PERMISSION_SWITCHES, type PermissionSwitch, type PermissionSwitches } from "../core/permissions";
-import { writeAskRules } from "./permission-settings";
 import type { SettingsStore } from "./settings";
 
 /** The part of the 夥伴核心 that the switches reach. */
@@ -9,10 +8,7 @@ interface PermissionTarget {
   permissionsChanged(switches: Partial<PermissionSwitches>): void;
 }
 
-/**
- * Give the saved switches to the 夥伴核心 and add the IPC for the settings window.
- * The 夥伴核心 writes the rules before the next 指令 (`askRulesFile`).
- */
+/** Give the saved switches to the 夥伴核心 and add the IPC for the settings window. */
 export function wirePermissions(settings: SettingsStore, buddy: PermissionTarget): void {
   buddy.permissionsChanged(settings.load().permissions);
   const view = () => {
@@ -26,6 +22,3 @@ export function wirePermissions(settings: SettingsStore, buddy: PermissionTarget
     return view();
   });
 }
-
-/** The `permissions` port of the 夥伴核心. */
-export const askRulesFile = (workDir: string) => ({ apply: (rules: string[]) => writeAskRules(workDir, rules) });

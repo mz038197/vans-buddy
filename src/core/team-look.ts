@@ -39,7 +39,7 @@ export class TeamLook {
   private notice: { text: Output; error: boolean; ofCall: boolean; timer: unknown } | null = null;
   /** The same, for the 聽寫. It covers all others, until one of them has a newer notice. */
   private dictationNotice: { text: string; timer: unknown } | null = null;
-  /** The newest thing that the 組長 said that it starts. Only a 通話 shows it. */
+  /** The newest thing that a 組員 said that it starts. Only a 通話 shows it. */
   private work: Output | null = null;
   /** The errors of the 喚醒鍵 and the 耳機鍵 that the teacher did not see yet, oldest first. */
   private readonly lostKeys: string[] = [];
@@ -89,7 +89,7 @@ export class TeamLook {
     this.work = null;
   }
 
-  /** The 組長 said what it starts. */
+  /** A 組員 said what it starts. */
   starts(text: Output): void {
     this.work = text;
     this.render();

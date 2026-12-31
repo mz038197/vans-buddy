@@ -1,26 +1,24 @@
-// Connects the 夥伴核心 (TeamBuddy) to Claude Code: what makes the session one of a 組長 with its 組員 (ADR 0012), the 工具關卡 around it, and the news of the 組員.
+// Connects the 夥伴核心 (TeamBuddy) to Claude Code: the rules of the three 組員 (ADR 0014), the 工具關卡 around them, and the news of their steps.
 import type { TeamBuddy } from "../core/team-buddy";
 import type { AcpAgentOptions } from "./acp";
-import { permissionAsk } from "./permission-settings";
-import { teamSession } from "./team-rules";
+import { MEMBER_RULES } from "./team-rules";
 import type { ToolGateHook } from "./tool-gate-hook";
 
-/** `log`: gets the title of each step of a 組員, as loggedAgent() does for the 組長. */
+/** For the adapter process: the model of all 組員. It was the fastest one in VC-794. The env goes before the Claude Code settings of the teacher. */
+export const MEMBER_MODEL = { ANTHROPIC_MODEL: "claude-sonnet-5-6", CLAUDE_CODE_EFFORT_LEVEL: "low" };
+
+/** `log`: gets the title of each step. */
 export function teamAgentOptions(buddy: () => TeamBuddy, gate: ToolGateHook["agentOptions"], log?: (line: string) => void) {
-  const { instructions, claudeOptions } = teamSession();
   return {
     ...gate,
-    instructions,
-    claudeOptions: () => ({ ...gate.claudeOptions(), ...claudeOptions }),
-    onPermission: (req, signal) => buddy().permissionRequest({ ...permissionAsk(req), signal }, req.sessionId),
-    onMember: (member, working, stopped) => buddy().memberChanged(member, working, stopped),
-    onMemberStep: (member, title) => {
-      log?.(`step ${title}`);
-      buddy().memberStep(member, title);
+    instructions: MEMBER_RULES,
+    onStep: (member, title, tool) => {
+      log?.(`${member} step ${title}`);
+      buddy().memberStep(member, title, tool);
     },
-    onExit: () => {
-      log?.("Claude Code ended by itself");
-      buddy().claudeCodeEnded();
+    onExit: (members) => {
+      log?.(`Claude Code ended by itself: ${members.join(", ")}`);
+      buddy().membersEnded(members);
     },
   } satisfies Partial<AcpAgentOptions>;
 }

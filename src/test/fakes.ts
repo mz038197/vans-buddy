@@ -1,4 +1,6 @@
-import type { AgentProgress, BuddyPorts, BuddyState, Clock, MicrophoneEvents, OpenWindow, TranscribeRequest } from "../core/ports";
+import type { JevPort } from "../core/jev";
+import type { MemberId } from "../core/things";
+import type { TeamAgentPort, BuddyPorts, BuddyState, Clock, MicrophoneEvents, OpenWindow, TranscribeRequest } from "../core/ports";
 import type { PasteEnd } from "../core/heard";
 import type { BuddyLanguage } from "../core/language";
 
@@ -37,9 +39,9 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
   const log: string[] = [];
   const view = { state: "idle" as BuddyState, bubble: null as string | null };
   const transcribeCalls: TranscribeRequest[] = [];
-  // Default agent: an echo that replies at once, so tests about listening and transcription stay simple.
-  const agent = opts.agent ?? new FakeAgent((text) => text);
-  const permissionRules: string[][] = [];
+  // Default agent: each turn is over at once, so tests about listening and transcription stay simple.
+  const agent = opts.agent ?? new FakeAgent(() => {});
+  const jev = new FakeJev();
   const microphone: MicrophoneEvents = { ready: () => current?.ready(), failed: () => current?.failed() };
   let current: MicrophoneEvents | null = null;
   /** The text that the 夥伴 pasted where the cursor is (聽寫). */
@@ -59,7 +61,6 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
       },
     },
     log: (line) => void logLines.push(line),
-    permissions: { apply: (rules) => void permissionRules.push([...rules]) },
     clock,
     recorder: {
       start: (mic) => {
@@ -84,7 +85,6 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
       },
     },
     windows: { list: async () => opts.windows ?? [] },
-    agent,
     view: {
       setState: (s) => { view.state = s; },
       showBubble: (text) => { view.bubble = text; },
@@ -94,43 +94,61 @@ export function makeFakes(opts: { transcript?: string; windows?: OpenWindow[]; f
   };
   /** What the teacher says in the next listening. */
   const say = (text: string) => void (opts.transcript = text);
-  return { ports, clock, log, view, transcribeCalls, agent, permissionRules, microphone, pasted, pasteEnds, logLines, translateCalls, say };
+  return { ports, clock, log, view, transcribeCalls, agent, jev, microphone, pasted, pasteEnds, logLines, translateCalls, say };
 }
 
 /**
- * A scripted Claude Code. With `autoReply`, every prompt gets its reply at once.
- * Without it, start() and prompt() stay open until the test settles them.
+ * A scripted Claude Code with its three 組員. With `autoReply`, it is called for each text, and the turn is over at once.
+ * Without it, start() and each turn stay open until the test ends them.
  */
-export class FakeAgent {
-  prompts: string[] = [];
-  /** The 夥伴語言 of each prompt. */
+export class FakeAgent implements TeamAgentPort {
+  /** Each text that a 組員 got, oldest first. `steered`: into the turn that was on. */
+  readonly letters: { member: MemberId; text: string; steered: boolean }[] = [];
+  /** The 夥伴語言 of each text. */
   promptLanguages: BuddyLanguage[] = [];
   startCalls = 0;
-  cancelCalls = 0;
+  readonly cancelled: MemberId[] = [];
   newConversationCalls = 0;
-  /** The reply so far: a cancelled prompt resolves with it, like ACP (stopReason "cancelled"). */
-  partial = "";
+  /** false: a turn goes on for some time after cancel(), until over(). */
+  stopsAtOnce = true;
   private startWaiter: { resolve: () => void; reject: (e: Error) => void } | null = null;
-  private promptWaiter: { resolve: (text: string) => void; reject: (e: Error) => void; progress: AgentProgress } | null = null;
+  protected readonly turns = new Map<MemberId, { resolve: () => void; reject: (e: Error) => void; onNotSent: () => void }>();
 
-  constructor(private readonly autoReply?: (text: string) => string) {}
+  constructor(private readonly autoReply?: (text: string, member: MemberId) => unknown) {}
+
+  get prompts(): string[] {
+    return this.letters.map(({ text }) => text);
+  }
+  /** The texts of one 組員. */
+  of(member: MemberId): string[] {
+    return this.letters.filter((one) => one.member === member).map(({ text }) => text);
+  }
+  works(member: MemberId): boolean {
+    return this.turns.has(member);
+  }
 
   start(): Promise<void> {
     this.startCalls++;
     if (this.autoReply) return Promise.resolve();
     return new Promise((resolve, reject) => (this.startWaiter = { resolve, reject }));
   }
-  prompt(text: string, progress: AgentProgress, language: BuddyLanguage): Promise<string> {
-    this.prompts.push(text);
-    this.promptLanguages.push(language);
-    if (this.autoReply) return Promise.resolve(this.autoReply(text));
-    return new Promise((resolve, reject) => (this.promptWaiter = { resolve, reject, progress }));
+  prompt(member: MemberId, text: string, language: BuddyLanguage, onNotSent: () => void): Promise<void> {
+    this.got(member, text, language, false);
+    if (this.autoReply) return Promise.resolve(this.autoReply(text, member)).then(() => {});
+    return new Promise((resolve, reject) => this.turns.set(member, { resolve, reject, onNotSent }));
   }
-
-  cancel(): void {
-    this.cancelCalls++;
-    this.promptWaiter?.resolve(this.partial);
-    this.promptWaiter = null;
+  async steer(member: MemberId, text: string, language: BuddyLanguage): Promise<boolean> {
+    if (!this.turns.has(member)) return false;
+    this.got(member, text, language, true);
+    return true;
+  }
+  protected got(member: MemberId, text: string, language: BuddyLanguage, steered: boolean) {
+    this.letters.push({ member, text, steered });
+    this.promptLanguages.push(language);
+  }
+  cancel(member: MemberId): void {
+    this.cancelled.push(member);
+    if (this.stopsAtOnce) this.end(member);
   }
   newConversation(): Promise<void> {
     this.newConversationCalls++;
@@ -140,11 +158,36 @@ export class FakeAgent {
   /** Settle start(), then let the 夥伴 react. */
   async ready() { this.startWaiter?.resolve(); await flush(); }
   async failStart(message: string) { this.startWaiter?.reject(new Error(message)); await flush(); }
-  step(title: string) { this.promptWaiter?.progress.onStep({ title }); }
-  /** A 旁白: text the model wrote before a tool call. */
-  narrate(text: string) { this.promptWaiter?.progress.onNarration(text); }
-  async reply(text: string) { this.promptWaiter?.resolve(text); this.promptWaiter = null; await flush(); }
-  async fail(message: string) { this.promptWaiter?.reject(new Error(message)); this.promptWaiter = null; await flush(); }
+  private end(member: MemberId, error?: Error, notSent = false) {
+    const turn = this.turns.get(member);
+    this.turns.delete(member);
+    if (notSent) turn?.onNotSent();
+    if (error) turn?.reject(error);
+    else turn?.resolve();
+  }
+  /** The turn of this 組員 is over. */
+  async over(member: MemberId = "m1") { this.end(member); await flush(); }
+  async breaks(message: string, member: MemberId = "m1", notSent = false) { this.end(member, new Error(message), notSent); await flush(); }
+}
+
+/** One answer of Jev. `choice`: 「新的事」, 「要停」, 「分不出來」, 「不是對夥伴說的」, or the number of a thing in the 登記表, from 1. */
+export interface JevSays { choice: string | number; p?: number; mentioned?: number[]; isNew?: number; all?: number }
+type JevBody = { state: { 登記表: { 名稱: string; 現在做到哪一步: string; 在等老師回答: boolean; 正在用畫面: boolean }[]; 老師剛說的話: string } };
+
+/** Jev as the test plays it. Until the test says something else, each sentence is a new thing. */
+export class FakeJev implements JevPort {
+  readonly asked: JevBody["state"][] = [];
+  /** What it says to a sentence. It can throw, or wait. */
+  answer: (said: string, table: JevBody["state"]["登記表"]) => JevSays | Promise<JevSays> = () => ({ choice: "新的事" });
+
+  async ask(body: object): Promise<unknown> {
+    const { state } = body as JevBody;
+    this.asked.push(state);
+    const { choice, p = 0.9, mentioned = [], isNew = 0, all = 0 } = await this.answer(state.老師剛說的話, state.登記表);
+    const name = typeof choice === "number" ? `第${choice}件：${state.登記表[choice - 1]!.名稱}` : choice;
+    const things = state.登記表.map((_, i) => [`t${i + 1}`, { noul: mentioned.includes(i + 1) ? 0.9 : 0 }]);
+    return { answers: { which: { choice: name, probabilities: { [name]: p } }, ...Object.fromEntries(things), new_thing: { noul: isNew }, all: { noul: all } } };
+  }
 }
 
 /** Let pending promise callbacks run. */

@@ -1,0 +1,92 @@
+// The words of the teacher on their way to a 組員 (ADR 0014). One sentence at a time, in the order in which the teacher said them:
+// with things in the 登記表, Jev chooses which one a sentence is about. Nothing here judges words.
+import { decide, jevAnswers, jevRequest, type Decision, type JevPort } from "./jev";
+import type { Clock } from "./ports";
+import type { Thing, Things } from "./things";
+
+/** One sentence. `startMs`: when the teacher said it, in its 通話. */
+export interface Sentence { readonly words: string; readonly startMs: number; readonly delegation?: string }
+
+/** What to do, with the things of the moment when Jev got the 登記表. `null`: Jev did not answer. */
+export type Choice<S> =
+  | { act: "not" }
+  | { act: "ask" }
+  | { act: "give"; things: Thing<S>[]; isNew: boolean }
+  | { act: "stop"; things: Thing<S>[]; all: boolean; isNew: boolean }
+  | null;
+
+/** `again`: the same sentence came before without its 派工, and what a sentence without one may do is done. */
+export interface SaidLineEvents<S> {
+  /** The choice for this sentence without Jev, or undefined. */
+  known(sentence: S): Choice<S> | undefined;
+  onChoice(sentence: S, choice: Choice<S>, again: boolean): void;
+  /** No sentence waits any more. */
+  onIdle(): void;
+}
+
+export class SaidLine<S extends Sentence> {
+  private line: { sentence: S; dropped: boolean }[] = [];
+  private running = false;
+  /** The last answer for a sentence that had no 派工 yet. */
+  private last: { words: string; startMs: number; choice: Choice<S> } | null = null;
+
+  constructor(private readonly clock: Clock, private readonly jev: JevPort, private readonly things: Things<S>, private readonly events: SaidLineEvents<S>, private readonly log?: (line: string) => void) {}
+
+  /** A sentence waits for its answer. `which`: only these count. */
+  waits(which: (sentence: S) => boolean = () => true): boolean {
+    return this.line.some(({ sentence, dropped }) => !dropped && which(sentence));
+  }
+
+  add(sentence: S): void {
+    this.line.push({ sentence, dropped: false });
+    if (!this.running) void this.run();
+  }
+
+  /** The teacher does not want these any more. Returns those that had a 派工. */
+  drop(which: (sentence: S) => boolean): S[] {
+    const gone = this.line.filter((one) => !one.dropped && which(one.sentence));
+    for (const one of gone) one.dropped = true;
+    return gone.map(({ sentence }) => sentence).filter(({ delegation }) => delegation !== undefined);
+  }
+
+  private async run() {
+    this.running = true;
+    for (let one = this.line[0]; one; one = this.line[0]) {
+      const { sentence } = one;
+      const { last } = this;
+      // It can still get its 派工.
+      if (sentence.delegation === undefined && !this.things.live.length) {
+        this.line.shift();
+        continue;
+      }
+      const again = last !== null && last.words === sentence.words && last.startMs === sentence.startMs;
+      const choice = this.events.known(sentence) ?? (again ? last.choice : await this.choose(sentence.words));
+      this.last = { words: sentence.words, startMs: sentence.startMs, choice };
+      this.line.shift();
+      if (one.dropped) continue;
+      this.events.onChoice(sentence, choice, again);
+    }
+    this.running = false;
+    this.events.onIdle();
+  }
+
+  private async choose(words: string): Promise<Choice<S>> {
+    if (!this.things.all.length) return { act: "give", things: [], isNew: true };
+    const { all } = this.things;
+    const now = [...all];
+    const rows = this.things.rows();
+    const startedAt = this.clock.now();
+    try {
+      const choice = decide(rows, jevAnswers(await this.jev.ask(jevRequest(rows, words)), rows.length));
+      this.log?.(`jev: ${choice.act} after ${this.clock.now() - startedAt}ms`);
+      return this.named(choice, now);
+    } catch (err) {
+      this.log?.(`jev: no answer after ${this.clock.now() - startedAt}ms (${err instanceof Error ? err.message : "error"})`);
+      return null;
+    }
+  }
+
+  private named(choice: Decision, now: Thing<S>[]): Choice<S> {
+    return "rows" in choice ? { ...choice, things: choice.rows.map((i) => now[i]!) } : choice;
+  }
+}

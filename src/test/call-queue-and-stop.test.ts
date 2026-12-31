@@ -1,19 +1,19 @@
-// 新版（通話）: 「停」, 「全部停」 and the menu (VC-343). The test plays the 大腦, with `agent` as the 組長.
+// 新版（通話）: 「停」, 「全部停」 and the menu (VC-343). The test plays the 大腦, with `agent` as the 組員.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TeamBuddy } from "../core/team-buddy";
 import { fixedPhrases, HANG_UP, STOP, STOP_ALL } from "../core/fixed-phrases";
 import { buddyMenu } from "../main/menu";
 import { delegation, frontSays, inAnyOrder, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
-import { FakeLead } from "./fake-lead";
+import { FakeTeam } from "./fake-members";
 import { flush } from "./fakes";
 
 /** The 新版 in a 通話 that is connected now, and that gets the events of `script`. */
 async function inCall(script: TimedEvent[] = [], { ready = true } = {}) {
-  const agent = new FakeLead();
+  const agent = new FakeTeam();
   const f = makeCallFakes({ agent, call: { connectMs: 1700, script } });
   const buddy = new TeamBuddy(f.ports);
-  agent.leads(buddy);
+  agent.workFor(buddy);
   void buddy.start();
   await flush();
   if (ready) await agent.ready();
@@ -54,7 +54,7 @@ test("每個說法：整句只有口令才停，別的話不停", async () => {
     for (const [words, cancels] of [[stops, 1], [goesOn, 0]] as const) {
       const t = await inCall([...asks(500, "畫一個三角形", "a"), ...teacherSays(5000, [words])]);
       await t.pass(12_000);
-      assert.equal(t.agent.cancelCalls, cancels, words);
+      assert.equal(t.agent.cancelled.length, cancels, words);
     }
 });
 
@@ -64,10 +64,9 @@ test("「停」的字很亂、順序不固定時，照樣只停一次，也不�
       const stop = inAnyOrder([...teacherSays(6000, pieces), ...delegation(7500, "stop")], seed, 500);
       const t = await inCall([...asks(500, "畫一個三角形", "a"), ...stop]);
       await t.pass(12_000);
-      assert.equal(t.agent.cancelCalls, 1, `${pieces} ${seed}`);
-      // The 組長 can get the word itself, after the notice of the stop.
-      assert.deepEqual(t.agent.prompts.filter((words) => !/停$/.test(words)), ["畫一個三角形"], `${pieces} ${seed}`);
-      assert.equal(t.agent.notices.length, 1, `${pieces} ${seed}`);
+      assert.equal(t.agent.cancelled.length, 1, `${pieces} ${seed}`);
+      assert.deepEqual(t.agent.prompts, ["畫一個三角形"], `${pieces} ${seed}`);
+      assert.equal(t.agent.notices.length, 0, `${pieces} ${seed}`);
       assert.deepEqual(t.call.said.filter((s) => s.delegation === "stop"), [{ text: "", delegation: "stop" }], `${pieces} ${seed}`);
     }
 });
@@ -76,18 +75,18 @@ test("前台自己說過「停」時，它的回音不會停掉指令；老師�
   for (const [front, cancels] of [["好，我停一下再說", 0], ["正在畫第一條線，請等一下", 1]] as const) {
     const t = await inCall([...asks(500, "畫一個三角形", "a"), ...frontSays(5000, front), ...teacherSays(5350, [cancels ? "停" : "停一下"])]);
     await t.pass(9000);
-    assert.equal(t.agent.cancelCalls, cancels, front);
+    assert.equal(t.agent.cancelled.length, cancels, front);
   }
 });
 
 test("說「停」以後馬上掛斷：照樣停", async () => {
   const t = await inCall([...asks(500, "畫一個三角形", "a"), ...teacherSays(5000, ["停"])]);
   await t.pass(6400); // the word is here, but more words could still come
-  assert.equal(t.agent.cancelCalls, 0);
+  assert.equal(t.agent.cancelled.length, 0);
   t.buddy.click();
   await flush();
-  assert.equal(t.agent.cancelCalls, 1);
-  assert.equal(t.view.bubble, "已經停下來了。還沒有做任何一步。");
+  assert.equal(t.agent.cancelled.length, 1);
+  assert.equal(t.view.bubble, "已經停下來了。「畫一個三角形」還沒有做任何一步。");
 });
 
 // ---- 補充 ----
@@ -106,7 +105,7 @@ test("重複的口令照樣是口令；中間有別的話就不是；別種口�
   for (const [words, cancels] of [["停！停！", 1], ["停，停止播放音樂", 0]] as const) {
     const t = await inCall([...asks(500, "畫一個三角形", "a"), ...teacherSays(5000, [words])]);
     await t.pass(9000);
-    assert.equal(t.agent.cancelCalls, cancels, words);
+    assert.equal(t.agent.cancelled.length, cancels, words);
   }
 });
 

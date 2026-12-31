@@ -1,10 +1,11 @@
 // 新版（通話）: a 同意 opens the 工具關卡 for one 組員 and for the kinds that the teacher agreed to (VC-650, ADR 0012).
-// The 組長 registers it over the real 夥伴 MCP. How the 組長 asks the teacher and reads the answer is in leader-questions.test.ts.
+// How a 組員 asks the teacher and registers the answer is in team-questions.test.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { FakeStep } from "./fake-acp-agent";
+import type { ConfirmedAction } from "../core/teacher-question";
 import { atWork, plainGate } from "./fake-gate";
-import { atWork as teamAtWork, register, start } from "./fake-team";
+import { register } from "./fake-team";
 import { FakeClock } from "./fakes";
 
 const REGISTER = "mcp__vans__register_consent";
@@ -22,23 +23,21 @@ const A = "D:/教材/甲.docx";
 const B = "D:/教材/乙.docx";
 
 /** Do each step in its own batch. */
-async function done(t: Parameters<typeof atWork>[0], steps: FakeStep[], ...consent: string[]) {
+async function done(t: Parameters<typeof atWork>[0], steps: FakeStep[], ...consent: ConfirmedAction[]) {
   const w = await atWork(t, steps.map((step) => [step]), consent.length ? { consent } : {});
   await w.go();
   await w.over();
   return w;
 }
-const count = (list: string[], tool: string) => list.filter((one) => one === tool).length;
 
 /** One plain step of each kind. */
 const KINDS = { 付款: ["pay", PAY], 送出: ["send", SEND], 刪除: ["delete", rm(A)], 關閉: ["close", CLOSE] } as const;
 
-test("四類步驟沒有同意就做：都被擋，組員馬上知道是哪一類，要告訴組長", async (t) => {
+test("四類步驟沒有同意就做：都被擋，組員馬上知道是哪一類，要先問老師", async (t) => {
   for (const [kind, [, step]] of Object.entries(KINDS)) {
     const w = await done(t, [SNAPSHOT, step]);
     assert.deepEqual(w.ran(), [SNAPSHOT.tool], kind);
-    assert.match(w.told()[0], new RegExp(`${kind}.*老師還沒有同意.*告訴組長`, "s"));
-    assert.doesNotMatch(w.told()[0], /ask_teacher/);
+    assert.match(w.told()[0], new RegExp(`${kind}.*老師還沒有同意.*先用 say（question）問老師`, "s"));
   }
 });
 
@@ -59,33 +58,16 @@ test("登記以後，Gmail 工具可以寄信或刪信；同意寄信不能刪�
     assert.deepEqual((await done(t, [step, other], action)).ran(), [step.tool], step.tool);
 });
 
-// ---- 登記的工具（組長用） ----
+// ---- 登記的工具 ----
 
-test("組長用工具登記：那個組員的那幾類放行；別的組員和別的類照樣擋", async (t) => {
-  const w = await teamAtWork(t, { prompts: [[
-    [register("m1", "delete", "close")],
-    [start("m1", [rm(A)], [CLOSE], [rm(B)], [{ tool: "Read" }], [{ tool: "mcp__claude_ai_Gmail__send_message" }])],
-    [start("m2", [rm(A)])],
-  ]] });
-  await w.until(() => w.told().filter((text) => /老師還沒有同意/.test(text)).length === 2 && w.ran().includes("Read"));
-  assert.equal(count(w.ran(), "Bash"), 2);
-  assert.equal(count(w.ran(), CLOSE.tool), 1);
-  assert.equal(count(w.ran(), "mcp__claude_ai_Gmail__send_message"), 0);
-  assert.match(w.told()[0], /登記/);
-});
-
-test("組員不能自己登記，也不能幫別人登記", async (t) => {
-  const w = await done(t, [register("m1", "delete"), rm(A), register("other", "delete")]);
-  assert.deepEqual(w.ran(), []);
-  for (const i of [0, 2]) assert.match(w.told()[i], /組員不能登記同意.*告訴組長/s);
-});
-
-test("登記要有組員的編號和至少一類，不然就沒有登記", async (t) => {
-  for (const wrong of [register(" ", "delete"), register("", "delete"), register("m1"), register("m1", "other")]) {
-    const w = await teamAtWork(t, { prompts: [[[wrong], [start("m1", [rm(A)], [{ tool: "Read" }])]]] });
-    await w.until(() => w.ran().includes("Read"));
-    assert.equal(count(w.ran(), "Bash"), 0, JSON.stringify(wrong));
+test("沒有問過老師就登記：夥伴不登記；種類不對或沒有填，也沒有登記", async (t) => {
+  for (const wrong of [register("delete"), register(), register("other")]) {
+    const w = await done(t, [wrong, rm(A), { tool: "Read" }]);
+    assert.deepEqual(w.ran(), [REGISTER, "Read"], JSON.stringify(wrong));
+    if (wrong.input!.actions === undefined) continue;
+    assert.match(w.told().at(-1)!, /老師還沒有同意/);
   }
+  assert.match((await done(t, [register("delete")])).told()[0]!, /你還沒有問老師/);
 });
 
 // ---- 登記和刪掉 ----
@@ -136,7 +118,7 @@ test("同意沒有時間限制", async () => {
 });
 
 test("同意和登記的紀錄也只有工具名稱和結果", async (t) => {
-  const w = await done(t, [rm(A), register("x", "send")], "delete");
-  assert.deepEqual(w.logLines.filter((line) => line.startsWith("gate ")), [`gate ${REGISTER}: runs`, "gate Agent: runs", "gate Bash: consent", `gate ${REGISTER}: not the leader`]);
+  const w = await done(t, [rm(A), register("send")], "delete");
+  assert.deepEqual(w.logLines.filter((line) => line.startsWith("gate ")), ["gate Bash: consent", `gate ${REGISTER}: runs`]);
   assert.doesNotMatch(w.logLines.join("\n"), /甲/);
 });

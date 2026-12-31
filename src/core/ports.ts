@@ -1,5 +1,7 @@
 import type { PasteEnd } from "./heard";
 import type { BuddyLanguage } from "./language";
+import type { JevPort } from "./jev";
+import type { MemberId } from "./things";
 
 /**
  * `starting` (準備中): Claude Code is not ready yet. `idle`: the 夥伴 rests.
@@ -24,28 +26,20 @@ export interface Clock {
   setTimeout(fn: () => void, ms: number): unknown;
   clearTimeout(handle: unknown): void;
 }
-/** One step that Claude Code took for a 指令, for example a tool call. */
-export interface AgentStep { title: string }
-/** What Claude Code reports while it works on a 指令: steps and 旁白, in the order they come. */
-export interface AgentProgress {
-  onStep(step: AgentStep): void;
-  onNarration(text: string): void;
-  /** Claude Code did not get the text, because it had ended before. It comes before the prompt() rejects. */
-  onNotSent?(): void;
-}
-/** The connection to Claude Code (the agent connection). One 對話 lives inside it. */
-export interface AgentPort {
-  /** Start Claude Code and open a new 對話. Rejects with a reason the teacher can read. */
+/** The connection to Claude Code: one session for each 組員, all at the same time (ADR 0014). */
+export interface TeamAgentPort {
+  /** Start Claude Code, and open a session for each 組員 that has none. Rejects with a reason the teacher can read. */
   start(): Promise<void>;
   /**
-   * Send one 指令 in the current 對話. Steps and 旁白 go to `progress` in the order they come.
-   * Resolves with the result when the turn ends: only what the model said after its last tool call, or "" when it said nothing.
-   * `language`: the 夥伴語言 of the 指令, from its start. Claude Code replies, narrates and asks in it.
+   * Start a turn of this 組員 with `text`. Resolves when the turn is over, also after cancel(). What it writes goes nowhere: it speaks only with its tool.
+   * `language`: the 夥伴語言 that it must use. `onNotSent`: Claude Code had ended before, so it did not get the text. It comes before the rejection.
    */
-  prompt(text: string, progress: AgentProgress, language: BuddyLanguage): Promise<string>;
-  /** Stop the running prompt. The open prompt() then resolves with the reply so far. */
-  cancel(): void;
-  /** Open a new 對話 (開新對話) and close the old one. */
+  prompt(member: MemberId, text: string, language: BuddyLanguage, onNotSent: () => void): Promise<void>;
+  /** Put `text` into the turn that is on. Call it only when no tool of this 組員 runs. Resolves with false when no turn is on: then nothing happened. */
+  steer(member: MemberId, text: string, language: BuddyLanguage): Promise<boolean>;
+  /** Stop the turn of this 組員. Its prompt() then resolves. */
+  cancel(member: MemberId): void;
+  /** 開新對話: a new session for each 組員, in place of the old ones. */
   newConversation(): Promise<void>;
 }
 /**
@@ -66,11 +60,8 @@ export interface BuddyPorts {
    */
   translator: { translate(text: string, language: BuddyLanguage): Promise<string> };
   windows: { list(): Promise<OpenWindow[]> };
-  agent: AgentPort;
   /** agent-desktop (操作畫面, #5). Prepared before Claude Code starts. Optional: without it the 夥伴 skips this step. */
   desktop?: { prepare(): Promise<void> };
-  /** Claude Code permission settings (權限開關, #9). The 夥伴 applies the rules before each 指令. */
-  permissions?: { apply(askRules: string[]): void };
   /**
    * 聽寫: put the text where the cursor is, in the window that has the focus now, then press `end` if it is given
    * (結尾口令). With "" as the text, it only presses `end`. Rejects when it fails; a failed paste presses no key.
@@ -182,6 +173,6 @@ export interface CallBuddyPorts extends BuddyPorts {
   screens: { list(): VideoSource[] };
   /** showVideo(): the 暈彩色框 and the name of the source that the 前台 sees now. null: it sees nothing. */
   view: BuddyPorts["view"] & { showVideo(source: VideoSource | null): void; setPreviewWidth(width: number): void };
-  /** stopMember(): stop the work of one 組員, by its agentId. It does nothing when that one does not work. */
-  agent: AgentPort & { stopMember(member: string): void };
+  agent: TeamAgentPort;
+  jev: JevPort;
 }

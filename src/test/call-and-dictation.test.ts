@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TeamBuddy } from "../core/team-buddy";
 import { delegation, frontSays, makeCallFakes, MESSY, teacherSays, type TimedEvent } from "./fake-call";
-import { FakeLead } from "./fake-lead";
+import { FakeTeam } from "./fake-members";
 import { audio, flush } from "./fakes";
 
 type Options = Parameters<typeof makeCallFakes>[0];
@@ -348,9 +348,9 @@ test("派工以後可以聽寫", async () => {
 });
 
 test("大腦做指令時可以聽寫：聽寫貼上，指令繼續，結果照樣告訴老師", async () => {
-  const agent = new FakeLead();
+  const agent = new FakeTeam();
   const { buddy, clock, view, call, pasted } = inCall({ agent, call: { script: MESSY.blanksAndPieces } });
-  agent.leads(buddy);
+  agent.workFor(buddy);
   void buddy.start();
   await flush();
   await agent.ready();
@@ -370,7 +370,7 @@ test("大腦做指令時可以聽寫：聽寫貼上，指令繼續，結果照�
   await buddy.recorded(audio());
   assert.deepEqual(pasted, ["今天教三角形。"]);
   assert.equal(view.state, "in-call");
-  assert.deepEqual([call.hearing, call.endCalls, agent.cancelCalls, agent.prompts.length], [true, 0, 0, 1]);
+  assert.deepEqual([call.hearing, call.endCalls, agent.cancelled.length, agent.prompts.length], [true, 0, 0, 1]);
 
   // The result can also come during a 聽寫: the bubble shows it, and the look stays 聽取中.
   buddy.wakeKeyDown();
@@ -396,9 +396,9 @@ const RESULT = "結果：水果簡報打開了。";
 
 /** A 指令 is at work in a 通話, 4 seconds after it connected. */
 async function atWork(script: TimedEvent[] = [], opts: Options = {}) {
-  const agent = new FakeLead();
+  const agent = new FakeTeam();
   const f = inCall({ ...opts, agent, call: { script: [...WORK, ...script] } });
-  agent.leads(f.buddy);
+  agent.workFor(f.buddy);
   void f.buddy.start();
   await flush();
   await agent.ready();
@@ -452,10 +452,10 @@ test("聽寫時用選單全部停止：放開後才說停了", async () => {
   t.buddy.stopAll();
   await flush();
   await t.release();
-  assert.deepEqual(t.texts().filter(Boolean), ["停掉了：已經停下來了。還沒有做任何一步。"]);
+  assert.deepEqual(t.texts().filter(Boolean), ["停掉了：已經停下來了。「打開水果簡報」還沒有做任何一步。「把音量調小」還沒有做任何一步。"]);
 });
 
-test("聽寫時來的問題：對話框馬上有，放開後前台才問；老師的回答送給組長", async () => {
+test("聽寫時來的問題：對話框馬上有，放開後前台才問；老師的回答送給那個組員", async () => {
   const t = await atWork([...frontSays(8000, `關於打開水果簡報，${QUESTION}`), ...asks(13_000, "好", "answer")]);
   t.buddy.wakeKeyDown();
   t.agent.ask(QUESTION);

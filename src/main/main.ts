@@ -7,6 +7,8 @@ import { TeamBuddy } from "../core/team-buddy";
 import { TEXT } from "../core/text";
 import type { CallBuddyPorts, Clock, MicrophoneEvents } from "../core/ports";
 import { AcpAgent, type AcpAgentOptions, type McpServer } from "./acp";
+import type { MemberId } from "../core/things";
+import { RouterJev } from "./jev";
 import { loggedAgent } from "./logged-agent";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
 import { AgentBrowser, BROWSER_DISALLOWED_TOOLS, findAgentBrowser } from "./agent-browser";
@@ -21,12 +23,13 @@ import { wireEarphoneKey } from "./earphone-key-ipc";
 import { BUDDY_SIZE, previewBounds } from "./preview-bounds";
 import { BUDDY_WINDOW_STYLE } from "./look";
 import { wireLook } from "./look-ipc";
-import { askRulesFile, wirePermissions } from "./permission-ipc";
+import { wirePermissions } from "./permission-ipc";
 import { wireHeardWords } from "./heard-words-ipc";
 import { wireLanguage } from "./language-ipc";
 import { ApiKeyStore, SettingsStore } from "./settings";
 import { teamTools } from "./teacher-tools";
-import { teamAgentOptions } from "./team-session";
+import { writeAskRules } from "./permission-settings";
+import { MEMBER_MODEL, teamAgentOptions } from "./team-session";
 import { RouterTranscriber } from "./transcriber";
 import { RouterTranslator } from "./translator";
 import { ToolGateHook } from "./tool-gate-hook";
@@ -84,8 +87,8 @@ function start() {
   };
   const desktop = wireAgentDesktop(settings, folder.agentDesktop);
   // The 夥伴 MCP runs in this process. Claude Code gets it at every session/new.
-  let vans: McpServer | null = null;
-  // The tools of the 組長 reach the 夥伴核心. Claude Code calls them only after buddy.start(), so `buddy` exists then.
+  let vans: ((member: MemberId) => McpServer) | null = null;
+  // The tools of the 組員 reach the 夥伴核心. Claude Code calls them only after buddy.start(), so `buddy` exists then.
   // The pages of the 夥伴 are in its 專用 Chrome (ADR 0013). It stays open when the 夥伴 ends, so nothing closes it here.
   const browser = new AgentBrowser({ exe: findAgentBrowser(), chrome: findChrome(), home: folder.agentBrowser });
   try {
@@ -96,18 +99,19 @@ function start() {
   const pages = new BuddyPages(browser.command, browser.facts, desktop.command);
   // The AI 窗 tool, go_to_ai_window (VC-55), moves the real cursor to an AI 窗 in Orca through the same command port.
   const team = () => buddy;
-  const mcpReady = wireBuddyMcp(settings, [...teamTools(team), ...buddyPageTools(pages), ...aiWindowTools(desktop.command)], (file, stopped) => pages.openFile(file, stopped), (call) => team().toolGate.stopSignal(call))
-    .then((mcp) => void (vans = mcp.entry()))
+  const mcpReady = wireBuddyMcp(settings, (member) => [...teamTools(team, member), ...buddyPageTools(pages), ...aiWindowTools(desktop.command)], (file, stopped) => pages.openFile(file, stopped), (call) => team().toolGate.stopSignal(call))
+    .then((entry) => void (vans = entry))
     .catch((err) => console.error("夥伴 MCP did not start:", err));
-  const toolGate = new ToolGateHook(() => team().toolGate);
+  const toolGate = new ToolGateHook(() => team().toolGate, (member) => team().batchOver(member));
   const gateReady = toolGate.start().catch((err) => console.error("工具關卡 did not start:", err));
   app.on("will-quit", () => toolGate.close());
   // agent-desktop (#5), Agent Browser (VC-792) and the 夥伴 MCP (#6) reach every ACP session.
-  // 權限開關 (#9): a permission request goes to the 夥伴核心, and the 組長 asks the teacher.
+  // The 工具關卡 holds the 權限開關 (#9). An `ask` rule from an older version would stop the tool in Claude Code.
+  writeAskRules(folder.workspace, []);
   const agent = createAgent(
     folder.workspace,
     settings,
-    () => [...desktop.mcpServers(), ...browser.mcpServers(), ...(vans ? [vans] : [])],
+    (member) => [...desktop.mcpServers(), ...browser.mcpServers(), ...(vans ? [vans(member)] : [])],
     () => pages.newConversation(),
     teamAgentOptions(team, toolGate.agentOptions, log),
   );
@@ -133,7 +137,7 @@ function start() {
     windows: { list: () => listOpenWindows(() => app.getAppMetrics().map((m) => m.pid)) },
     agent: loggedAgent(log, agent),
     desktop,
-    permissions: askRulesFile(folder.workspace),
+    jev: new RouterJev({ apiKey: () => apiKeys.get() }),
     // 聽寫: agent-desktop sends Ctrl+V as real key input (SendInput) to the window that has the focus.
     paste: clipboardPaste((combo) => desktop.command(["press", combo, "--headed"]).then(() => undefined)),
     log,
@@ -230,9 +234,9 @@ function start() {
 function createAgent(
   workDir: string,
   settings: SettingsStore,
-  mcpServers: () => McpServer[],
-  onSession: () => void,
-  /** What makes the session one of a 組長 (teamAgentOptions). */
+  mcpServers: (member: MemberId) => McpServer[],
+  onConversation: () => void,
+  /** What makes the sessions those of the 組員 (teamAgentOptions). */
   core: Partial<AcpAgentOptions>,
 ): AcpAgent {
   const adapterDir = path.dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json"));
@@ -240,14 +244,14 @@ function createAgent(
     ...core,
     command: process.execPath,
     args: [path.join(adapterDir, "dist", "index.js")],
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", ...MEMBER_MODEL },
     cwd: workDir,
     mcpServers,
-    claudeOptions: () => {
-      const { disallowedTools = [], ...more } = core.claudeOptions?.() ?? {};
+    claudeOptions: (member) => {
+      const { disallowedTools = [], ...more } = core.claudeOptions?.(member) ?? {};
       return { disallowedTools: [...DESKTOP_DISALLOWED_TOOLS, ...BROWSER_DISALLOWED_TOOLS, ...(disallowedTools as string[])], ...more };
     },
-    onSession,
+    onConversation,
     promptContext: commandContext(settings),
   });
 }

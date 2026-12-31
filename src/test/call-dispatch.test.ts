@@ -6,22 +6,21 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { TeamBuddy } from "../core/team-buddy";
 import type { BuddyLanguage } from "../core/language";
-import type { AgentPort } from "../core/ports";
 import { AcpAgent } from "../main/acp";
 import { buddyFolderPaths, ensureBuddyFolder } from "../main/buddy-folder";
 import { LiveCalls, type CallPage } from "../main/live-call";
 import { loggedAgent } from "../main/logged-agent";
 import { TEAM_WORKSPACE_RULES } from "../main/workspace";
 import { delegation, frontSays, frontSaysWithEcho, inAnyOrder, makeCallFakes, MESSY, teacherSays, type TimedEvent } from "./fake-call";
-import { FakeLead } from "./fake-lead";
+import { FakeTeam } from "./fake-members";
 import { FakeAgent, flush } from "./fakes";
 
 /** The 新版 in a 通話 that is connected now, and that gets the events of `script`. The test plays the 大腦 with `agent`. */
 async function inCall(script: TimedEvent[] = [], { ready = true, language = "zh-TW" as BuddyLanguage } = {}) {
-  const agent = new FakeLead();
+  const agent = new FakeTeam();
   const f = makeCallFakes({ agent, call: { connectMs: 1700, script } });
   const buddy = new TeamBuddy(f.ports);
-  agent.leads(buddy);
+  agent.workFor(buddy);
   buddy.languageChanged(language);
   void buddy.start();
   await flush();
@@ -45,7 +44,7 @@ test("前台說「好」，甚至自己說「做好了」，都不算做完", as
   const t = await inCall([...MESSY.blanksAndPieces, ...frontSays(4200, "好。"), ...frontSays(5500, "水果簡報打開了。")]);
   await t.pass(8000);
   assert.equal(t.view.bubble, "通話中 0:08");
-  assert.deepEqual(t.buddy.history(), []);
+  assert.equal(t.buddy.history()[0]!.finishedAt, undefined);
   assert.deepEqual(t.call.said, []);
 });
 
@@ -77,13 +76,14 @@ test("老師真的說兩次一樣的話，就做兩次", async () => {
 
 // ---- 回音 ----
 
-test("回音不會變成老師的話：組長知道有派工，但是沒有老師的字", async () => {
+test("回音不會變成老師的話：沒有組員收到，前台也不說話，所以不會一直繞", async () => {
   const t = await inCall([
     ...frontSaysWithEcho(500, "水果簡報打開了。"), ...delegation(2500),
     ...frontSaysWithEcho(5000, "我沒有聽清楚，請再說一次。"), ...delegation(8000),
   ]);
   await t.pass(12_000);
-  assert.deepEqual(t.agent.prompts, ["", ""]);
+  assert.deepEqual(t.agent.prompts, []);
+  assert.deepEqual(t.call.said.map(({ text }) => text), ["", ""]);
 });
 
 test("前台的「好」和老師的話黏在一起時，只拿掉「好」，照樣做", async () => {
@@ -119,22 +119,21 @@ test("老師的話的開頭和前台有一個字一樣，後面黏著前台的�
   assert.deepEqual(t.agent.prompts, ["把燈關掉"]);
 });
 
-test("真的回音，只有一部分、切成好幾段、晚一點或有一個字聽錯，都不算老師的話；有字聽錯時，組長最多收到聽錯的那一句", async () => {
+test("真的回音，只有一部分、切成好幾段、晚一點或有一個字聽錯，都不算老師的話；有字聽錯時，組員最多收到聽錯的那一句", async () => {
   for (const pieces of [["水果簡報打開了"], ["水果", "簡報", "打開了"], ["簡報打", "開"], ["打開了"], ["開了"], ["了"], ["水果檢報", "打開了"], ["隨果簡報打開囉"]])
     for (const lateMs of [0, 200, 400]) {
       const startMs = 1000 + Math.max(0, "水果簡報打開了".indexOf(pieces[0])) * 150 + lateMs;
       const t = await inCall([...frontSays(1000, "水果簡報打開了。"), ...said(startMs, ...pieces), ...delegation(3000)]);
       await t.pass(8000);
-      // The echo rule does not know a wrong character. Then the 組長 gets what is left, next to the words of the 前台, and decides.
-      assert.equal(t.agent.prompts.length, 1, `${pieces} ${lateMs}`);
-      assert.ok(["", "檢", "隨果簡報打開囉"].includes(t.agent.prompts[0]), `${pieces} ${lateMs}: ${t.agent.prompts}`);
-      if (!/[檢隨]/.test(pieces.join(""))) assert.equal(t.agent.prompts[0], "", `${pieces} ${lateMs}`);
+      // The echo rule does not know a wrong character. Then a 組員 gets what is left, next to the words of the 前台, and decides.
+      assert.ok(["", "檢", "隨果簡報打開囉"].includes(t.agent.prompts.join()), `${pieces} ${lateMs}: ${t.agent.prompts}`);
+      if (!/[檢隨]/.test(pieces.join(""))) assert.deepEqual(t.agent.prompts, [], `${pieces} ${lateMs}`);
     }
 });
 
 // ---- 沒有字的第二個派工 ----
 
-test("同一個派工事件來兩次，也只做一次，組長只收到一則", async () => {
+test("同一個派工事件來兩次，也只做一次，組員只收到一則", async () => {
   const t = await inCall([...said(500, "打開小畫家"), ...delegation(1800, "a"), ...delegation(4000, "a"), ...said(6000, "下一頁"), ...delegation(6900, "b")]);
   await t.pass(12_000);
   assert.deepEqual(t.agent.prompts, ["打開小畫家"]);
@@ -145,7 +144,7 @@ test("前台的短回音黏在已經送出的指令後面：第二個派工沒�
   // The sentence of the teacher ends at 1100, and the echo at 1800.
   const t = await inCall([...said(500, "把燈關掉"), ...delegation(1150), ...frontSays(1300, "馬上"), ...teacherSays(1500, ["馬上"], { lateMs: 2000 }), ...delegation(2900)]);
   await t.pass(7000);
-  assert.deepEqual(t.agent.prompts, ["把燈關掉", ""]);
+  assert.deepEqual(t.agent.prompts, ["把燈關掉"]);
 });
 
 // ---- 語言 ----
@@ -179,23 +178,6 @@ test("真的通話程式把前台的指示交給 router", async (t) => {
   for (let i = 0; i < 20 && !bodies.length; i++) await flush();
   assert.equal(bodies[0].path, "/v1/live/sessions");
   assert.equal(bodies[0].body.instructions, "只回應老師。");
-});
-
-/** The connection to Claude Code of the app, with the fake ACP agent behind it. */
-async function appAgent(t: TestContext) {
-  const acp = new AcpAgent({ command: process.execPath, args: [path.join(__dirname, "fake-acp-agent.js")], cwd: tmpdir() });
-  t.after(() => acp.close());
-  const agent: AgentPort = loggedAgent(() => {}, acp);
-  await agent.start();
-  return agent;
-}
-
-test("真的連線程式：把夥伴語言交給 Claude Code，所以 English 有旁白和結果", async (t) => {
-  const narrations: string[] = [];
-  const agent = await appAgent(t);
-  const result = await agent.prompt("draw a picture (English)", { onStep: () => {}, onNarration: (n) => void narrations.push(n) }, "en");
-  assert.equal(result, "Done. The 長方形 is red.");
-  assert.ok(narrations.length > 0);
 });
 
 // ---- Claude Code 還沒準備好 ----

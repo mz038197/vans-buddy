@@ -1,14 +1,14 @@
-// What the 組長 gets to read of a 通話, and when (ADR 0012 「送多少話給組長」). A lecture goes nowhere: only a 派工, an answer of the
-// 前台, or the late rest of a sentence sends words.
-import { HANG_UP, NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE } from "./fixed-phrases";
+// Which words of a 通話 go on to the 大腦, and when (ADR 0014). A lecture goes nowhere while the 大腦 has nothing to do: only a 派工 or the
+// late rest of a sentence sends words. While it has something, each sentence goes to Jev, because it can be a stop.
+import { HANG_UP, NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE, STOP, STOP_ALL } from "./fixed-phrases";
 import type { Clock } from "./ports";
 import { NEW_SENTENCE_MS, type Line, type TeacherSentence, type Transcript } from "./transcript";
 
-/** `dispatch`: the 前台 gave a 派工. `answered`: it answered the teacher without one. `rest`: the late rest of a sentence that the 組長 has already. */
-export type MessageReason = "dispatch" | "answered" | "rest";
+/** `dispatch`: the 前台 gave a 派工. `heard`: one sentence without a 派工. Its 派工 can still come. `rest`: the late rest of a sentence that went out with its 派工. */
+export type MessageReason = "dispatch" | "heard" | "rest";
 export interface TeamMessage {
   reason: MessageReason;
-  /** The words that no message had yet, oldest first. */
+  /** The words that no message had yet, oldest first. With "heard" only that sentence, and the next message has it again. */
   lines: Line[];
   /** The 派工. Only with "dispatch". */
   delegation?: string;
@@ -24,8 +24,6 @@ const WINDOW_MS = 120_000;
 const SETTLE_MS = 600;
 /** But a 派工 waits at most this long. */
 const LIMIT_MS = 2000;
-/** The 前台 answered, and still there is no 派工. */
-const NO_DISPATCH_MS = 2500;
 /** A 派工 comes at most this long after the last word that it is for (VC-329). */
 const SOON_MS = 1400;
 
@@ -50,21 +48,23 @@ export class TeamMessages {
   private echoTimer: unknown = null;
   /** onMaybeEcho() told of each echo in the pieces until this one. */
   private echoPieces = 0;
+  /** The start and the text of each sentence that went out as "heard". */
+  private readonly heardAt = new Map<number, string>();
   /** The time of the last 派工, when its message had no words of the teacher and no echo. They can come later. */
   private emptyAt: number | null = null;
 
   /**
-   * `now`: the time in the 通話. `saidAt`: when the 前台 got words to say, oldest first. `onMessage` gets each message at the time to send it.
+   * `now`: the time in the 通話. `onMessage` gets each message at the time to send it.
    * `onReplaced`: a newer 派工 came before the message of this one, so one message is for both. Or drop() came.
    * `onMaybeEcho`: a 派工 was maybe for a sentence that the echo rule left out, and no message tells of it.
-   * `awaitsAnswer`: can words from this time be the answer that the 組長 waits for?
+   * `awaitsAnswer`: can words from this time be the answer that a 組員 waits for?
+   * `watches`: the 大腦 has something that the teacher can stop or change.
    */
   constructor(
     private readonly clock: Clock,
     private readonly transcript: Transcript,
     private readonly now: () => number,
-    private readonly saidAt: readonly number[],
-    private readonly events: { onMessage(message: TeamMessage): void; onReplaced(delegation: string): void; onMaybeEcho(): void; awaitsAnswer(startMs: number): boolean },
+    private readonly events: { onMessage(message: TeamMessage): void; onReplaced(delegation: string): void; onMaybeEcho(): void; awaitsAnswer(startMs: number): boolean; watches(): boolean },
   ) {}
 
   /** New words are in the 逐字稿. */
@@ -85,7 +85,7 @@ export class TeamMessages {
     this.check();
   }
 
-  /** The 夥伴 does this sentence itself. Its 派工 has nothing for the 組長. What had a reason before it still goes, and does not wait longer for it. */
+  /** The 夥伴 does this sentence itself. Its 派工 has nothing for the 大腦. What had a reason before it still goes, and does not wait longer for it. */
   take(id: string, sentence: TeacherSentence): void {
     this.undecided.delete(id);
     this.leftOut.push(sentence);
@@ -100,7 +100,7 @@ export class TeamMessages {
     this.check();
   }
 
-  /** The 夥伴 could not do it, so it goes to the 組長 now, also after the 通話. Not when the teacher stopped all after it, or started a new 對話. */
+  /** The 夥伴 could not do it, so it goes to the 大腦 now, also after the 通話. Not when the teacher stopped all after it, or started a new 對話. */
   giveBack(delegation: string, sentence: TeacherSentence): void {
     if (sentence.startMs < this.dropBeforeMs) return;
     const line: Line = { who: "teacher", text: sentence.text, startMs: sentence.startMs, endMs: sentence.endMs };
@@ -137,9 +137,9 @@ export class TeamMessages {
     return this.next(this.unsent()) !== null;
   }
 
-  /** The teacher stopped all that was said before `beforeMs`. Returns if a message with it had to go out. */
+  /** The teacher stopped all that was said before `beforeMs`. Returns if a 派工 for it waited. One that came later can be for the stop itself. */
   drop(beforeMs: number): boolean {
-    const { waiting } = this;
+    const waiting = this.dispatches.some(({ at }) => at < beforeMs) && this.unsent().some((line) => isTeacher(line) && line.startMs < beforeMs);
     this.dropBeforeMs = beforeMs;
     this.replaceAll(this.dispatches);
     this.check();
@@ -165,6 +165,13 @@ export class TeamMessages {
     if (!next || (!atOnce && this.undecided.size && lines.some(mayBeOwn))) return;
     const wait = next.at - this.now();
     if (wait > 0 && !atOnce) return void (this.timer = this.clock.setTimeout(() => this.check(), wait));
+    if (next.reason === "heard") {
+      for (const line of this.unheard(lines)) {
+        this.heardAt.set(line.startMs, line.text);
+        this.events.onMessage({ reason: "heard", lines: [line] });
+      }
+      return;
+    }
     const dispatch = this.dispatches.pop();
     this.replaceAll(this.dispatches);
     this.send(next.reason, lines, dispatch?.id, dispatch?.at);
@@ -217,37 +224,26 @@ export class TeamMessages {
     return lines.filter((line) => !isTeacher(line) || !this.leftOut.some((one) => one.startMs === line.startMs && line.endMs <= one.endMs));
   }
 
-  /** Why and when these lines go to the 組長, or null while there is no reason. */
+  /** Sentences for Jev that did not go out yet, or that have more words now. The 夥伴 does the fixed ones itself. */
+  private unheard(lines: Line[]): Line[] {
+    if (!this.events.watches()) return [];
+    return lines.filter((line) => isTeacher(line) && this.heardAt.get(line.startMs) !== line.text && !mayBeOwn(line) && !STOP.find(line.text) && !STOP_ALL.find(line.text));
+  }
+
+  /** Why and when these lines go out, or null while there is no reason. */
   private next(lines: Line[]): { reason: MessageReason; at: number } | null {
     const first = lines.find(isTeacher);
     const dispatch = this.dispatches.at(-1);
     if (dispatch) {
       const limit = dispatch.at + LIMIT_MS;
+      const last = lines.filter(isTeacher).at(-1);
+      // Jev has the answer for these words already.
+      if (last && this.heardAt.get(last.startMs) === last.text) return { reason: "dispatch", at: Math.max(dispatch.at, this.wordsAt + SETTLE_MS) };
       return { reason: "dispatch", at: first ? Math.min(limit, Math.max(dispatch.at, this.wordsAt) + SETTLE_MS) : limit };
     }
     if (!first) return null;
     if (first.startMs - this.sentEndMs < NEW_SENTENCE_MS) return { reason: "rest", at: this.wordsAt + SETTLE_MS };
-    const answered = this.ownAnswers().some((ms) => ms >= first.startMs);
-    return answered ? { reason: "answered", at: this.wordsAt + NO_DISPATCH_MS } : null;
-  }
-
-  /**
-   * When the 前台 started to speak by itself. The first sentence after the 前台 got words passes them on, together with what the
-   * 前台 adds before the teacher speaks again. It does not answer the teacher, so it must not send a lecture to the 組長.
-   */
-  private ownAnswers(): number[] {
-    const own: number[] = [];
-    let before = -Infinity;
-    let passesOn = false;
-    for (const { who, startMs } of this.transcript.linesAfter(0, this.now() - WINDOW_MS)) {
-      if (who === "teacher") passesOn = false;
-      else {
-        passesOn ||= this.saidAt.some((ms) => ms > before && ms <= startMs);
-        before = startMs;
-        if (!passesOn) own.push(startMs);
-      }
-    }
-    return own;
+    return this.unheard(lines).length ? { reason: "heard", at: this.wordsAt + SETTLE_MS } : null;
   }
 }
 

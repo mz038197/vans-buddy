@@ -1,19 +1,19 @@
-// 新版（通話）: one 對話 over many 通話, and 開新對話 (VC-346). The test plays the 大腦, with `agent` as the 組長.
+// 新版（通話）: one 對話 over many 通話, and 開新對話 (VC-346). The test plays the 大腦, with `agent` as the 組員.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TeamBuddy } from "../core/team-buddy";
 import type { CallSetup } from "../core/ports";
 import { type CallPage, LiveCalls } from "../main/live-call";
 import { delegation, frontSays, frontSaysWithEcho, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
-import { FakeLead } from "./fake-lead";
+import { FakeTeam } from "./fake-members";
 import { FakeAgent, flush } from "./fakes";
 
 /** The 新版 in a 通話 that is connected now, and that gets the events of `script`. */
 async function inCall(script: TimedEvent[] = []) {
-  const agent = new FakeLead();
+  const agent = new FakeTeam();
   const f = makeCallFakes({ agent, call: { connectMs: 1700, script } });
   const buddy = new TeamBuddy(f.ports);
-  agent.leads(buddy);
+  agent.workFor(buddy);
   void buddy.start();
   await flush();
   await agent.ready();
@@ -156,7 +156,7 @@ test("選單的「開新對話」：結束通話、停掉做到一半和排隊�
   void t.buddy.newConversation();
   assert.equal(t.call.endCalls, 1);
   await t.pass(100);
-  assert.equal(t.agent.cancelCalls, 1);
+  assert.deepEqual(t.agent.cancelled, ["m1", "m2"]);
   assert.equal(t.agent.newConversationCalls, 1);
   assert.deepEqual(t.agent.prompts, ["畫一個三角形", "把音量調小"]);
   assert.deepEqual({ ...t.view }, { state: "idle", bubble: "好，開始新的對話。" });

@@ -1,8 +1,8 @@
-// What the teacher agreed to (ADR 0012): which agent may do which kinds of steps. It has no targets and no content.
+// What the teacher agreed to (ADR 0012): which 組員 may do which kinds of steps. It has no targets and no content.
 import type { ConfirmedAction } from "./teacher-question";
 
 export class Consents {
-  /** By the `agent_id` of the hooks. "": not a subagent. */
+  /** By 組員. */
   private readonly kinds = new Map<string, Set<ConfirmedAction>>();
 
   /** More kinds for `agent`. The earlier ones stay. */
@@ -15,9 +15,8 @@ export class Consents {
     return actions.filter((action) => !this.kinds.get(agent)?.has(action));
   }
 
-  /** Returns if there was one. */
-  drop(agent: string): boolean {
-    return this.kinds.delete(agent);
+  drop(agent: string): void {
+    this.kinds.delete(agent);
   }
 
   clear(): void {
