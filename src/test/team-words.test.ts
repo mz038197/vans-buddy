@@ -185,10 +185,14 @@ test("前台安靜地收到每件事做到哪裡；隱私模式不寫名稱", as
   await w.does("m1", OPEN);
   await w.pass(4000);
   assert.match(w.calls.started[0]!.told.at(-1)!, /現在的事：\n1\. 「打開講義」正在打開檔案（做了 1 步）/);
+  const long = await w.step("m1", "PowerShell", { command: "long" });
+  await w.pass(4000);
+  assert.match(w.calls.started[0]!.told.at(-1)!, /現在的事：\n1\. 「打開講義」正在執行指令（做了 1 步，第 2 步做到一半）/);
+  await long.over();
   w.buddy.settingsChanged({ privacyMode: true });
   await w.does("m1", "Read");
   await w.pass(4000);
-  assert.match(w.calls.started[0]!.told.at(-1)!, /現在的事：\n1\. 正在讀檔案（做了 2 步）/);
+  assert.match(w.calls.started[0]!.told.at(-1)!, /現在的事：\n1\. 正在讀檔案（做了 3 步）/);
 });
 
 test("兩句連著交代、只有一個派工：兩件都做；中間的講課不做", async () => {

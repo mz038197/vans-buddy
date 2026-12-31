@@ -20,6 +20,8 @@ export interface ToolGateState {
   dictating(): boolean;
   /** One more rule: why this step must not run, or null. The gate asks it one time for each step, before the step waits for the 畫面. `by`: the 組員. */
   refuse(tool: string, by: string, input: StepInput): string | null;
+  /** A step of `by` starts to run. */
+  begins(by: string): void;
   /** A step that could run is over. */
   over(tool: string, by: string, ok: boolean): void;
   /** true: this step of `by` must not run yet. A text: it must not run at all, and why. The gate asks it again while the step waits. */
@@ -119,6 +121,11 @@ export class ToolGate {
   /** A step of this 組員 is on its way, waits or runs. */
   busy(by: string): boolean {
     return [...this.lanes].some(([name, lane]) => isLaneOf(name, by) && lane.some(({ state }) => state === "open"));
+  }
+
+  /** The tools of the steps of this 組員 that run now. A step that waits or was refused does not count. */
+  running(by: string): string[] {
+    return [...this.lanes].flatMap(([name, lane]) => (isLaneOf(name, by) ? lane.flatMap(({ state, runs, tool }) => (state === "open" && runs && tool ? [tool] : [])) : []));
   }
 
   /**
@@ -248,6 +255,7 @@ export class ToolGate {
     if (blocked !== null) step.state = "failed";
     else if (asked) step.runs = { by: asked.by };
     asked?.answer(blocked);
+    if (blocked === null && asked) this.state.begins(asked.by);
   }
 
   private note(id: string, name: string): Step | null {

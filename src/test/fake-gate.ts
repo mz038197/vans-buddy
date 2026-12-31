@@ -29,4 +29,4 @@ export const aMoment = () => new Promise((resolve) => setTimeout(resolve, 150));
 
 /** A gate whose 夥伴核心 has no more rules, unless the test gives one. */
 export const plainGate = (state: Partial<ToolGateState> = {}, clock = new FakeClock()) =>
-  new ToolGate(clock, { working: () => true, dictating: () => false, refuse: () => null, over: () => {}, waits: () => false, screen: new ScreenTurn(clock, () => {}), ...state });
+  new ToolGate(clock, { working: () => true, dictating: () => false, refuse: () => null, begins: () => {}, over: () => {}, waits: () => false, screen: new ScreenTurn(clock, () => {}), ...state });

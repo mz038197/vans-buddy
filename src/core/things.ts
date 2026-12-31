@@ -40,6 +40,8 @@ export interface ThingsNow<Source> {
   asked(thing: Thing<Source>): string | null;
   /** The teacher said something to its question, and its 組員 works on that now. */
   answered(thing: Thing<Source>): boolean;
+  /** A step of it runs now. */
+  running(thing: Thing<Source>): boolean;
 }
 
 export class Things<Source> {
@@ -100,6 +102,12 @@ export class Things<Source> {
     return thing.member === null ? TEXT.stepQueued : thing.step;
   }
 
+  /** How far it was at a stop. A step that runs counts, because a long command can have done much already. */
+  howFar(thing: Thing<Source>): string {
+    if (this.now.running(thing)) return `${TEXT.halfStep(thing.steps)}。`;
+    return thing.steps ? TEXT.stoppedAfterSteps(thing.steps) : TEXT.stoppedBeforeStart;
+  }
+
   /** For Jev. */
   rows(): JevRow[] {
     const screen = this.now.screen();
@@ -111,8 +119,12 @@ export class Things<Source> {
 
   /** For the 前台, so that it can answer 「做到哪了」 itself. 隱私模式 leaves the names out. */
   status(privacyMode: boolean): string {
-    const lines = this.list.map((thing, i) => TEXT.statusLine(i + 1, privacyMode ? null : thing.name, this.stepOf(thing), thing.done || this.waits(thing) || thing.member === null ? 0 : thing.steps));
-    return lines.join("\n");
+    const far = (thing: Thing<Source>) => {
+      if (thing.done || this.waits(thing) || thing.member === null) return "";
+      if (this.now.running(thing)) return TEXT.halfStep(thing.steps);
+      return thing.steps ? TEXT.stepsDone(thing.steps) : "";
+    };
+    return this.list.map((thing, i) => TEXT.statusLine(i + 1, privacyMode ? null : thing.name, this.stepOf(thing), far(thing))).join("\n");
   }
 }
 

@@ -209,6 +209,7 @@ export class TeamBuddy implements BuddyCore {
       },
       screen: this.screen,
       refuse: (tool, by, input) => this.refuse(tool, by as MemberId, input),
+      begins: () => this.tellStatus(),
       over: (tool, by, ok) => this.stepOver(tool, by as MemberId, ok),
     }, ports.log);
     this.members = new Members<Said>(clock, ports.agent, {
@@ -221,7 +222,7 @@ export class TeamBuddy implements BuddyCore {
       before: (member) => this.beforeTurn(member),
       onTurnOver: (member, given, end) => this.turnOver(member, given, end),
     });
-    this.things = new Things<Said>({ screen: () => this.screen.user, asked: (thing) => this.questions.openOf(thing.member), answered: (thing) => this.questions.isRead(thing.member) });
+    this.things = new Things<Said>({ screen: () => this.screen.user, asked: (thing) => this.questions.openOf(thing.member), answered: (thing) => this.questions.isRead(thing.member), running: ({ member }) => member !== null && this.toolGate.running(member).some((tool) => !QUIET_TOOLS.has(tool)) });
     this.line = new SaidLine<Said>(clock, ports.jev, this.things, {
       known: (said) => (said.restOf?.things.length ? { act: "give", things: said.restOf.things, isNew: false } : undefined),
       onChoice: (said, choice, again) => this.chosen(said, choice, again),
@@ -627,10 +628,7 @@ export class TeamBuddy implements BuddyCore {
     // It goes on after the turn is over, and then the 夥伴 cannot stop it.
     if (tool === "Monitor" || ((tool === "Bash" || tool === "PowerShell") && input.run_in_background === true)) return TEXT.memberWorksInFront;
     const thing = this.things.of(member);
-    if (thing && !QUIET_TOOLS.has(tool)) {
-      thing.step = stepName(tool);
-      this.tellStatus();
-    }
+    if (thing && !QUIET_TOOLS.has(tool)) thing.step = stepName(tool);
     const name = switchForTool(tool);
     if (name === null || this.switches[name]) return null;
     const grant = this.grants.get(member);
@@ -1235,6 +1233,7 @@ export class TeamBuddy implements BuddyCore {
   /** From now on, nothing of these things runs. Their 組員 stay, and each takes its next thing when its turn is over. `by`: this 組員 ends its turn itself. */
   private stopThings(things: readonly Thing[], by?: MemberId) {
     const stopped = things.filter((thing) => this.things.live.includes(thing));
+    const far = stopped.map((thing) => ({ name: thing.name, far: this.things.howFar(thing) }));
     // First hold back all steps, then stop: so no step comes between.
     for (const { member } of stopped) if (member !== null && this.members.atWork(member)) this.toolGate.stop(member);
     for (const thing of stopped) {
@@ -1251,18 +1250,18 @@ export class TeamBuddy implements BuddyCore {
       this.members.stop(member, member !== by);
     }
     for (const { member } of stopped) if (member !== null) this.screen.release(member, true);
-    if (stopped.length) this.sayStopped(stopped);
+    if (stopped.length) this.sayStopped(far);
     this.nextQueued();
     this.changed();
   }
 
   /** The teacher hears what stopped and how far it was. `nothing`: what to say when no thing was there yet. */
-  private sayStopped(stopped: readonly Thing[], nothing = "") {
-    for (const thing of stopped) this.conversation.ended(thing.name, { ok: false, stopped: true, text: TEXT.stopped + howFar(thing) }, this.ports.clock.now());
+  private sayStopped(stopped: readonly { name: string; far: string }[], nothing = "") {
+    for (const { name, far } of stopped) this.conversation.ended(name, { ok: false, stopped: true, text: TEXT.stopped + far }, this.ports.clock.now());
     const { talk } = this;
     if (!talk?.connected) return;
     const goOn = this.things.working.map(({ name }) => name);
-    const where = stopped.map((thing) => TEXT.stoppedThing(thing.name, howFar(thing))).join("") || nothing;
+    const where = stopped.map(({ name, far }) => TEXT.stoppedThing(name, far)).join("") || nothing;
     const words = { full: TEXT.stopped + where + (goOn.length ? TEXT.othersGoOn(goOn) : ""), hidden: TEXT.stopped };
     // What starts or waits is old now.
     this.unsaid = this.unsaid.filter(({ until }) => until !== "newer");
@@ -1315,7 +1314,6 @@ export class TeamBuddy implements BuddyCore {
 
 const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 const isFixed = (text: string) => [HANG_UP, NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE, STOP, STOP_ALL].some((command) => command.find(text) !== null);
-const howFar = ({ steps }: Thing) => (steps ? TEXT.stoppedAfterSteps(steps) : TEXT.stoppedBeforeStart);
 
 /** The sentences that the teacher said right before `last`, without a long pause. The 夥伴 does the fixed ones itself. */
 function saidJustBefore(lines: readonly Line[], last: Line): Line[] {

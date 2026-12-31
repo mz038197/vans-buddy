@@ -38,7 +38,11 @@ export const TEXT = {
   stepWillAsk: "等著問老師",
   stepDone: "剛做完",
   /** One line for the 前台. `name`: null in 隱私模式. */
-  statusLine: (n: number, name: string | null, step: string, steps: number) => `${n}. ${name === null ? "" : `「${name}」`}${step}${steps ? `（做了 ${steps} 步）` : ""}`,
+  /** `far`: "" when there is nothing to say about it. */
+  statusLine: (n: number, name: string | null, step: string, far: string) => `${n}. ${name === null ? "" : `「${name}」`}${step}${far && `（${far}）`}`,
+  stepsDone: (steps: number) => `做了 ${steps} 步`,
+  /** A step runs now, after `steps` others. A long command is one step. */
+  halfStep: (steps: number) => `${steps ? `做了 ${steps} 步，` : ""}第 ${steps + 1} 步做到一半`,
   /** The 前台 gave a 派工, and the 夥伴 got no words. */
   notHeard: "我沒聽清楚，請再說一次。",
   /** Jev did not answer, and no 組員 is free. */

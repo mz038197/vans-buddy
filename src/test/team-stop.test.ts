@@ -20,6 +20,29 @@ test("「停」沒有派工也停：停最近交代的那一件，說出停了�
   await w.does("m1");
 });
 
+test("「停」的時候一步做到一半：老師聽到那一步也算，不是「還沒有做任何一步」", async () => {
+  const w = await inCall([...TWO, ...teacherSays(10_000, ["停"]), ...teacherSays(16_000, ["停"])]);
+  await w.to(9000);
+  await w.step("m2", "PowerShell", { command: "long" });
+  await w.does("m1");
+  await w.step("m1", "PowerShell", { command: "long" });
+  await w.to(12_000);
+  await w.to(18_000);
+  assert.deepEqual(stoppedWords(w), [
+    "停掉了：已經停下來了。「查明天的天氣」第 1 步做到一半。「幫我打開講義」還在做。",
+    "停掉了：已經停下來了。「幫我打開講義」做了 1 步，第 2 步做到一半。",
+  ]);
+});
+
+test("「停」的時候只有被擋住或在等的步驟，或組員只是在說話：不算做到一半", async () => {
+  const w = await inCall([...ONE_THING, ...teacherSays(10_000, ["停"])]);
+  await w.to(9000);
+  assert.notEqual((await w.step("m1", DELETE.tool, DELETE.input)).answer, null);
+  await w.step("m1", "mcp__vans__say", { kind: "started", text: "開始找講義" });
+  await w.to(12_000);
+  assert.deepEqual(stoppedWords(w), ["停掉了：已經停下來了。「幫我打開講義」還沒有做任何一步。"]);
+});
+
 test("有一件正在用畫面：停那一件，不是最近交代的", async () => {
   const w = await inCall([...TWO, ...teacherSays(10_000, ["停"])]);
   await w.to(9000);
