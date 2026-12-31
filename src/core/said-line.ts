@@ -1,10 +1,10 @@
-// The words of the teacher on their way to a 組員 (ADR 0014). One sentence at a time, in the order in which the teacher said them:
+// The words of the teacher on their way to a 組員 (ADR 0014). One text at a time, in the order in which the teacher said them:
 // with things in the 登記表, Jev chooses which one a sentence is about. Nothing here judges words.
 import { decide, jevAnswers, jevRequest, type Decision, type JevPort } from "./jev";
 import type { Clock } from "./ports";
 import type { Thing, Things } from "./things";
 
-/** One sentence. `startMs`: when the teacher said it, in its 通話. */
+/** One sentence, or some that the teacher said in one breath. `startMs`: when the teacher began, in its 通話. */
 export interface Sentence { readonly words: string; readonly startMs: number; readonly delegation?: string }
 
 /** What to do, with the things of the moment when Jev got the 登記表. `null`: Jev did not answer. */

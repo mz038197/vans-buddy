@@ -1,7 +1,7 @@
 // A teacher who thinks makes pauses (VC-812, ADR 0014): the parts go to Jev as one text and to a 組員 one time. The shapes are from a real 通話; the sentences are made up.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { delegation, teacherSays } from "./fake-call";
+import { delegation, frontSays, teacherSays } from "./fake-call";
 import { inCall, ONE_THING, reads, wants } from "./fake-team";
 
 type Work = Awaited<ReturnType<typeof inCall>>;
@@ -76,6 +76,33 @@ test("前台念完問題以前說的話，不和之後的回答接在一起", as
   await w.to(14_000);
   assert.equal(asked(w).at(-1), "嗯我看一下");
   assert.match(w.agent.of("m1").at(-1)!, /老師：嗯我看一下\n.*可能是回答/);
+});
+
+test("接起來很長時，最後的「先不要弄了」還是問得到", async () => {
+  const lecture = Array.from({ length: 15 }, () => "植物需要陽光啊");
+  const w = await inCall([...ONE_THING, ...teacherSays(6000, lecture), ...teacherSays(22_600, lecture), ...teacherSays(39_200, ["先不要弄了"])]);
+  w.jev.answer = (said) => ({ choice: said.endsWith("先不要弄了") ? "要停" : "不是對夥伴說的" });
+  await w.to(45_000);
+  assert.deepEqual(w.agent.cancelled, ["m1"]);
+});
+
+test("沒有派工時只等老師停 2 秒：前台一直在說話也不會更慢", async () => {
+  const w = await inCall([...ONE_THING, ...teacherSays(6000, ["先不要弄了"]), ...[7000, 8500, 10_000, 11_500].flatMap((at) => frontSays(at, "我接著看"))]);
+  w.jev.answer = () => ({ choice: "要停" });
+  await w.to(10_000);
+  assert.deepEqual(w.agent.cancelled, ["m1"]);
+});
+
+test("問題快念完時說「先不要弄了」，念完以後又說一句：停的那句照樣問 Jev", async () => {
+  const question = "要刪掉舊名單嗎？";
+  const w = await inCall([...ONE_THING, ...wants(3500, "查明天的天氣"), ...reads(8000, "刪名單", question), ...teacherSays(9200, ["先不要弄了"], { lateMs: 200 }), ...teacherSays(10_700, ["嗯我看一下"], { lateMs: 200 }), ...delegation(11_700)]);
+  w.jev.answer = (said) => ({ choice: said === "先不要弄了" ? "要停" : said === "嗯我看一下" ? 1 : "新的事" });
+  await w.to(7500);
+  w.buddy.say("m1", { kind: "question", text: question, thing: "刪名單" });
+  await w.agent.over("m1");
+  await w.to(17_000);
+  assert.deepEqual(asked(w).slice(1), ["先不要弄了", "嗯我看一下"]);
+  assert.deepEqual(w.agent.cancelled, ["m2"]);
 });
 
 test("這句話已經開了一件新的事：另一個組員再轉成新的事時，沒有第三個組員做", async () => {

@@ -82,7 +82,7 @@ interface Talk {
  * "said": never, so the next 通話 says it.
  */
 interface Unsaid { words: Output; about?: Pick<Said, "talk" | "delegation">; until: "newer" | "call" | "said" }
-/** One sentence of the teacher, on its way to a 組員. */
+/** One sentence of the teacher, or some in one breath, on their way to a 組員. */
 interface Said extends Sentence {
   readonly talk: Talk;
   /** `words` can be several sentences. The last one can come again with more words. */
@@ -325,13 +325,17 @@ export class TeamBuddy implements BuddyCore {
     // The echo can be 「不要」.
     if (maybeEcho) this.maybeSaidNo();
     const teacher = lines.filter(isTeacher).at(-1);
-    const near = teacher ? saidJustBefore(lines, teacher, talk.usedUntilMs, this.questions.readUntilMs) : [];
-    // The teacher spoke for long without a pause, so there is more than one text for Jev.
-    if (reason === "heard" && near.length + 1 < lines.length) this.hear(talk, { reason, lines: lines.slice(0, -near.length - 1) }, nowMs);
+    const { lastSaid, lastHeard } = this;
+    const breath = teacher && reason !== "rest" ? saidJustBefore(lines, teacher, talk.usedUntilMs) : [];
+    // What the teacher said before the 前台 came to the end of a question is no part of the answer.
+    const readMs = this.questions.readUntilMs;
+    const near = breath.filter((line) => readMs === null || teacher!.startMs < readMs || line.startMs >= readMs);
+    // The words before that are a text of their own for Jev. Without a 派工, also what is too much for one text.
+    const earlier = reason === "heard" ? lines.slice(0, -near.length - 1) : breath.filter((line) => !near.includes(line));
+    if (earlier.length) this.hear(talk, { reason: "heard", lines: earlier }, nowMs);
     if (!teacher) return this.noWords(talk, delegation, maybeEcho === true);
     // The 夥伴 stopped already when it saw the words.
     if (STOP.find(teacher.text) || STOP_ALL.find(teacher.text)) return this.answered(talk, delegation);
-    const { lastSaid, lastHeard } = this;
     const rest = reason === "rest" && lastSaid?.talk === talk ? lastSaid : undefined;
     const again = !rest && lastHeard?.talk === talk && lastHeard.last.startMs === teacher.startMs && teacher.text.startsWith(lastHeard.last.text) ? lastHeard : undefined;
     // Jev gets the sentences as one text: a part alone can look like a stop (VC-812). With an empty 登記表, nobody asks Jev.
@@ -1163,7 +1167,7 @@ export class TeamBuddy implements BuddyCore {
     } else if (event.type === "words") {
       if (!event.text.trim()) return;
       talk.transcript.hear(event);
-      talk.connected?.messages.heard();
+      talk.connected?.messages.heard(event.who);
       talk.dispatches.update();
       // New words can show that it was no 「不要」.
       this.toolGate.check();
@@ -1326,14 +1330,13 @@ const isFixed = (text: string) => [HANG_UP, NEW_CONVERSATION, NEXT_PAGE, PREVIOU
 
 /**
  * The sentences that the teacher said right before `last`, without a long pause. The 夥伴 does the fixed ones itself. `usedMs`: it did what the
- * sentences until then say. `readMs`: the 前台 came to the end of a question then, so what the teacher said before is no part of the answer.
+ * sentences until then say.
  */
-function saidJustBefore(lines: readonly Line[], last: Line, usedMs: number, readMs: number | null): Line[] {
-  const fromMs = readMs !== null && last.startMs >= readMs ? Math.max(usedMs, readMs) : usedMs;
+function saidJustBefore(lines: readonly Line[], last: Line, usedMs: number): Line[] {
   const near: Line[] = [];
   let { startMs } = last;
   for (const line of lines.filter((one) => isTeacher(one) && one.startMs < last.startMs).reverse()) {
-    if (near.length === JOINED_BEFORE || line.startMs < fromMs || startMs - line.endMs > SAME_BREATH_MS) break;
+    if (near.length === JOINED_BEFORE || line.startMs < usedMs || startMs - line.endMs > SAME_BREATH_MS) break;
     ({ startMs } = line);
     if (!isFixed(line.text)) near.unshift(line);
   }
