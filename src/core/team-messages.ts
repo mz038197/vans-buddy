@@ -151,6 +151,16 @@ export class TeamMessages {
     return waiting;
   }
 
+  /** How long the teacher said nothing. */
+  get quietMs(): number {
+    return this.now() - this.teacherAt;
+  }
+
+  /** What has a reason to go out goes now, but not while the 夥伴 maybe does it itself. */
+  sendNow(): void {
+    if (!this.undecided.size) this.check(true);
+  }
+
   /** The 通話 is over. What has a reason to go out goes now, because nothing comes after it. */
   close(): void {
     this.check(true);

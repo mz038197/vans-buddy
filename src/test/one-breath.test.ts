@@ -24,9 +24,9 @@ test("三段話一個派工：一段單獨看像「要停」，接成一句只�
 test("真的要停，講一半又重複：接成一句照樣停", async () => {
   const w = await inCall([...ONE_THING, ...teacherSays(7000, ["欸等一下等一下"]), ...teacherSays(9200, ["先不要 先不要弄了"]), ...delegation(11_300)]);
   w.jev.answer = () => ({ choice: "要停" });
-  await w.to(14_000);
+  await w.to(15_000);
   assert.deepEqual(w.agent.cancelled, ["m1"]);
-  assert.equal(asked(w).length, 1);
+  assert.equal(asked(w).at(-1), "欸等一下等一下 先不要 先不要弄了");
 });
 
 test("有事在做時邊想邊說，派工最後才來：只問一次，只給一個組員一次", async () => {
@@ -88,10 +88,10 @@ test("接起來很長時，最後的「先不要弄了」還是問得到", async
   assert.deepEqual(w.agent.cancelled, ["m1"]);
 });
 
-test("沒有派工時只等老師停 2 秒：前台一直在說話也不會更慢", async () => {
+test("沒有派工時只看老師停了多久：前台一直在說話也不會更慢", async () => {
   const w = await inCall([...ONE_THING, ...teacherSays(6000, ["先不要弄了"]), ...[7000, 8500, 10_000, 11_500].flatMap((at) => frontSays(at, "我接著看"))]);
   w.jev.answer = () => ({ choice: "要停" });
-  await w.to(10_000);
+  await w.to(11_000);
   assert.deepEqual(w.agent.cancelled, ["m1"]);
 });
 

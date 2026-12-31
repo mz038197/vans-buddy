@@ -1,0 +1,103 @@
+// Jev can take a part of what the teacher says for a stop: 「等一下喔」, a pause, 「好，刪掉吧」 (VC-812, ADR 0014). So a stop that Jev chose waits until the
+// teacher is quiet. The times are from a real 通話, where the 前台 gave a 派工 at each pause; the sentences are made up.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { delegation, teacherSays } from "./fake-call";
+import { inCall, ONE_THING, reads, wants } from "./fake-team";
+
+type Work = Awaited<ReturnType<typeof inCall>>;
+const asked = (w: Work) => w.jev.asked.map((one) => one.老師剛說的話);
+const TWO = [...ONE_THING, ...wants(5000, "查明天的天氣")];
+const LATE = { lateMs: 200 };
+const NEW = { choice: "新的事" };
+
+for (const early of [true, false])
+  test(`「等一下喔」停 2.2 秒「好，刪掉吧」（${early ? "一停就有派工" : "沒有派工"}）：在做的事不停，回答照樣算`, async () => {
+    const question = "要刪掉草稿嗎？";
+    const w = await inCall([...TWO, ...reads(10_000, "刪草稿", question), ...teacherSays(14_000, ["等一下喔"], LATE), ...(early ? delegation(15_000) : []), ...teacherSays(16_800, ["好，刪掉吧"], LATE), ...delegation(18_000)]);
+    w.jev.answer = (said) => (said === "等一下喔" ? { choice: "要停" } : said.includes("刪掉吧") ? { choice: 2 } : NEW);
+    await w.to(9500);
+    w.buddy.say("m2", { kind: "question", text: question, thing: "刪草稿" });
+    await w.agent.over("m2");
+    await w.to(26_000);
+    assert.deepEqual(w.agent.cancelled, []);
+    assert.equal(asked(w).at(-1), "等一下喔 好，刪掉吧");
+    assert.equal(w.agent.of("m2").length, 2);
+    assert.match(w.agent.of("m2").at(-1)!, /老師：等一下喔 好，刪掉吧\n.*可能是回答/);
+    assert.match(w.buddy.registerConsent("m2", ["delete"]), /已經登記/);
+  });
+
+test("別的說法叫停：老師 3 秒沒有新的字才停，只停一次，只問一次", async () => {
+  const w = await inCall([...TWO, ...teacherSays(10_000, ["先不要弄了"], LATE), ...delegation(11_100, "stop")]);
+  w.jev.answer = (said) => (said === "先不要弄了" ? { choice: "要停" } : NEW);
+  // The last word came at 10,950.
+  await w.to(13_800);
+  assert.deepEqual(w.agent.cancelled, []);
+  await w.to(14_100);
+  assert.deepEqual(w.agent.cancelled, ["m2"]);
+  await w.to(25_000);
+  assert.deepEqual(w.agent.cancelled, ["m2"]);
+  assert.equal(asked(w).filter((said) => said === "先不要弄了").length, 1);
+});
+
+test("叫停分兩次說：接起來還是「要停」，只停一件", async () => {
+  const w = await inCall([...TWO, ...teacherSays(10_000, ["欸等一下"], LATE), ...delegation(11_000), ...teacherSays(12_600, ["先不要弄了"], LATE), ...delegation(13_700)]);
+  w.jev.answer = (said) => (said.startsWith("欸等一下") ? { choice: "要停" } : NEW);
+  await w.to(25_000);
+  assert.equal(asked(w).at(-1), "欸等一下 先不要弄了");
+  assert.deepEqual(w.agent.cancelled, ["m2"]);
+});
+
+test("叫停以後老師一直說話：最晚從 Jev 回答起 6 秒，再問一次就停", async () => {
+  const talks = Array.from({ length: 12 }, (_, i) => teacherSays(11_500 + i * 1200, ["植物需要陽光"], LATE)).flat();
+  const w = await inCall([...TWO, ...teacherSays(10_000, ["先不要弄了"], LATE), ...delegation(11_100), ...talks]);
+  w.jev.answer = (said) => (said.startsWith("先不要弄了") ? { choice: "要停" } : NEW);
+  await w.to(19_500);
+  assert.deepEqual(w.agent.cancelled, ["m2"]);
+  assert.match(asked(w).at(-1)!, /^先不要弄了 .*植物需要陽光/);
+});
+
+test("等的時候老師說「停」：馬上停一件，等完不會再停下一件", async () => {
+  const w = await inCall([...TWO, ...teacherSays(10_000, ["先不要弄了"], LATE), ...delegation(11_100), ...teacherSays(12_300, ["停"], LATE)]);
+  w.jev.answer = (said) => (said.startsWith("先不要弄了") ? { choice: "要停" } : NEW);
+  await w.to(13_800);
+  assert.deepEqual(w.agent.cancelled, ["m2"]);
+  await w.to(25_000);
+  assert.deepEqual(w.agent.cancelled, ["m2"]);
+});
+
+test("等的時候那件事做完了：不會改停另一件", async () => {
+  const w = await inCall([...TWO, ...teacherSays(10_000, ["先不要弄了"], LATE), ...delegation(11_100)]);
+  w.jev.answer = (said) => (said === "先不要弄了" ? { choice: "要停" } : NEW);
+  await w.to(12_500);
+  w.buddy.say("m2", { kind: "done", text: "會下雨", thing: "查天氣" });
+  await w.agent.over("m2");
+  await w.to(20_000);
+  assert.deepEqual(w.agent.cancelled, []);
+});
+
+test("等的時候通話結束：沒有話會再來，馬上停", async () => {
+  const w = await inCall([...TWO, ...teacherSays(10_000, ["先不要弄了"], LATE), ...delegation(11_100), { at: 12_500, event: { type: "ended", problem: "斷線" } }]);
+  w.jev.answer = (said) => (said === "先不要弄了" ? { choice: "要停" } : NEW);
+  await w.to(12_700);
+  assert.deepEqual(w.agent.cancelled, ["m2"]);
+});
+
+test("叫停，停一下又交代新的事：停一件，新的事只做一次", async () => {
+  const w = await inCall([...ONE_THING, ...teacherSays(6000, ["先不要弄了"], LATE), ...delegation(7000), ...teacherSays(9000, ["改查天氣"], LATE), ...delegation(9900)]);
+  w.jev.answer = (said) => ({ choice: "要停", isNew: said.includes("改查天氣") ? 0.9 : 0 });
+  await w.to(18_000);
+  assert.deepEqual(w.agent.cancelled, ["m1"]);
+  assert.equal(w.agent.letters.length, 2);
+  assert.match(w.agent.letters.at(-1)!.text, /老師：先不要弄了 改查天氣/);
+});
+
+test("接起來再問時 Jev 沒有回答：照前一次的「要停」停", async () => {
+  const w = await inCall([...TWO, ...teacherSays(10_000, ["先不要弄了"], LATE), ...delegation(11_100), ...teacherSays(12_500, ["嗯"], LATE)]);
+  w.jev.answer = (said) => {
+    if (said === "先不要弄了 嗯") throw new Error("no network");
+    return said === "先不要弄了" ? { choice: "要停" } : NEW;
+  };
+  await w.to(20_000);
+  assert.deepEqual(w.agent.cancelled, ["m2"]);
+});

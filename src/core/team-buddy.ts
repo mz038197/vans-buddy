@@ -45,6 +45,13 @@ const STATUS_MS = 3000;
 const SAME_BREATH_MS = 3000;
 /** At most so many sentences before the last one are one text with it. With a 派工, the others are a lecture. An estimate. */
 const JOINED_BEFORE = 2;
+/**
+ * A stop that Jev chose waits until the teacher said nothing for this time, because a part of a sentence can look like a stop (VC-812).
+ * In a real 通話, the words after a pause of 2.2 seconds came 2.5 seconds after the ones before it.
+ */
+const STOP_QUIET_MS = 3000;
+/** But at most so long after the answer of Jev. */
+const STOP_LIMIT_MS = 6000;
 /** This many late characters are only the end of a stop: 「先不要弄」「了」. An estimate. */
 const STOP_END = 2;
 /** The teacher can answer 「是哪一件？」 in this time. An estimate. */
@@ -104,6 +111,9 @@ interface Said extends Sentence {
   readonly passedBy: Set<MemberId>;
 }
 type Thing = AnyThing<Said>;
+type StopChoice = Extract<Choice<Said>, { act: "stop" }>;
+/** `one`: the thing that would stop now, when the teacher did not say which one. `joining`: Jev gets it again, with what came after it. */
+interface HeldStop { readonly said: Said; readonly choice: StopChoice; readonly one: Thing | null; readonly untilMs: number; joining: boolean; timer: unknown }
 
 export class TeamBuddy implements BuddyCore {
   private talk: Talk | null = null;
@@ -116,6 +126,8 @@ export class TeamBuddy implements BuddyCore {
   private lastSaid: Said | null = null;
   /** The last sentence without a 派工. It can come again with more words. */
   private lastHeard: Said | null = null;
+  /** The stop that waits until the teacher is quiet. */
+  private held: HeldStop | null = null;
   /** The 前台 asked which thing this sentence is about. */
   private which: { said: Said; untilMs: number } | null = null;
   /** The teacher switched this tool off. `agreed`: the 組員 may do one step with it. */
@@ -208,7 +220,7 @@ export class TeamBuddy implements BuddyCore {
         const member = by as MemberId;
         if (this.members.hasNews(member)) return TEXT.readMessageFirst;
         // The words that wait for Jev can be 「不要」.
-        if (tool === REGISTER_CONSENT && (this.line.waits() || this.talk?.connected?.messages.waiting)) return true;
+        if (tool === REGISTER_CONSENT && (this.held || this.line.waits() || this.talk?.connected?.messages.waiting)) return true;
         return this.lastWordsWait(member) || this.talk?.connected?.messages.maybeNo === true;
       },
       screen: this.screen,
@@ -230,7 +242,11 @@ export class TeamBuddy implements BuddyCore {
     this.line = new SaidLine<Said>(clock, ports.jev, this.things, {
       known: (said) => (said.restOf?.things.length ? { act: "give", things: said.restOf.things, isNew: false } : undefined),
       onChoice: (said, choice, again) => this.chosen(said, choice, again),
-      onIdle: () => this.toolGate.check(),
+      joined: (said) => this.withHeld(said),
+      onIdle: () => {
+        this.checkHeld();
+        this.toolGate.check();
+      },
     }, ports.log);
   }
 
@@ -382,6 +398,60 @@ export class TeamBuddy implements BuddyCore {
 
   /** Jev chose. Without a 派工, only a stop and a known thing count, because the words can be a lecture. */
   private chosen(said: Said, choice: Choice<Said>, again: boolean) {
+    const held = this.held?.joining ? this.held : null;
+    if (held) this.held = null;
+    // Without an answer about all the words, the one before counts.
+    choice ??= held && held.choice;
+    if (choice?.act !== "stop" || this.isEndOfStop(said, choice) || (again && said.startMs === said.talk.lastStop.startMs)) return this.carryOut(said, choice, again);
+    this.held = { said, choice, one: held ? held.one : (this.things.toStop() ?? null), untilMs: held?.untilMs ?? this.ports.clock.now() + STOP_LIMIT_MS, joining: false, timer: null };
+    this.checkHeld();
+  }
+
+  /** The words that Jev gets: when a stop waits, what the teacher said after it is one text with it. */
+  private withHeld(said: Said): Said {
+    const { held } = this;
+    if (held?.said.talk !== said.talk) return said;
+    this.ports.clock.clearTimeout(held.timer);
+    held.joining = true;
+    const { words, startMs, before, also, delegation } = held.said;
+    // It is the same sentence again, or its late rest.
+    if (said.startMs <= startMs) return said;
+    if (said.delegation !== undefined) this.nothingFor(held.said);
+    const all: Said = { ...said, words: `${words} ${said.words}`, startMs, before, also, delegation: said.delegation ?? delegation };
+    if (this.lastSaid === said) this.lastSaid = all;
+    if (this.lastHeard === said) this.lastHeard = all;
+    return all;
+  }
+
+  /** Do the stop that waits, when nothing can come after it any more. */
+  private checkHeld() {
+    const { held } = this;
+    if (!held || held.joining) return;
+    const { said, choice, one } = held;
+    const { clock } = this.ports;
+    clock.clearTimeout(held.timer);
+    const messages = this.talk === said.talk ? said.talk.connected?.messages : undefined;
+    const wait = messages ? Math.min(held.untilMs - clock.now(), STOP_QUIET_MS - messages.quietMs) : 0;
+    if (wait > 0) return void (held.timer = clock.setTimeout(() => this.checkHeld(), wait));
+    if (messages?.waiting) messages.sendNow();
+    // Those words come to withHeld(), and Jev gets all of them.
+    if (this.held !== held || held.joining || this.line.waits(({ talk }) => talk === said.talk)) return;
+    this.held = null;
+    // The thing is over by itself: the next one must not stop in its place.
+    const gone = !choice.all && !choice.things.length && one !== null && !this.things.live.includes(one);
+    this.carryOut(said, gone ? (choice.isNew ? { act: "give", things: [], isNew: true } : { act: "not" }) : choice, false);
+    this.toolGate.check();
+  }
+
+  /** Another stop came, or a new 對話. */
+  private dropHeld() {
+    const { held } = this;
+    this.held = null;
+    this.ports.clock.clearTimeout(held?.timer);
+    if (held) this.nothingFor(held.said);
+  }
+
+  private carryOut(said: Said, choice: Choice<Said>, again: boolean) {
     const dispatched = said.delegation !== undefined;
     if (choice === null) {
       if (dispatched) this.withoutJev(said);
@@ -407,7 +477,7 @@ export class TeamBuddy implements BuddyCore {
   }
 
   /** The same sentence can come again with more words, after its thing is gone from the 登記表. Then it must not stop the next one. */
-  private stopChosen({ talk, words, startMs, endMs }: Said, { things, all }: Extract<Choice<Said>, { act: "stop" }>) {
+  private stopChosen({ talk, words, startMs, endMs }: Said, { things, all }: StopChoice) {
     const last = talk.lastStop;
     talk.lastStop = { untilMs: Math.max(last.untilMs, endMs), all, words, startMs };
     if (!all && things.length) this.stopThings(things);
@@ -1038,6 +1108,7 @@ export class TeamBuddy implements BuddyCore {
     }
     this.members.clear();
     this.line.drop(() => true);
+    this.dropHeld();
     this.things.clear();
     this.waitingWords.clear();
     this.grants.clear();
@@ -1220,6 +1291,7 @@ export class TeamBuddy implements BuddyCore {
   private stop(all: boolean, saidMs?: number) {
     const { talk } = this;
     this.which = null;
+    this.dropHeld();
     // The teacher wanted something, and no 組員 has it yet.
     let some = false;
     if (saidMs !== undefined && talk) {
@@ -1292,6 +1364,7 @@ export class TeamBuddy implements BuddyCore {
     for (const sentence of talk.transcript.between(-Infinity, Infinity)) if (sentence.says(HANG_UP)) talk.connected?.messages.hangUp(sentence);
     // The last words can be the answer to a question of this 通話.
     talk.connected?.messages.close();
+    this.checkHeld();
     this.toolGate.check();
     this.questions.disconnected();
     if (talk.connected) {

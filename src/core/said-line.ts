@@ -17,6 +17,8 @@ export type Choice<S> =
 
 /** `again`: the same sentence came before without its 派工, and what a sentence without one may do is done. */
 export interface SaidLineEvents<S> {
+  /** The sentence that Jev gets for this one: maybe with words before it that still wait. */
+  joined(sentence: S): S;
   /** The choice for this sentence without Jev, or undefined. */
   known(sentence: S): Choice<S> | undefined;
   onChoice(sentence: S, choice: Choice<S>, again: boolean): void;
@@ -54,12 +56,12 @@ export class SaidLine<S extends Sentence> {
   private async run() {
     this.running = true;
     for (let one = this.line[0]; one; one = this.line[0]) {
-      const { sentence } = one;
       // It can still get its 派工.
-      if (sentence.delegation === undefined && !this.things.live.length) {
+      if (one.sentence.delegation === undefined && !this.things.live.length) {
         this.line.shift();
         continue;
       }
+      const sentence = this.events.joined(one.sentence);
       const before = this.answers.find(({ words, startMs }) => words === sentence.words && startMs === sentence.startMs);
       const choice = this.events.known(sentence) ?? (before ? before.choice : await this.choose(sentence.words));
       if (!before) this.answers = [...this.answers.slice(1 - ANSWERS_KEPT), { words: sentence.words, startMs: sentence.startMs, choice }];
