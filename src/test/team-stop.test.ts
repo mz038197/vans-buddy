@@ -97,7 +97,7 @@ test("Jev 選「要停」：沒有說是哪一件時照同一套停一件；說�
   for (const [answer, cancelled] of [[{ choice: "要停" }, ["m2"]], [{ choice: "要停", mentioned: [1] }, ["m1"]], [{ choice: "要停", all: 0.9 }, ["m1", "m2"]]] as const) {
     const w = await inCall([...TWO, ...teacherSays(10_000, ["先不要弄了"])]);
     w.jev.answer = (said) => (said === "先不要弄了" ? { ...answer, mentioned: [...("mentioned" in answer ? answer.mentioned : [])] } : { choice: "新的事" });
-    await w.to(13_000);
+    await w.to(15_000);
     assert.deepEqual([...w.agent.cancelled].sort(), cancelled);
   }
 });
@@ -193,18 +193,18 @@ test("老師回答以後，那個組員又在做了：「停」停正在用畫�
 });
 
 test("別種說法的停晚到一個字：不會再停下一件", async () => {
-  const w = await inCall([...TWO, ...teacherSays(10_000, ["先不要弄", "了"], { blanks: false }).map((one, i) => (i ? { ...one, at: one.at + 1500 } : one))]);
+  const w = await inCall([...TWO, ...teacherSays(10_000, ["先不要弄", "了"], { blanks: false }).map((one, i) => (i ? { ...one, at: one.at + 3500 } : one))]);
   w.jev.answer = (said) => ({ choice: said.startsWith("先不要弄") ? "要停" : "新的事" });
-  await w.to(16_000);
+  await w.to(18_000);
   assert.ok(w.jev.asked.some((one) => one.老師剛說的話 === "先不要弄了"));
   assert.deepEqual(w.agent.cancelled, ["m2"]);
 });
 
 test("停的後面晚到一個字，Jev 說是另一件：另一件照樣做，也不會收到那句話", async () => {
   for (const late of [{ choice: 1 }, { choice: "要停", mentioned: [1] }]) {
-    const w = await inCall([...TWO, ...teacherSays(10_000, ["先不要弄", "了"], { blanks: false }).map((one, i) => (i ? { ...one, at: one.at + 1500 } : one))]);
+    const w = await inCall([...TWO, ...teacherSays(10_000, ["先不要弄", "了"], { blanks: false }).map((one, i) => (i ? { ...one, at: one.at + 3500 } : one))]);
     w.jev.answer = (said) => (said === "先不要弄" ? { choice: "要停" } : said === "先不要弄了" ? late : { choice: "新的事" });
-    await w.to(16_000);
+    await w.to(18_000);
     assert.deepEqual(w.agent.cancelled, ["m2"]);
     assert.equal(w.agent.of("m1").length, 1);
   }

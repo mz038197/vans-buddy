@@ -205,14 +205,12 @@ test("「把植物的那個網頁關掉」：Jev 有點覺得也是新的事時�
   assert.deepEqual(w.agent.letters.map(({ member }) => member), ["m1", "m1"]);
 });
 
-test("兩句連著交代、只有一個派工：兩件都做；中間的講課不做", async () => {
-  const w = await inCall([...ONE_THING, ...teacherSays(6000, ["放音樂"]), ...teacherSays(7600, ["植物需要陽光"]), ...teacherSays(9600, ["查明天的天氣"]), ...delegation(11_000, "b")]);
-  w.jev.answer = (said) => ({ choice: said === "植物需要陽光" ? "不是對夥伴說的" : "新的事" });
+test("兩句連著交代、只有一個派工：接成一句，同一個組員兩件都收到", async () => {
+  const w = await inCall([...ONE_THING, ...teacherSays(6000, ["放音樂"]), ...teacherSays(7400, ["植物需要陽光"]), ...teacherSays(9600, ["查明天的天氣"]), ...delegation(11_000, "b")]);
   await w.to(14_000);
-  assert.deepEqual(w.jev.asked.map((one) => one.老師剛說的話).sort(), ["放音樂", "植物需要陽光", "查明天的天氣"].sort());
-  assert.match(w.agent.of("m2").join(), /老師：放音樂/);
-  assert.match(w.agent.of("m3").join(), /老師：查明天的天氣/);
-  assert.equal(w.agent.letters.length, 3);
+  assert.deepEqual(w.jev.asked.map((one) => one.老師剛說的話), ["放音樂 植物需要陽光 查明天的天氣"]);
+  assert.match(w.agent.of("m2").join(), /老師：放音樂 植物需要陽光 查明天的天氣/);
+  assert.equal(w.agent.letters.length, 2);
 });
 
 test("登記表是空的，兩句連著交代：同一個組員兩句都收到，知道前一句沒有別人做；更早的講課只是背景", async () => {
@@ -223,9 +221,9 @@ test("登記表是空的，兩句連著交代：同一個組員兩句都收到�
 });
 
 test("同一句話晚到幾個字：同一個組員只收到多出來的字", async () => {
-  const w = await inCall([...ONE_THING, ...teacherSays(6000, ["字改大", "一點"], { blanks: false }).map((one, i) => (i ? { ...one, at: one.at + 1500 } : one))]);
+  const w = await inCall([...ONE_THING, ...teacherSays(6000, ["字改大", "一點"], { blanks: false }).map((one, i) => (i ? { ...one, at: one.at + 3500 } : one))]);
   w.jev.answer = () => ({ choice: 1 });
-  await w.to(12_000);
+  await w.to(14_000);
   const got = w.agent.of("m1").slice(1).map((text) => /老師：(.*)/.exec(text)![1]);
   assert.deepEqual(got, ["字改大", "一點"]);
 });
@@ -248,11 +246,10 @@ test("通話中打開隱私模式：前台馬上收到沒有名稱的登記表",
   assert.doesNotMatch(w.calls.started[0]!.told.at(-1)!, /講義/);
 });
 
-test("講了很久才交代一件事：只有緊接在前面的兩句也問 Jev，其他的講課不送", async () => {
+test("講了很久才交代一件事：只有緊接在前面的兩句接進來問 Jev，其他的講課不送", async () => {
   const lecture = Array.from({ length: 12 }, (_, i) => teacherSays(8000 + i * 3000, [`植物需要陽光${"一二三四五六七八九十上下"[i]}`])).flat();
   const w = await inCall([...ONE_THING, ...lecture, ...wants(44_000, "查明天的天氣")], (_text, member, buddy) => says(buddy, member, "done", "好了", "講義"));
-  w.jev.answer = (said) => ({ choice: said.startsWith("植物") ? "不是對夥伴說的" : "新的事" });
   await w.to(50_000);
-  assert.deepEqual(w.jev.asked.map((one) => one.老師剛說的話), ["植物需要陽光上", "植物需要陽光下", "查明天的天氣"]);
+  assert.deepEqual(w.jev.asked.map((one) => one.老師剛說的話), ["植物需要陽光上 植物需要陽光下 查明天的天氣"]);
   assert.equal(w.agent.letters.length, 2);
 });

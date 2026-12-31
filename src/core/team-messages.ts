@@ -4,11 +4,11 @@ import { HANG_UP, NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE, STOP, STOP_ALL } f
 import type { Clock } from "./ports";
 import { NEW_SENTENCE_MS, type Line, type TeacherSentence, type Transcript } from "./transcript";
 
-/** `dispatch`: the 前台 gave a 派工. `heard`: one sentence without a 派工. Its 派工 can still come. `rest`: the late rest of a sentence that went out with its 派工. */
+/** `dispatch`: the 前台 gave a 派工. `heard`: sentences without a 派工. Its 派工 can still come. `rest`: the late rest of a sentence that went out with its 派工. */
 export type MessageReason = "dispatch" | "heard" | "rest";
 export interface TeamMessage {
   reason: MessageReason;
-  /** The words that no message had yet, oldest first. With "heard" only that sentence, and the next message has it again. */
+  /** The words that no message had yet, oldest first. With "heard" only those that Jev did not get yet, and the next message has them again. */
   lines: Line[];
   /** The 派工. Only with "dispatch". */
   delegation?: string;
@@ -24,6 +24,8 @@ const WINDOW_MS = 120_000;
 const SETTLE_MS = 600;
 /** But a 派工 waits at most this long. */
 const LIMIT_MS = 2000;
+/** Without a 派工: send when no new words came for this time, because a teacher who thinks makes pauses (VC-812). An estimate. */
+const PAUSE_MS = 2000;
 /** A 派工 comes at most this long after the last word that it is for (VC-329). */
 const SOON_MS = 1400;
 
@@ -166,11 +168,9 @@ export class TeamMessages {
     const wait = next.at - this.now();
     if (wait > 0 && !atOnce) return void (this.timer = this.clock.setTimeout(() => this.check(), wait));
     if (next.reason === "heard") {
-      for (const line of this.unheard(lines)) {
-        this.heardAt.set(line.startMs, line.text);
-        this.events.onMessage({ reason: "heard", lines: [line] });
-      }
-      return;
+      const heard = this.unheard(lines);
+      for (const line of heard) this.heardAt.set(line.startMs, line.text);
+      return this.events.onMessage({ reason: "heard", lines: heard });
     }
     const dispatch = this.dispatches.pop();
     this.replaceAll(this.dispatches);
@@ -243,7 +243,7 @@ export class TeamMessages {
     }
     if (!first) return null;
     if (first.startMs - this.sentEndMs < NEW_SENTENCE_MS) return { reason: "rest", at: this.wordsAt + SETTLE_MS };
-    return this.unheard(lines).length ? { reason: "heard", at: this.wordsAt + SETTLE_MS } : null;
+    return this.unheard(lines).length ? { reason: "heard", at: this.wordsAt + PAUSE_MS } : null;
   }
 }
 

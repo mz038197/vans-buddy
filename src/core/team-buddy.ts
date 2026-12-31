@@ -43,8 +43,8 @@ const QUIET_TOOLS = new Set(["ToolSearch", "mcp__vans__say", REGISTER_CONSENT, "
 const STATUS_MS = 3000;
 /** Two orders one after the other have a shorter pause than this. An estimate. */
 const SAME_BREATH_MS = 3000;
-/** The 派工 can be for at most so many sentences before the last one. The others are a lecture. An estimate. */
-const ORDERS_BEFORE = 2;
+/** At most so many sentences before the last one are one text with it. With a 派工, the others are a lecture. An estimate. */
+const JOINED_BEFORE = 2;
 /** This many late characters are only the end of a stop: 「先不要弄」「了」. An estimate. */
 const STOP_END = 2;
 /** The teacher can answer 「是哪一件？」 in this time. An estimate. */
@@ -73,6 +73,8 @@ interface Talk {
   readonly video: CallVideo;
   /** The last 「停」 or 「全部停」. */
   lastStop: { untilMs: number; all: boolean; words: string; startMs: number };
+  /** The 夥伴 did what the sentences until this time say. */
+  usedUntilMs: number;
 }
 /**
  * A text for the 前台 that waits for the end of a 聽寫. `until`: when nobody needs it any more.
@@ -83,6 +85,8 @@ interface Unsaid { words: Output; about?: Pick<Said, "talk" | "delegation">; unt
 /** One sentence of the teacher, on its way to a 組員. */
 interface Said extends Sentence {
   readonly talk: Talk;
+  /** `words` can be several sentences. The last one can come again with more words. */
+  readonly last: { startMs: number; text: string };
   readonly endMs: number;
   /** What was said before it and nobody got yet. It can be a lecture. */
   readonly before: readonly Line[];
@@ -308,7 +312,7 @@ export class TeamBuddy implements BuddyCore {
       onChange: () => this.look.render(),
       onProblem: (problem) => this.look.show(fixed(problem), true),
     });
-    const talk: Talk = { call, language, transcript, dispatches, video, guard: null, connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false, words: "", startMs: -Infinity } };
+    const talk: Talk = { call, language, transcript, dispatches, video, guard: null, connected: null, frontSpeaks: false, saidAt: opening === undefined ? [] : [0], lastStop: { untilMs: -Infinity, all: false, words: "", startMs: -Infinity }, usedUntilMs: -Infinity };
     this.talk = talk;
     if (!this.hearing) call.setHearing(false);
     this.look.callStarts();
@@ -321,25 +325,29 @@ export class TeamBuddy implements BuddyCore {
     // The echo can be 「不要」.
     if (maybeEcho) this.maybeSaidNo();
     const teacher = lines.filter(isTeacher).at(-1);
+    const near = teacher ? saidJustBefore(lines, teacher, talk.usedUntilMs, this.questions.readUntilMs) : [];
+    // The teacher spoke for long without a pause, so there is more than one text for Jev.
+    if (reason === "heard" && near.length + 1 < lines.length) this.hear(talk, { reason, lines: lines.slice(0, -near.length - 1) }, nowMs);
     if (!teacher) return this.noWords(talk, delegation, maybeEcho === true);
     // The 夥伴 stopped already when it saw the words.
     if (STOP.find(teacher.text) || STOP_ALL.find(teacher.text)) return this.answered(talk, delegation);
     const { lastSaid, lastHeard } = this;
     const rest = reason === "rest" && lastSaid?.talk === talk ? lastSaid : undefined;
-    const grows = lastHeard?.talk === talk && lastHeard.startMs === teacher.startMs && lastHeard.words !== teacher.text && teacher.text.startsWith(lastHeard.words);
-    const restOf = rest ?? (grows ? lastHeard : undefined);
-    const also = reason === "dispatch" ? saidJustBefore(lines, teacher) : [];
-    // One 派工 can be for more than one order, so Jev gets each sentence. With an empty 登記表, one 組員 gets them all.
-    const each = this.things.all.length > 0;
-    if (each) for (const line of also) this.line.add({ talk, words: line.text, startMs: line.startMs, endMs: line.endMs, ordered: true, before: [], also: [], video: talk.video.source, things: [], spoke: false, passedBy: new Set() });
+    const again = !rest && lastHeard?.talk === talk && lastHeard.last.startMs === teacher.startMs && teacher.text.startsWith(lastHeard.last.text) ? lastHeard : undefined;
+    // Jev gets the sentences as one text: a part alone can look like a stop (VC-812). With an empty 登記表, nobody asks Jev.
+    const text = this.things.all.length > 0 ? [...near, teacher] : [teacher];
+    const words = rest ? rest.words + teacher.text : again ? again.words + teacher.text.slice(again.last.text.length) : text.map((line) => line.text).join(" ");
+    const startMs = (rest ?? again ?? text[0]!).startMs;
+    const restOf = rest ?? (again && again.words !== words ? again : undefined);
     const said: Said = {
       talk,
-      words: rest ? rest.words + teacher.text : teacher.text,
-      startMs: restOf?.startMs ?? teacher.startMs,
+      words,
+      last: { startMs: teacher.startMs, text: teacher.text },
+      startMs,
       endMs: teacher.endMs,
       delegation: delegation ?? restOf?.delegation,
-      before: restOf?.before ?? lines.filter((line) => line.startMs < teacher.startMs),
-      also: restOf?.also ?? (each ? [] : also),
+      before: restOf?.before ?? lines.filter((line) => line.startMs < (isTeacher(line) ? startMs : teacher.startMs)),
+      also: restOf?.also ?? (this.things.all.length ? [] : near),
       video: talk.video.source,
       restOf,
       things: [],
@@ -384,9 +392,10 @@ export class TeamBuddy implements BuddyCore {
         if (choice.act === "give") for (const thing of choice.things) this.give(said, thing);
         else this.stopChosen(said, choice);
       }
-      if (choice.isNew && (dispatched || said.ordered)) this.begin(said);
+      if (choice.isNew && dispatched) this.begin(said);
       this.which = null;
     }
+    if (said.things.length || choice?.act === "stop") said.talk.usedUntilMs = Math.max(said.talk.usedUntilMs, said.endMs);
     if (dispatched && !said.things.length) this.nothingFor(said);
     this.changed();
   }
@@ -432,7 +441,7 @@ export class TeamBuddy implements BuddyCore {
   private begin(said: Said, hint: string = TEXT.newThing) {
     const words = this.fullWords(said);
     const record = this.records.begin(words, this.ports.clock.now());
-    const thing: Thing = { name: words, words, member: null, source: said, record, step: TEXT.stepStarts, steps: 0, spoke: false, started: false, asks: false, asked: false, done: false };
+    const thing: Thing = { name: words, words, member: null, source: said, first: said, record, step: TEXT.stepStarts, steps: 0, spoke: false, started: false, asks: false, asked: false, done: false };
     said.things.push(thing);
     const member = this.freeMember();
     if (member !== null) return this.assign(thing, member, [said], hint);
@@ -798,7 +807,7 @@ export class TeamBuddy implements BuddyCore {
     if (target) {
       said.things.push(target);
       this.deliver(said, target, to as MemberId, this.hintFor(said, target, to as MemberId), member);
-    } else this.begin(said);
+    } else if (!this.things.all.some((one) => one !== thing && one.first.talk === said.talk && one.first.startMs === said.startMs)) this.begin(said); // Else another 組員 has the new thing of these words already.
     this.changed();
     return TEXT.passedOn;
   }
@@ -1315,12 +1324,16 @@ export class TeamBuddy implements BuddyCore {
 const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 const isFixed = (text: string) => [HANG_UP, NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE, STOP, STOP_ALL].some((command) => command.find(text) !== null);
 
-/** The sentences that the teacher said right before `last`, without a long pause. The 夥伴 does the fixed ones itself. */
-function saidJustBefore(lines: readonly Line[], last: Line): Line[] {
+/**
+ * The sentences that the teacher said right before `last`, without a long pause. The 夥伴 does the fixed ones itself. `usedMs`: it did what the
+ * sentences until then say. `readMs`: the 前台 came to the end of a question then, so what the teacher said before is no part of the answer.
+ */
+function saidJustBefore(lines: readonly Line[], last: Line, usedMs: number, readMs: number | null): Line[] {
+  const fromMs = readMs !== null && last.startMs >= readMs ? Math.max(usedMs, readMs) : usedMs;
   const near: Line[] = [];
   let { startMs } = last;
   for (const line of lines.filter((one) => isTeacher(one) && one.startMs < last.startMs).reverse()) {
-    if (near.length === ORDERS_BEFORE || startMs - line.endMs > SAME_BREATH_MS) break;
+    if (near.length === JOINED_BEFORE || line.startMs < fromMs || startMs - line.endMs > SAME_BREATH_MS) break;
     ({ startMs } = line);
     if (!isFixed(line.text)) near.unshift(line);
   }

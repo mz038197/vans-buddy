@@ -5,8 +5,7 @@ import type { Clock } from "./ports";
 import type { Thing, Things } from "./things";
 
 /** One sentence. `startMs`: when the teacher said it, in its 通話. */
-/** `ordered`: it came with a later sentence that has the 派工. So the 派工 can be for this one too. */
-export interface Sentence { readonly words: string; readonly startMs: number; readonly delegation?: string; readonly ordered?: boolean }
+export interface Sentence { readonly words: string; readonly startMs: number; readonly delegation?: string }
 
 /** What to do, with the things of the moment when Jev got the 登記表. `null`: Jev did not answer. */
 export type Choice<S> =
@@ -57,7 +56,7 @@ export class SaidLine<S extends Sentence> {
     for (let one = this.line[0]; one; one = this.line[0]) {
       const { sentence } = one;
       // It can still get its 派工.
-      if (sentence.delegation === undefined && !(sentence.ordered ? this.things.all : this.things.live).length) {
+      if (sentence.delegation === undefined && !this.things.live.length) {
         this.line.shift();
         continue;
       }

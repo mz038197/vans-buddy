@@ -190,14 +190,14 @@ export class TeamQuestions<Talk> {
     return readMs === null || (call !== null && readMs > call.now.now());
   }
 
-  /** When the 前台 had read it aloud in this 通話, or null. After askAgain(), other words count too when there are enough of them (ADR 0008). */
-  private readMs({ text, named, askedMs, againMs }: Question<Talk>): number | null {
+  /** When the 前台 had read it aloud in this 通話, or null. The 前台 often leaves out the name of its thing, so only the question counts (VC-812). After askAgain(), other words count too when there are enough of them (ADR 0008). */
+  private readMs({ text, askedMs, againMs }: Question<Talk>): number | null {
     const { call } = this;
     if (!call) return null;
     const find = (fromMs: number, isRead: typeof isReading) => {
       const front = call.now.transcript.front(fromMs);
       // A pause can cut the question into two sentences.
-      return front.find((f, i) => isRead(text, named, (front[i - 1]?.text ?? "") + f.text))?.endMs ?? null;
+      return front.find((f, i) => isRead(text, (front[i - 1]?.text ?? "") + f.text))?.endMs ?? null;
     };
     return find(askedMs, isReading) ?? (againMs === null ? null : find(againMs, isLongEnough));
   }
@@ -206,10 +206,15 @@ export class TeamQuestions<Talk> {
   private lastWordMs(one: Question<Talk>): number | null {
     if (!this.call || one.talk !== this.call.talk) return null;
     const said = this.call.now.transcript.frontWords(one.askedMs, Infinity);
-    const end = readingEnd(one.text, one.named, said.map(({ word }) => word));
+    const end = readingEnd(one.text, one.text, said.map(({ word }) => word));
     if (end === null) return this.readMs(one);
     const last = wordsOf(one.text).at(-1);
     return (said.slice(end, end + LAST_WORDS).filter(({ word }) => word === last).at(-1) ?? said[end]!).at;
+  }
+
+  /** When the 前台 said the last word of the open question in this 通話, or null. */
+  get readUntilMs(): number | null {
+    return this.open && this.lastWordMs(this.open);
   }
 
   private isAnswered(one: Question<Talk>): boolean {
