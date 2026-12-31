@@ -96,6 +96,7 @@ export class TeamMessages {
     this.leftOut.push(sentence);
     this.dispatches = this.dispatches.filter((one) => one.id !== id);
     this.wordsAt = Math.min(this.wordsAt, sentence.startMs);
+    this.teacherAt = Math.min(this.teacherAt, sentence.startMs);
     // A decided 派工 without new words was for a sentence that went out before. An undecided one can still get its words.
     if (!this.unsent().some(isTeacher)) {
       const gone = this.dispatches.filter((one) => !this.undecided.has(one.id));

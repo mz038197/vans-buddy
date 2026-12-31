@@ -66,17 +66,19 @@ test("沒有派工又一直說，沒有停 2 秒：每三句接成一句，後�
   assert.deepEqual(w.agent.cancelled, ["m1"]);
 });
 
-test("前台念完問題以前說的話，不和之後的回答接在一起", async () => {
-  const question = "要刪掉舊名單嗎？";
-  const w = await inCall([...ONE_THING, ...reads(6000, "刪名單", question), ...teacherSays(7500, ["刪掉"]), ...wants(9600, "嗯我看一下")]);
-  w.jev.answer = () => ({ choice: 1 });
-  await w.to(5000);
-  w.buddy.say("m1", { kind: "question", text: question, thing: "刪名單" });
-  await w.agent.over("m1");
-  await w.to(14_000);
-  assert.equal(asked(w).at(-1), "嗯我看一下");
-  assert.match(w.agent.of("m1").at(-1)!, /老師：嗯我看一下\n.*可能是回答/);
-});
+for (const [early, late] of [["等一下喔", "可以刪"], ["可以啊", "嗯我看一下"]] as const)
+  test(`問題快念完時說「${early}」，念完以後說「${late}」：接成一句給組員自己判斷，不會誤停`, async () => {
+    const question = "要刪掉舊名單嗎？";
+    const w = await inCall([...ONE_THING, ...reads(8000, "刪名單", question), ...teacherSays(9200, [early], { lateMs: 200 }), ...teacherSays(10_700, [late], { lateMs: 200 }), ...delegation(11_700)]);
+    w.jev.answer = (said) => ({ choice: said === "等一下喔" ? "要停" : 1 });
+    await w.to(7500);
+    w.buddy.say("m1", { kind: "question", text: question, thing: "刪名單" });
+    await w.agent.over("m1");
+    await w.to(17_000);
+    assert.deepEqual(asked(w), [`${early} ${late}`]);
+    assert.deepEqual(w.agent.cancelled, []);
+    assert.match(w.agent.of("m1").at(-1)!, new RegExp(`老師：${early} ${late}\n.*可能是回答.*前半可能是念完以前說的`));
+  });
 
 test("接起來很長時，最後的「先不要弄了」還是問得到", async () => {
   const lecture = Array.from({ length: 15 }, () => "植物需要陽光啊");
@@ -93,16 +95,11 @@ test("沒有派工時只等老師停 2 秒：前台一直在說話也不會更�
   assert.deepEqual(w.agent.cancelled, ["m1"]);
 });
 
-test("問題快念完時說「先不要弄了」，念完以後又說一句：停的那句照樣問 Jev", async () => {
-  const question = "要刪掉舊名單嗎？";
-  const w = await inCall([...ONE_THING, ...wants(3500, "查明天的天氣"), ...reads(8000, "刪名單", question), ...teacherSays(9200, ["先不要弄了"], { lateMs: 200 }), ...teacherSays(10_700, ["嗯我看一下"], { lateMs: 200 }), ...delegation(11_700)]);
-  w.jev.answer = (said) => ({ choice: said === "先不要弄了" ? "要停" : said === "嗯我看一下" ? 1 : "新的事" });
-  await w.to(7500);
-  w.buddy.say("m1", { kind: "question", text: question, thing: "刪名單" });
-  await w.agent.over("m1");
-  await w.to(17_000);
-  assert.deepEqual(asked(w).slice(1), ["先不要弄了", "嗯我看一下"]);
-  assert.deepEqual(w.agent.cancelled, ["m2"]);
+test("說完「先不要弄了」馬上說「下一頁」：前一句不會因為「下一頁」多等", async () => {
+  const w = await inCall([...ONE_THING, ...teacherSays(6000, ["先不要弄了"], { lateMs: 200 }), ...teacherSays(7600, ["下一頁"], { lateMs: 200 }), ...delegation(8400)]);
+  w.jev.answer = () => ({ choice: "要停" });
+  await w.to(9900);
+  assert.deepEqual(w.agent.cancelled, ["m1"]);
 });
 
 test("這句話已經開了一件新的事：另一個組員再轉成新的事時，沒有第三個組員做", async () => {

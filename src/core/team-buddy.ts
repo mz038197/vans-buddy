@@ -326,13 +326,9 @@ export class TeamBuddy implements BuddyCore {
     if (maybeEcho) this.maybeSaidNo();
     const teacher = lines.filter(isTeacher).at(-1);
     const { lastSaid, lastHeard } = this;
-    const breath = teacher && reason !== "rest" ? saidJustBefore(lines, teacher, talk.usedUntilMs) : [];
-    // What the teacher said before the 前台 came to the end of a question is no part of the answer.
-    const readMs = this.questions.readUntilMs;
-    const near = breath.filter((line) => readMs === null || teacher!.startMs < readMs || line.startMs >= readMs);
-    // The words before that are a text of their own for Jev. Without a 派工, also what is too much for one text.
-    const earlier = reason === "heard" ? lines.slice(0, -near.length - 1) : breath.filter((line) => !near.includes(line));
-    if (earlier.length) this.hear(talk, { reason: "heard", lines: earlier }, nowMs);
+    const near = teacher ? saidJustBefore(lines, teacher, talk.usedUntilMs) : [];
+    // Without a 派工, what is too much for one text goes to Jev before it.
+    if (reason === "heard" && near.length + 1 < lines.length) this.hear(talk, { reason, lines: lines.slice(0, -near.length - 1) }, nowMs);
     if (!teacher) return this.noWords(talk, delegation, maybeEcho === true);
     // The 夥伴 stopped already when it saw the words.
     if (STOP.find(teacher.text) || STOP_ALL.find(teacher.text)) return this.answered(talk, delegation);
@@ -346,7 +342,7 @@ export class TeamBuddy implements BuddyCore {
     const said: Said = {
       talk,
       words,
-      last: { startMs: teacher.startMs, text: teacher.text },
+      last: rest?.last ?? { startMs: teacher.startMs, text: teacher.text },
       startMs,
       endMs: teacher.endMs,
       delegation: delegation ?? restOf?.delegation,
@@ -489,7 +485,7 @@ export class TeamBuddy implements BuddyCore {
 
   /** What the 組員 must know about these words. From now on, they can be the answer to its question. */
   private hintFor(said: Said, thing: Thing, member: MemberId): string {
-    if (this.questions.told(member, said.talk, said.startMs)) {
+    if (this.questions.told(member, said.talk, said.last.startMs)) {
       this.screen.answeredFor(member);
       return TEXT.maybeAnswer;
     }

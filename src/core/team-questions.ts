@@ -2,7 +2,7 @@
 // The 組員 that asks reads the answer itself: nothing here judges words. It only knows if there can be an answer.
 import { type ConnectedCall, FIRST_WORDS_MS } from "./call-reports";
 import type { Clock } from "./ports";
-import { hasWordsOf, isLongEnough, isReading, readingEnd } from "./read-aloud";
+import { closeTo, hasWordsOf, isLongEnough, isReading, readingEnd } from "./read-aloud";
 import type { MemberId } from "./things";
 import { wordsOf } from "./transcript";
 
@@ -206,15 +206,10 @@ export class TeamQuestions<Talk> {
   private lastWordMs(one: Question<Talk>): number | null {
     if (!this.call || one.talk !== this.call.talk) return null;
     const said = this.call.now.transcript.frontWords(one.askedMs, Infinity);
-    const end = readingEnd(one.text, one.text, said.map(({ word }) => word));
+    const end = readingEnd(one.text, one.text, said.map(({ word }) => word), closeTo(wordsOf(one.text).length));
     if (end === null) return this.readMs(one);
     const last = wordsOf(one.text).at(-1);
     return (said.slice(end, end + LAST_WORDS).filter(({ word }) => word === last).at(-1) ?? said[end]!).at;
-  }
-
-  /** When the 前台 said the last word of the open question in this 通話, or null. */
-  get readUntilMs(): number | null {
-    return this.open && this.lastWordMs(this.open);
   }
 
   private isAnswered(one: Question<Talk>): boolean {

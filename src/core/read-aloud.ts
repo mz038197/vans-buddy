@@ -9,19 +9,29 @@ const LAST_WORDS = 3;
 /** So many words of a text one after the other are no chance. 「三角形」 can also be in other words of the 前台. */
 const WORDS_IN_A_ROW = 4;
 
-/** Is `said` the text? */
-export const isReading = (text: string, said: string): boolean => shareIn(text, said) >= TEXT_SHARE;
+/** So much of what the 前台 said, for a text of `n` words. In more words, those of a short question are also in another one: 「要先存檔再關掉嗎」 is not 「要關掉嗎」. */
+export const closeTo = (n: number): number => Math.ceil(n * 1.5) + stepOf(n);
+/** From one look to the next one. */
+const stepOf = (n: number): number => Math.max(1, n >> 2);
+
+/** Is the text in `said`, with only a few other words in it? */
+export function isReading(text: string, said: string): boolean {
+  const words = wordsOf(text);
+  const all = wordsOf(said);
+  const n = words.length;
+  for (let from = 0; n && from < all.length; from += stepOf(n)) if ((inOrder(words, all.slice(from, from + closeTo(n))).at(-1) ?? 0) >= n * TEXT_SHARE) return true;
+  return false;
+}
 /** The same as isReading for other words or another language: English needs fewer words than Chinese has characters. */
 export const isLongEnough = (text: string, said: string): boolean => wordsOf(said).length * 2 >= wordsOf(text).length;
 
-/** The place in `said` (from wordsOf) of the first word where the text is read to its end, or null. */
-export function readingEnd(core: string, text: string, said: string[]): number | null {
+/** The place in `said` (from wordsOf) of the first word where the text is read to its end, or null. `part`: each look takes so many words. */
+export function readingEnd(core: string, text: string, said: string[], part = wordsOf(text).length * 2 + 10): number | null {
   const all = wordsOf(text);
   const main = wordsOf(core);
   if (!all.length) return null;
   // Each look takes only a part of `said`: in a long talk, the words of a short text are always somewhere.
-  const part = all.length * 2 + 10;
-  for (let from = 0; from < said.length; from += Math.max(1, all.length >> 2)) {
+  for (let from = 0; from < said.length; from += stepOf(all.length)) {
     const now = said.slice(from, from + part);
     const inMain = inOrder(main, now);
     const withoutEnd = inOrder(all.slice(0, -LAST_WORDS), now);
@@ -38,12 +48,6 @@ export function hasWordsOf(text: string, said: string[]): boolean {
   const row = (list: string[], i: number) => list.slice(i, i + n).join("|");
   const rows = new Set(all.slice(0, all.length - n + 1).map((_, i) => row(all, i)));
   return n > 0 && said.some((_, i) => i + n <= said.length && rows.has(row(said, i)));
-}
-
-/** How much of `text` is in `said`, in the same order: 0 to 1. */
-function shareIn(text: string, said: string): number {
-  const words = wordsOf(text);
-  return words.length ? (inOrder(words, wordsOf(said)).at(-1) ?? 0) / words.length : 0;
 }
 
 /** After each word of `said`: how many of `words` came until then, in the same order (the longest common subsequence). */
