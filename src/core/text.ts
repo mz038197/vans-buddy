@@ -29,6 +29,25 @@ export const TEXT = {
   privateFailed: "失敗",
   /** The result when Claude Code says nothing after its last tool call. The 夥伴核心 says it. */
   emptyResult: "完成了。",
+  /** Its 組員 asked the teacher, and then told no result. */
+  overWithoutResult: "結束了，但是沒有說結果，請看一下。",
+  // How far a thing in the 登記表 is, for Jev and the 前台.
+  stepStarts: "開始處理",
+  stepQueued: "還在排隊",
+  stepAsks: "在等老師回答",
+  stepWillAsk: "等著問老師",
+  stepDone: "剛做完",
+  /** One line for the 前台. `name`: null in 隱私模式. */
+  /** `far`: "" when there is nothing to say about it. */
+  statusLine: (n: number, name: string | null, step: string, far: string) => `${n}. ${name === null ? "" : `「${name}」`}${step}${far && `（${far}）`}`,
+  stepsDone: (steps: number) => `做了 ${steps} 步`,
+  /** A step runs now, after `steps` others. A long command is one step. */
+  halfStep: (steps: number) => `${steps ? `做了 ${steps} 步，` : ""}第 ${steps + 1} 步做到一半`,
+  /** The 前台 gave a 派工, and the 夥伴 got no words. */
+  notHeard: "我沒聽清楚，請再說一次。",
+  /** Jev did not answer, and no 組員 is free. */
+  sayAgain: "我不確定你說的是哪一件事，請再說一次。",
+  whichThing: (things: string[]) => `你說的是哪一件？${things.map((thing) => `「${thing.length > 30 ? `${thing.slice(0, 30)}…` : thing}」`).join("、")}，還是新的事？`,
   /** The translation of a 聽寫 failed or took too long, so the 夥伴 pasted the words as heard. */
   translationFailed: "翻譯失敗，已貼上原文",
   permissionLabels: {
@@ -39,8 +58,6 @@ export const TEXT = {
     web: "上網（網路搜尋、讀取網頁）",
   } satisfies Record<PermissionSwitch, string>,
   /** The 確認點 question when a switched-off 權限開關 is needed. */
-  permissionQuestion: (label: string) => `「${label}」被關掉了，要臨時允許一次嗎？`,
-  unknownTool: "這個工具",
   // ---- 通話 ----
   connecting: "正在接通…",
   inCall: (time: string) => `通話中 ${time}`,
@@ -58,13 +75,13 @@ export const TEXT = {
   cameraLost: "鏡頭已中斷，可能已拔掉。視訊停了，通話照樣繼續。",
   /** A screen is gone or new. */
   videoLost: "螢幕有變動，所以視訊停了。通話照樣繼續。還要傳時，請再選一次螢幕。",
-  /** For the 組長, before the last line of a message. `place`: where this screen is. */
-  leadVideo: (name: string, place: string) => `【正在傳${name}給前台看${place ? `（${place}）` : ""}。你看不到。】`,
+  /** For a 組員. `place`: where this screen is. */
+  memberVideo: (name: string, place: string) => `【正在傳${name}給前台看${place ? `（${place}）` : ""}。你看不到。】`,
   stoppedAfterSteps: (steps: number) => `做到第 ${steps} 步。`,
   stoppedBeforeStart: "還沒有做任何一步。",
   /** In the bubble: more results wait for the next 通話. */
   moreReports: (count: number) => `另外有 ${count} 件結果等著告訴你`,
-  /** A question, or a result that waits, and its 指令. A long 指令 must not push the question out of what the 前台 can get. `language`: that of the question, when a 組長 asks it. */
+  /** A question, or a result that waits, and its 指令. A long 指令 must not push the question out of what the 前台 can get. `language`: that of the question, when a 組員 asks it. */
   questionAbout: (command: string, question: string, language: BuddyLanguage = DEFAULT_LANGUAGE) => {
     const name = command.length > 30 ? `${command.slice(0, 30)}…` : command;
     return language === "en" ? `About “${name}”: ${question}` : `關於「${name}」：${question}`;
@@ -76,38 +93,53 @@ export const TEXT = {
   /** `missing`: the kinds without a 同意. */
   needsConsent: (missing: readonly ConfirmedAction[]) =>
     `夥伴擋住這一步，所以沒有做：它會${actionNames(missing)}，而老師還沒有同意。` +
-    "停下來告訴組長，請組長先問老師。老師同意以後，再做一次同一步。不要換別的方法做這件事。",
-  onlyLeaderRegisters: "夥伴擋住這一步：組員不能登記同意。停下來告訴組長要做什麼，請組長先問老師。",
-  /** What the 組長 reads after it registered a 同意. */
-  consentRegistered: (actions: readonly ConfirmedAction[]) => `已經登記：這個組員可以${actionNames(actions)}。`,
+    "先用 say（question）問老師。老師同意以後，用 register_consent 登記，再做一次同一步。不要換別的方法做這件事。",
+  /** What the 組員 reads after it registered a 同意. */
+  consentRegistered: (actions: readonly (ConfirmedAction | "permission")[]) =>
+    `已經登記：你可以${actions.map((action) => (action === "permission" ? "用關掉的工具做這一步" : ACTION_NAMES[action])).join("、")}。先重新讀取視窗，內容和老師同意的一樣時再做。`,
+  /** A 權限開關 is off. `label`: its name. */
+  switchedOff: (label: string) =>
+    `夥伴擋住這一步，所以沒有做：老師關掉了「${label}」的權限開關。先用 say（question）問老師這一次可不可以，說出要做什麼。老師同意以後，用 register_consent 登記 permission，再做一次同一步。不要換別的方法做這件事。`,
+  noSwitchedOff: "沒有登記 permission：你沒有被權限開關擋下的步驟。",
+  /** `why`: from TeamQuestions. */
+  cannotRegister: (why: "not asked" | "not read" | "no new words") =>
+    `夥伴擋住這一步，所以沒有登記：${{ "not asked": "你還沒有問老師。先用 say（question）問。", "not read": "老師還沒有聽完你的問題。這一輪先結束，等老師的話。", "no new words": "老師在問題念完以後還沒有說新的話。這一輪先結束，等老師的話。" }[why]}`,
   /** After `stopped`. `far`: how far this 組員 was. */
   stoppedThing: (thing: string, far: string) => (thing ? `「${thing}」${far}` : far),
-  // For the 組長 and its 組員 (ADR 0012).
-  /** One 組員 that was stopped. `member`: null when it did not start yet. `tools`: what it used at the stop. */
-  stoppedMember: (thing: string, member: string | null, far: string, tools: string[]) =>
-    `${thing ? `「${thing}」` : ""}（${member === null ? "還沒開始的組員" : `組員 ${member}`}）${far}${tools.length ? `停的時候正在用 ${tools.join("、")}，這一步可能只做了一半。` : ""}`,
-  /** `which`: what was stopped. "other": Claude Code stopped it itself. `stopped`: from stoppedMember. `heard`: the teacher got the same. */
-  stopNotice: (which: "one" | "all" | "other", stopped: string[], heard: boolean, note: string) =>
-    `【夥伴通知。${which === "other" ? "有組員被停掉了" : "老師說停，夥伴已經停了"}：${stopped.join("") || "還沒有組員在做。"}` +
-    "做完的步驟沒有復原。停掉的組員不能再叫回來，它的問題和登記也沒有了。" +
-    (which === "all" ? "老師以前說的、還沒做的事和還在等的問題也都停了，不要再做，也不要再問。" : "其他的事照樣做。") +
-    note +
-    `${heard ? "夥伴已經告訴老師停在哪裡，不用再說。" : ""}】`,
   /** After stoppedThing: these go on. */
   othersGoOn: (things: string[]) => `${things.map((thing) => `「${thing}」`).join("、")}還在做。`,
-  /** Several 組員 work and none has the 畫面, or with `waiting` none works and several wait for an answer. `about`: the newest message. */
-  stopWhich: (things: string[], about: number, waiting: boolean) =>
-    `【夥伴通知。老師說停，但是有好幾件${waiting ? "在等老師回答" : "在做，而且都沒有用畫面"}，所以夥伴一件都沒有停：${things.join("、")}。老師以前的同意都不算了，夥伴也取消了登記。不要照以前的回答再登記，也不要照它回答權限請求。老師說了新的話，而且同意時，才能再登記；老師沒有說到的，用 say（question）再問。不需要同意的步驟照樣做。老師的話已經說出是哪一件時，直接用 stop_member 停它。不然馬上用 say（question，about ${about}）問老師要停哪一件，這次可以插在別的問題前面。】`,
-  /** One of `things` in stopWhich. */
-  memberAtWork: (thing: string, member: string | null) => `${thing ? `「${thing}」` : ""}（${member === null ? "還沒開始的組員" : `組員 ${member}`}）`,
-  /** After questionAsked: this question had no answer yet. */
-  questionPutOff: (question: string, about: number) => `第 ${about} 則的問題「${question}」還沒有回答，所以這一題回答以後，再問一次。`,
-  /** The answer to stop_member. `stopped`: from stoppedMember. `heard`: the teacher heard where it stopped. */
-  stoppedByLeader: (stopped: string, heard: boolean, note: string) =>
-    `已經停掉：${stopped}做完的步驟沒有復原。這個組員不能再叫回來，它的問題和登記也沒有了。${heard ? "夥伴已經告訴老師停在哪裡，不用再說。" : ""}${note}`,
-  noSuchMember: (id: string) => `沒有停：沒有組員 ${id}。用 Agent 給你的 agentId 再試一次。`,
-  memberStoppedBefore: "這個組員以前就停掉了，不用再停。",
-  memberIsDone: "沒有停：這個組員已經做完了，沒有事可以停。做完的步驟不會復原。",
+  // The parts of a text for a 組員 (ADR 0014).
+  newsTitle: "【你還沒看過的事】",
+  membersNow: (members: string[]) => `【現在】${members.join("；")}`,
+  passedBy: (member: string) => `【${member} 轉給你：它覺得這句話和你的事有關】`,
+  /** Words that nobody got yet. They can be a lecture. */
+  teacherBefore: "老師（在這之前說的，不一定是對夥伴說的）",
+  /** Nobody else gets this one. */
+  teacherAlso: "老師（剛剛也說了，沒有交給別人）",
+  /** With all of the 登記表 that a 組員 needs to know whose thing it is. */
+  memberThing: (name: string, step: string, words: string, question: string | null) => `「${name}」${step}，老師交代時說「${words}」${question === null ? "" : `，問了老師「${question}」`}`,
+  /** The last sentence was not clear, so the 前台 asked which thing it is about. */
+  withAnswer: (words: string, answer: string) => `${words}（夥伴問是哪一件，老師回答：${answer}）`,
+  newThing: "（夥伴：這是新的事，交給你做。）",
+  moreWords: "（夥伴：這句話和你現在的事有關。）",
+  moreForDone: (thing: string) => `（夥伴：這句話和你剛做完的「${thing}」有關。）`,
+  restOfWords: "（夥伴：這是上一句晚到的後半，接在上一句後面，當成同一句話。）",
+  maybeAnswer: "（夥伴：老師在你的問題念完以後說的，可能是回答。你自己判斷。）",
+  notHeardQuestion: "（夥伴：老師說這句話時，還沒有聽完你的問題，所以它不是回答。）",
+  withoutJev: "（夥伴：這次不知道這句話是哪一件事，所以先給你。看【現在】判斷：是別人的事就用 pass_on 轉過去，是新的事就自己做。）",
+  yourThingStopped: (thing: string) => `【你前面那件「${thing}」老師停掉了。不要再做它。做完的步驟沒有復原。】`,
+  /** For a new session, before its first words. `things`: what the old one did not finish. */
+  memberIsNew: (things: string[]) =>
+    `【夥伴通知。Claude Code 剛才中斷了，已經重新啟動。你不記得以前的事，老師以前的同意也都沒有了。${things.length ? `中斷的事：${things.map((thing) => `「${thing}」`).join("、")}，不確定做到哪裡，夥伴已經告訴老師。不要自己重做。老師要你做時，先看現在做到哪裡；要付款、送出、刪除或關閉時，重新問老師。` : ""}】`,
+  // The answers to the tools of a 組員.
+  passedOn: "已經轉過去了。這句話你不用做，也不用說話。",
+  nothingToPass: "沒有轉：現在沒有老師的話可以轉。",
+  passToYourself: "沒有轉：這是你自己的名稱。自己做這件事。",
+  passToNobody: (member: string) => `沒有轉：${member} 現在沒有事。是新的事時，自己做，或把 to 填 new。`,
+  passedBefore: "沒有轉：這句話就是它轉給你的。自己做；不確定老師要什麼時，用 say（question）問老師。",
+  stoppedMine: "已經停掉你的事，夥伴會告訴老師停在哪裡。這一輪馬上結束，不要再做，也不用說話。",
+  nothingToStop: "沒有停：你現在沒有在做的事。",
+  nothingToSay: "沒有念：你現在沒有老師交代的事，或那件事已經停了。這一輪先結束。",
   /** The answers to stop_video. */
   videoStopped: "已經停止傳視訊。前台已經知道現在看不到了，所以不用再說。",
   videoIsOff: "現在沒有在傳視訊，不用停。",
@@ -122,98 +154,39 @@ export const TEXT = {
   noCamera: "找不到可用的鏡頭，請檢查連接和權限。通話照樣繼續。",
   whichCamera: (names: string[]) =>
     "沒有打開。可選的鏡頭有" + names.join("、") + "。從老師的話能確定是哪一個時，用清單裡的名稱再呼叫。否則用 say（question）問老師要哪一個。",
-  /** No screen has the number, or there are several and the 組長 gave no number. */
+  /** No screen has the number, or there are several and the 組員 gave no number. */
   whichScreen: (screens: { name: string; place: string; main: boolean; sent: boolean }[]) =>
     `還沒有打開。現在的螢幕：${screens.map(({ name, place, main, sent }) => `${name}（${main ? "主要，" : ""}${place}${sent ? "，正在傳" : ""}）`).join("、")}。從老師的話看得出是哪一個時，用它的號碼再呼叫一次，例如「另一個」是沒有在傳的那一個。看不出來時不要猜，用 say（question）問老師是哪一個。`,
   /** The answers to hang_up. */
-  hungUp: "通話已經結束，不用再說。組員照樣做事。",
+  hungUp: "通話已經結束，不用再說。還在做的事照樣做。",
   noCall: "現在沒有通話，不用掛斷。",
-  useStopMember: "夥伴擋住這一步：停組員要用 mcp__vans__stop_member，不要用 TaskStop。",
-  memberCannotStart: "夥伴擋住這一步：組員不能再開幫手。自己做這件事；做不到時，停下來告訴組長。",
-  memberWorksInFront: "夥伴擋住這一步：組員不能在背景執行指令，請用 Bash 或 PowerShell 在前景跑，等它跑完。",
-  memberCannotStop: "夥伴擋住這一步：組員不能停掉組員。有需要時告訴組長。",
-  memberCannotStopVideo: "夥伴擋住這一步：組員不能停止傳視訊。有需要時告訴組長。",
-  memberCannotResizePreview: "夥伴擋住這一步：只有組長可以調整鏡頭預覽。",
-  memberCannotSendVideo: "夥伴擋住這一步：組員不能打開傳視訊。有需要時告訴組長。",
-  memberCannotHangUp: "夥伴擋住這一步：組員不能結束通話。有需要時告訴組長。",
-  leaderStopped: "夥伴擋住這一步：老師說停。這一輪先結束，不要再做。",
-  memberStopped: "夥伴擋住這一步：這個組員已經停掉，不能再叫回來。老師要接著做時，用 Agent 開新的組員，告訴它做到哪裡。",
-  /** The last line of each message for the 組長. `words`: the teacher said something new in it. */
-  messageAbout: (n: number, reason: "dispatch" | "answered" | "rest", words: boolean, maybeEcho = false) =>
-    `【第 ${n} 則。${{ dispatch: `派工：前台認為現在有事要做${words ? "" : "，但是老師沒有新的字"}`, answered: "沒有派工：前台回應了老師", rest: "上一句晚到的後半" }[reason]}${maybeEcho ? `。${TEXT.maybeEcho}${TEXT.maybeEchoAsk}` : ""}】`,
-  /** A 派工 came, but the echo rule left a sentence out. */
-  maybeEcho: "老師可能說了話，但是夥伴分不出是不是前台的回音。",
-  /** The message, or maybeEchoNotice, has it after maybeEcho, so there is no agreedGone. */
-  maybeEchoAsk: "所以老師以前的同意都不算了，夥伴也取消了登記。不要照以前的回答再登記。有問題在等回答時，用原來那一則的 about 再問一次同一題。還要付款、送出、刪除、關閉，或還有權限請求時，也先用 say（question）再問老師。不需要同意的步驟照樣做",
-  /** No message tells of it, or it comes too late. */
-  get maybeEchoNotice(): string {
-    return `【夥伴通知。${TEXT.maybeEcho}${TEXT.maybeEchoAsk}。】`;
-  },
-  /** That message did not reach the 組長. */
-  maybeEchoLost: "老師可能說了話，但是夥伴分不出是不是前台的回音；Claude Code 又出錯，你可能沒有讀到通知。",
-  /** In place of 「老師」 while a question is open: the 前台 still spoke then, so maybe the teacher did not hear all of it. */
-  teacherTooEarly: "老師（前台還在說話時）",
+  memberCannotStart: "夥伴擋住這一步：你不能再開幫手。自己做這件事；做不到時，用 say（done，failed: true）說原因。",
+  memberWorksInFront: "夥伴擋住這一步：不能在背景執行指令，請用 Bash 或 PowerShell 在前景跑，等它跑完。",
+  /** For the 組員 whose question is open: the echo rule left a sentence out. */
+  maybeEcho: "【夥伴通知。老師可能說了話，但是夥伴分不出是不是前台的回音。所以以前的回答不算了。用 say（question）再問一次同一題。】",
   saidIt: "已經交給前台念。",
   questionAsked: "已經交給前台念。老師說話以後，你會收到新的訊息，所以這一輪先結束。",
+  questionQueued: "別的組員的問題還在等老師回答，所以你的問題排在後面。輪到時夥伴會念。這一輪先結束，不要重問。",
   /** The answer to a question without a 通話. */
   questionKept: "現在沒有通話，所以還沒有念。夥伴會告訴老師有問題，下次通話開始時先念。10 分鐘照算。老師回答以後，你會收到新的訊息，所以這一輪先結束。",
   questionNeedsThing: "沒有念：問題要填 thing，用幾個字說是哪一件事，例如「寄成績單」。填好再說一次。",
-  questionHeld: "沒有念：老師又說了新的話，你還沒看到。這一輪先結束，新的話馬上會給你。看完再決定還要不要問。",
-  /** `newest`: the number of the newest message. A wrong `read` gives this too, and then no new message comes. */
-  questionUnread: (newest: number) =>
-    `沒有念：最新的是第 ${newest} 則，和你填的 read 不一樣。還沒看到它時，這一輪先結束，它馬上會給你。看完再決定還要不要問。已經看過時，把 read 改成 ${newest} 再說一次。`,
-  /** `about`: the number of the message that the open question belongs to. */
-  questionWaits: (question: string, about: number) =>
-    `沒有念：「${question}」還在等老師回答，一次只問一個。不要重問。老師已經回答時，先把第 ${about} 則的事說完或做下去，再問別的。那個問題填過 member 時，說完那件事也要填同一個 member。`,
-  questionTimeout: (question: string, about: number) =>
-    `【夥伴通知。第 ${about} 則的問題「${question}」過了 10 分鐘，老師沒有回答，所以當作不同意。不要做那一步，也不要再問。用 say（done，about ${about}）告訴老師沒有做。老師其實回答過時，不用理這則。】`,
-  /** `question`: from permissionQuestion(). `step`: what the 組員 wants to do. */
-  permissionNeeded: (request: number, member: string, step: string, question: string, note: string) =>
-    `【夥伴通知。權限請求 ${request}：組員 ${member} 停在這一步等老師：${step}。${question}先用 say（question）問老師，說出這一步要做什麼。讀了老師的回答，再用 answer_permission（request ${request}）回答。問的時候，member 填 ${member}。${note}】`,
-  permissionNotAsked: "沒有允許：你還沒有問老師，或老師在問題以後還沒有說話。先用 say（question）問，等老師回答。不能代替老師回答。",
-  permissionGone: (request: number) => `沒有權限請求 ${request}：已經回答過、等太久，或組員不需要了。`,
-  /** The step uses the 畫面, 3 others work, or the 組長 did not finish the last words of a 通話. So it does not run at once. */
-  permissionLater: (member: string) =>
-    `老師的同意已經記下，但是組員 ${member} 這一次先不做，因為它等老師的時候，視窗的內容可能變了，別的事還在做，或老師掛斷前又說了話。用 SendMessage 叫它再做一次同一步；那一步用到視窗時，先重新讀取視窗。內容和老師同意的一樣時才做，不用再問老師。不一樣時，要它停下來告訴你。`,
-  /** Without names: the 夥伴 knows only what the 組長 called a thing when it had to wait, and that can be old. */
-  placeFree: "現在有空位。還有排隊的事沒有派過，而且老師還要做時，現在派一件。已經派過的，或老師取消的，不要再派。",
-  /** After questionAsked. */
-  consentsGone: "問老師以前登記的同意已經取消。老師這次同意時，再用 register_consent 登記一次。問的是別件事時，也把原來那件事再登記一次，不用再問老師。",
-  /** The teacher said something that the 組長 did not read or did not settle. So what the teacher agreed to before does not count. `why`: one of the texts below. */
-  agreedGone: (why: string) =>
-    `【夥伴通知。${why}所以老師以前的同意都不算了，夥伴也取消了登記。不要照以前的回答再登記。還要付款、送出、刪除、關閉，或還有權限請求時，先用 say（question）再問老師。不需要同意的步驟照樣做。】`,
-  /** The 組長 wants to register a 同意 after that, and the teacher said nothing new. */
-  cannotRegister: (why: string) => `夥伴擋住這一步，所以沒有登記：${why}以前的同意都不算了。先用 say（question）再問老師，老師回答以後才登記。`,
-  wordsLost: (words: string) => `老師說了「${words}」，但是 Claude Code 出錯，你可能沒有讀到。`,
-  /** For the new 組長, before its first message. `things`: what the old one did not finish. */
-  leadIsNew: (things: string[]) =>
-    `【夥伴通知。Claude Code 剛才中斷了，已經重新啟動。你不記得以前的事，以前的組員和老師的同意也都沒有了。${things.length ? `中斷的事：${things.map((thing) => `「${thing}」`).join("、")}，不確定做到哪裡，夥伴已經告訴老師。不要自己重做。老師要你做時，先看現在做到哪裡；要付款、送出、刪除或關閉時，重新問老師。` : ""}】`,
-  /** stopWhich did not reach the 組長. */
-  stopLost: "老師說停，但是有好幾件事，夥伴不知道要停哪一件，所以一件都沒有停；Claude Code 又出錯，你可能沒有讀到通知。",
-  /** After stopWhich, until the teacher says something new. */
-  stopUnanswered: "老師說停，但是夥伴不知道要停哪一件，老師也還沒有說新的話。",
-  permissionAnswered: (agree: boolean) => (agree ? "已經允許這一次，組員會接著做。" : "已經告訴組員不能做這一步。"),
-  noSuchMessage: (about: number, last: number) => `沒有念：沒有第 ${about} 則，最新的是第 ${last} 則。用對的編號再說一次。`,
+  questionTimeout: (question: string) =>
+    `【夥伴通知。你的問題「${question}」過了 10 分鐘，老師沒有回答，所以當作不同意。不要做那一步，也不要再問。用 say（done，failed: true）告訴老師沒有做。】`,
   /** 開新對話 came, so nobody wants it any more. */
-  oldConversation: "沒有念：老師開了新的對話，那是以前的事，已經停了。不用重說。如果是編號填錯，用這個對話裡的編號再說一次。",
-  startSaidBefore: "沒有念：這一則已經說過開始了。不要重說，等做完再說結果。",
+  oldConversation: "沒有念：老師開了新的對話，那是以前的事，已經停了。不用重說。",
+  startSaidBefore: "沒有念：這件事已經說過開始了。不要重說，等做完再說結果。",
   callIsOver: "沒有念：現在沒有通話，所以這句話也不會留下來。它是結果時，改用 done 再說一次；要問老師時，用 question。其他的不用重說。",
   /** The answer to a result without a 通話. */
   resultKept: "現在沒有通話，所以還沒有念。夥伴已經記下這個結果，會告訴老師有事，下次通話開始時先念。不用重說。",
-  /** The name of a thing when the 組長 and the 逐字稿 give none. */
+  /** The name of a thing when nothing gives one. */
   someThing: "你交代的事",
   someThingEnglish: "what you asked for",
   frontAnswered: (words: string) => `沒有念：前台已經回答了「${words}」。意思對就不要再說。它說錯了，或沒有回答到老師，才再說一次。`,
-  onlyMembersWork: "夥伴擋住這一步：組長只能直接打開檔案或資料夾，其他的事不自己做。用 Agent 派一個組員去做。",
-  leaderCannotOpenNow: "夥伴擋住這一步，所以沒有打開：別的組員正在用畫面，或老師正在聽寫。不要等，也不要再試。先說 start，再用 Agent 派一個組員打開它，並告訴它完整路徑。",
-  /** The 指令紀錄 error when the 組長 could not open a file and did not tell why. */
-  fileNotOpened: "檔案沒有打開。",
-  membersFull: "夥伴擋住這一步：已經有 3 件事在做，所以這件事先排隊。夥伴會告訴老師它在排隊，你不用說。記住它，有一件做完、停掉或在等老師回答時，再派一次。",
   /** For the 前台. */
   thingWaits: (thing: string) => `${thing ? `「${thing}」` : "這件事"}等前面的事做完再做。`,
-  readFirst: "夥伴擋住這一步，所以沒有做：你離開過畫面，或老師剛回答，視窗的內容可能變了。先用 desktop_snapshot、desktop_find 或 desktop_screenshot 重新讀取視窗（夥伴分頁用 agent_browser_snapshot），再做一次。內容和老師同意的不一樣時，不要做，停下來告訴組長。",
-  readMessageFirst: "夥伴擋住這一步，所以沒有做：老師又說了話，組長剛剛傳了新的訊息給你，你還沒有看到。先看那則訊息，再決定這一步還要不要做；還要做的話，再呼叫一次。",
-  lookFirst: "夥伴擋住這一步，所以沒有做：你在同一批裡才重新讀取視窗，還沒有看到結果。先看讀取的結果。內容和老師同意的一樣時，再做一次；不一樣時，不要做，停下來告訴組長。",
+  readFirst: "夥伴擋住這一步，所以沒有做：你離開過畫面，或老師剛回答，視窗的內容可能變了。先用 desktop_snapshot、desktop_find 或 desktop_screenshot 重新讀取視窗（夥伴分頁用 agent_browser_snapshot），再做一次。內容和老師同意的不一樣時，不要做，用 say（question）再問老師。",
+  readMessageFirst: "夥伴擋住這一步，所以沒有做：老師又說了話，新的訊息馬上給你，你還沒有看到。先看那則訊息，再決定這一步還要不要做；還要做的話，再呼叫一次。",
+  lookFirst: "夥伴擋住這一步，所以沒有做：你在同一批裡才重新讀取視窗，還沒有看到結果。先看讀取的結果。內容和老師同意的一樣時，再做一次；不一樣時，不要做，用 say（question）再問老師。",
   // The steps in the 專用 Chrome (ADR 0013).
   showPageFirst: "夥伴擋住這一步，所以沒有做：你還沒有把要操作的網頁顯示到最前面，或你離開過畫面。先用 show_page（目前網頁不用填 tab）或 open_page，再做一次。",
   readPageElement: "夥伴擋住這一步，所以沒有做：夥伴不知道這是什麼元素。先用 agent_browser_snapshot 讀網頁，再用裡面的編號點，例如 @e5。不要用 CSS selector 點。",
@@ -221,8 +194,6 @@ export const TEXT = {
   pageToolNotUsed: "夥伴擋住這一步：夥伴不用這個工具。打開和切換網頁用 open_page、show_page 和 list_pages。",
   pageFieldNotUsed: (fields: string[], allowed: string[]) => `夥伴擋住這一步，所以沒有做：不要填 ${fields.join("、")}。${allowed.length ? `只能填 ${allowed.join("、")}` : "這個工具什麼都不用填"}。`,
   waitedTooLong: "夥伴擋住這一步，所以沒有做：它等了 9 分鐘還沒有輪到，因為別的事還在做。不是做不到。再呼叫一次同一步，繼續等。不要換別的方法做。",
-  memberCannotSpeak: "夥伴擋住這一步：組員不能對老師說話。做完或要問老師時，停下來告訴組長。",
-  memberCannotPermit: "夥伴擋住這一步：組員不能回答權限請求。等組長問老師。",
   stepTooLate: "夥伴擋住這一步：它等太久，或這一批已經結束。",
   /** Claude Code must not work without the 工具關卡, so it does not start. */
   toolGateNotStarted: "夥伴的工具關卡沒有啟動，請重新啟動夥伴。",
@@ -278,6 +249,7 @@ export const TEXT = {
   routerTimeout: (seconds: number) => `router 逾時：${seconds} 秒沒有回應`,
   routerStatus: (status: number, body: string) => `router 回應 ${status}：${body}`,
   translationNotJson: "router 的翻譯回覆不是 JSON",
+  jevBadAnswer: "Jev 的回覆缺少需要的欄位",
   emptyTranslation: "router 的翻譯回覆沒有譯文",
   endPhraseTwice: (word: string) => `「${word}」放在兩個結尾口令裡，請只放在一個。`,
   noEncryption: "這台電腦不能加密儲存金鑰，請改用環境變數 VCR_API_KEY。",

@@ -7,17 +7,17 @@ import { TeamBuddy } from "../core/team-buddy";
 import type { HelperProcess } from "../main/helper-process";
 import { PowerPointSlides } from "../main/slides";
 import { delegation, frontSays, frontSaysWithEcho, inAnyOrder, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
-import { FakeLead } from "./fake-lead";
+import { FakeTeam } from "./fake-members";
 import { FakeClock, flush } from "./fakes";
 
 const said = (startMs: number, ...pieces: string[]) => teacherSays(startMs, pieces);
 
 /** The 新版 in a 通話 that is connected now, and that gets the events of `script`. The test plays the 大腦 with `agent`. */
 async function inCall(script: TimedEvent[]) {
-  const agent = new FakeLead();
+  const agent = new FakeTeam();
   const f = makeCallFakes({ agent, call: { connectMs: 1700, script } });
   const buddy = new TeamBuddy(f.ports);
-  agent.leads(buddy);
+  agent.workFor(buddy);
   void buddy.start();
   await flush();
   await agent.ready();
@@ -76,7 +76,7 @@ test("同一句話重複派工時，只換一頁；老師再說一次就再換�
     const t = await inCall(seed ? inAnyOrder(twice, seed, 200) : twice);
     await t.pass(7000);
     assert.deepEqual(t.slides.turns, ["next"], `seed ${seed}`);
-    // The 組長 can hear of the second 派工, but not of the words, so it does not turn the page again.
+    // A 組員 can hear of the second 派工, but not of the words, so it does not turn the page again.
     assert.ok(t.agent.prompts.length <= 1 && t.agent.prompts.every((words) => words === ""), `seed ${seed}: ${t.agent.prompts}`);
   }
   const again = await inCall([...said(500, "下一頁"), ...delegation(1300), ...said(3000, "下一頁"), ...delegation(3800)]);

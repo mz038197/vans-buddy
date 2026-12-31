@@ -19,7 +19,6 @@ export function makeCallFakes({ call = {}, ...opts }: Parameters<typeof makeFake
   const f = makeFakes(opts);
   const calls = new FakeCalls(f.clock, call);
   const slides = new FakeSlides();
-  const agent = Object.assign(f.agent, { stopMember: () => {} });
   /** The name of each source that the 暈彩色框 was for, and null for each time that it went away. */
   const videoShown: (string | null)[] = [];
   /** The screens of the computer. A test can change the list. */
@@ -29,7 +28,7 @@ export function makeCallFakes({ call = {}, ...opts }: Parameters<typeof makeFake
   ];
   const previewWidths: number[] = [];
   const view = { ...f.ports.view, setPreviewWidth: (width: number) => previewWidths.push(width), showVideo: (source: VideoSource | null) => void videoShown.push(source && source.name) };
-  const ports: CallBuddyPorts = { ...f.ports, agent, call: calls, slides, screens: { list: () => screens }, view };
+  const ports: CallBuddyPorts = { ...f.ports, agent: f.agent, jev: f.jev, call: calls, slides, screens: { list: () => screens }, view };
   return { ...f, ports, calls, slides, screens, videoShown, previewWidths };
 }
 

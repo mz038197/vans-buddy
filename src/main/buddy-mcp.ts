@@ -15,7 +15,7 @@ export const BUDDY_MCP_NAME = "vans";
 export interface ToolContext {
   /** Aborted when Claude Code cancels the tool call (for example after session/cancel). */
   signal: AbortSignal;
-  /** Aborts when the 夥伴 stopped the 組員 that uses the tool (ADR 0012). Only with `stopSignal` of startBuddyMcp(). */
+  /** Aborts when the 夥伴 stopped the 組員 that uses the tool (ADR 0014). Only with `stopSignal` of startBuddyMcp(). */
   stopped?: AbortSignal;
 }
 /** For the id of a tool call of Claude Code: aborts when its 組員 is stopped. */
@@ -70,7 +70,7 @@ function buildServer(tools: readonly BuddyTool[], stopSignal?: StopSignal): McpS
 
 /**
  * Start the 夥伴 MCP on a free port of 127.0.0.1. Stateless: each HTTP request gets a new server object.
- * `stopSignal`: from the 工具關卡. Only a 夥伴核心 with a 組長 has it.
+ * `stopSignal`: from the 工具關卡.
  */
 export async function startBuddyMcp(tools: readonly BuddyTool[], stopSignal?: StopSignal): Promise<BuddyMcp> {
   const token = randomBytes(16).toString("hex");

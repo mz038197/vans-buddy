@@ -31,8 +31,6 @@ export const needsRead = (tool: string) => (tool.startsWith(DESKTOP) || inPage(t
 
 /** To do a step again after the teacher agreed to it, a 組員 can need these first. */
 export const looksAgain = (tool: string) => readsWindow(tool) || showsPage(tool) || tool === `${PAGE}dialog_status`;
-/** Must a 組員 that waited for the teacher look again before this step? Another 組員 can show another page in that time, so each step in a page needs it. */
-export const mustLookAgain = (tool: string) => needsRead(tool) || inPage(tool);
 
 export class ScreenTurn {
   private holder: string | null = null;
@@ -44,8 +42,6 @@ export class ScreenTurn {
   private readonly waiting = new Set<string>();
   /** They waited for an answer of the teacher, so they go before the others. */
   private readonly answered = new Set<string>();
-  /** Steps of 組員 that wait for a permission. They run only when the 組員 gets the 畫面 back. */
-  private readonly paused = new Map<string, string[]>();
   /** The last step with the 畫面 that did not work, for a stop that Claude Code tells after it. */
   private failed: { member: string; at: number } | null = null;
   /** A tool of a stopped 組員 can still use it. */
@@ -64,11 +60,6 @@ export class ScreenTurn {
   /** The 組員 that has it. */
   get user(): string | null {
     return this.holder;
-  }
-
-  /** Nobody has it or waits for it, and no tool of a stopped 組員 can still use it. */
-  get free(): boolean {
-    return this.holder === null && this.settling === null && !this.waiting.size;
   }
 
   /** May a step of this 組員 use it now? null: yes. "wait": not yet. Else the reason why not. */
@@ -94,15 +85,6 @@ export class ScreenTurn {
   begins(member: string, id: string): void {
     this.take(member);
     this.running.add(id);
-  }
-
-  /** Give it to this 組員 when nobody has it, for the step that waited for a permission. Returns if it has it now. */
-  takeFree(member: string): boolean {
-    if (this.settling !== null || (this.holder !== null && this.holder !== member)) return false;
-    this.take(member);
-    for (const id of this.paused.get(member) ?? []) this.running.add(id);
-    this.paused.delete(member);
-    return true;
   }
 
   /** This step is over. */
@@ -132,15 +114,8 @@ export class ScreenTurn {
     this.unread.add(member);
   }
 
-  /** Its step waits for a permission, so it does not run. */
-  waitsForTeacher(member: string): void {
-    if (this.holder === member) this.paused.set(member, [...this.running]);
-    this.leave(member);
-  }
-
   /** The work of this 組員 is over. `cancelled`: Claude Code stopped it, and maybe told before that its last step did not work. */
   release(member: string, cancelled = false): void {
-    this.paused.delete(member);
     const { failed } = this;
     const failedNow = cancelled && failed?.member === member && this.clock.now() - failed.at < SETTLE_MS;
     if (this.holder === member && (this.running.size || failedNow)) this.settle();

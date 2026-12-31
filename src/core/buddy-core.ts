@@ -2,7 +2,7 @@ import type { Recording } from "./dictation";
 import type { HeardWords } from "./heard";
 import type { CommandRecord } from "./history";
 import type { BuddyLanguage } from "./language";
-import type { PermissionAsk, PermissionSwitches } from "./permissions";
+import type { PermissionSwitches } from "./permissions";
 import type { VideoSource } from "./ports";
 import type { OutputOptions } from "./privacy";
 import type { ToolGate } from "./tool-gate";
@@ -10,7 +10,7 @@ import type { ToolGate } from "./tool-gate";
 /** What the teacher used for a click. buddy.log names it when the click hangs up. */
 export type ClickSource = "picture" | "wake key" | "earphone key";
 
-/** The 視訊, for the menu. The 組長 can also start and stop it, when the teacher asks for it (ADR 0011). */
+/** The 視訊, for the menu. A 組員 can also start and stop it, when the teacher asks for it (ADR 0011). */
 export interface VideoControl {
   /** A 通話 is connected, and 隱私模式 is off. */
   readonly canSend: boolean;
@@ -38,8 +38,6 @@ export interface BuddyCore {
   earphoneKeyLost(): void;
   speechEnded(): void;
   recorded(recording: Recording): Promise<void>;
-  /** `member`: the agentId of the 組員 that asks. */
-  permissionRequest(ask: PermissionAsk, member: string): Promise<string | null>;
   newConversation(): Promise<void>;
   /** 「全部停止」 in the menu. It needs no 通話 and no network. */
   stopAll(): void;

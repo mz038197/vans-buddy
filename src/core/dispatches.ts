@@ -1,4 +1,4 @@
-// Finds the 派工 that the 夥伴 does itself: 「下一頁」, 「上一頁」 and 「開新對話」. The 組長 gets all others.
+// Finds the 派工 that the 夥伴 does itself: 「下一頁」, 「上一頁」 and 「開新對話」. A 組員 gets all others.
 // A 派工 has only an id, so this finds its words in the 逐字稿: they can come later, or not at all.
 // It compares the times of the events, not the times when they arrive.
 import { NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE } from "./fixed-phrases";

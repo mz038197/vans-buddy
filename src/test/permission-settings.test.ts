@@ -1,4 +1,4 @@
-// 權限開關 (ticket #9): the settings JSON, the Claude Code settings file, and the ACP request.
+// 權限開關 (ticket #9): the settings JSON, and the Claude Code settings file.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { SettingsStore } from "../main/settings";
 import { PERMISSION_SWITCHES } from "../core/permissions";
-import { permissionAsk, writeAskRules } from "../main/permission-settings";
+import { writeAskRules } from "../main/permission-settings";
 
 const tempDir = () => mkdtempSync(path.join(tmpdir(), "vans-buddy-perm-"));
 
@@ -45,17 +45,6 @@ test("Claude Code 權限設定：壞掉的檔案被換掉", () => {
   writeFileSync(path.join(work, ".claude", "settings.local.json"), "{oops");
   writeAskRules(work, ["Edit"]);
   assert.deepEqual(JSON.parse(readFileSync(path.join(work, ".claude", "settings.local.json"), "utf8")), { permissions: { ask: ["Edit"] } });
-});
-
-test("ACP 權限請求：工具名稱取自 _meta.claudeCode.toolName，標題和選項照原樣", () => {
-  const options = [{ optionId: "allow-once", name: "Yes", kind: "allow_once" as const }];
-  const ask = permissionAsk({
-    sessionId: "s1",
-    toolCall: { toolCallId: "t1", title: "agent-browser: agent_browser_click", _meta: { claudeCode: { toolName: "mcp__agent-browser__agent_browser_click" } } },
-    options,
-  });
-  assert.deepEqual(ask, { tool: "mcp__agent-browser__agent_browser_click", title: "agent-browser: agent_browser_click", options });
-  assert.equal(permissionAsk({ sessionId: "s1", toolCall: { toolCallId: "t2" }, options: [] }).tool, undefined);
 });
 
 test("設定視窗有五個權限開關，包含瀏覽器", () => {

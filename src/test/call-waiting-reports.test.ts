@@ -5,7 +5,7 @@ import { TeamBuddy } from "../core/team-buddy";
 import type { CallSetup } from "../core/ports";
 import { type CallPage, LiveCalls } from "../main/live-call";
 import { delegation, type FakeCall, frontSays, makeCallFakes, teacherSays, type TimedEvent } from "./fake-call";
-import { FakeLead } from "./fake-lead";
+import { FakeTeam } from "./fake-members";
 import { flush } from "./fakes";
 
 const asks = (startMs: number, text: string, id: string) => [...teacherSays(startMs, [text]), ...delegation(startMs + text.length * 150 + 500, id)];
@@ -15,10 +15,10 @@ const QUESTION = "要刪除舊報告嗎？";
 
 /** The 新版 in a 通話 that is connected now. Its 指令 are at work or wait after `pass`. */
 async function inCall(script: TimedEvent[] = asks(500, "畫一個三角形", "a")) {
-  const agent = new FakeLead();
+  const agent = new FakeTeam();
   const f = makeCallFakes({ agent, call: { connectMs: 1700, script } });
   const buddy = new TeamBuddy(f.ports);
-  agent.leads(buddy);
+  agent.workFor(buddy);
   void buddy.start();
   await flush();
   await agent.ready();
@@ -59,7 +59,7 @@ test("掛斷後指令繼續做；做完只有一聲提示音和文字，15 秒�
   const t = await inCall();
   await t.pass(4000);
   t.buddy.click();
-  assert.equal(t.agent.cancelCalls, 0);
+  assert.equal(t.agent.cancelled.length, 0);
   await t.agent.reply("三角形畫好了。");
   assert.deepEqual(t.log, ["cue:start", "cue:result"]);
   assert.deepEqual({ ...t.view }, { state: "idle", bubble: DRAWN });

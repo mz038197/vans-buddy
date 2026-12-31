@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { LEAD_RULES, MEMBER_RULES } from "../main/team-rules";
+import { MEMBER_RULES } from "../main/team-rules";
 import { ensureWorkspace } from "../main/workspace";
 
 /** One "## " section of the rules, up to the next "## " heading. */
@@ -65,13 +65,13 @@ test("組員的規則：網頁開在專用 Chrome，後面的指令接著用目�
   assert.match(section, /不要用 agent-desktop 操作瀏覽器/);
   assert.match(section, /往下捲.*點第二個.*目前網頁.*mcp__vans__show_page.*不要重新打開/);
   assert.match(section, /做完不關夥伴分頁.*老師要求.*才關.*老師同意/);
-  assert.match(section, /再試一次.*還是不行.*告訴組長.*不要改用別的方法/);
+  assert.match(section, /再試一次.*還是不行.*用 done 說原因.*不要改用別的方法/);
   assert.match(section, /用 Edge.*agent-desktop/);
   assert.match(section, /下載.*上傳.*列印.*對話框.*Windows 程式.*agent-desktop/);
 });
 
-test("老師要夥伴用他自己開的分頁時：組長說不能用，問網頁名稱或網址，不派組員", () => {
-  assert.match(LEAD_RULES, /用我開的這個分頁.*做不到.*不派組員.*say（question）.*不能用那個分頁，請說網頁名稱或網址.*老師說了以後.*打開那個網頁/);
+test("老師要夥伴用他自己開的分頁時：組員說不能用，問網頁名稱或網址", () => {
+  assert.match(MEMBER_RULES, /用我開的這個分頁.*做不到.*say（question）.*不能用那個分頁，請說網頁名稱或網址/);
 });
 
 test("組員的規則：老師只要答案時用 WebSearch 和 WebFetch，不開瀏覽器；要看網頁時才開", () => {
@@ -82,7 +82,7 @@ test("組員的規則：老師只要答案時用 WebSearch 和 WebFetch，不開
 });
 
 test("規則裡沒有刪掉的工具", () => {
-  assert.doesNotMatch(LEAD_RULES + MEMBER_RULES, /show_buddy_tab|adopt_tab|open_url|web_search|claude-in-chrome|Claude in Chrome/);
+  assert.doesNotMatch(MEMBER_RULES, /show_buddy_tab|adopt_tab|open_url|web_search|claude-in-chrome|Claude in Chrome/);
 });
 
 test("組員的規則：移到或切到 AI 窗時用 mcp__vans__go_to_ai_window，不用 desktop_find", () => {

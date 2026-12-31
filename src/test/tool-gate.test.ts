@@ -52,8 +52,8 @@ test("前一步不見了，沒有人問它也沒有結果：5 秒後擋住後一
   assert.deepEqual(w.ran(), [FIND]);
 });
 
-// A 組員 cannot use Agent. A skill can also run in a subagent (context: fork).
-test("subagent 的步驟不等叫它的那一步；它裡面失敗的步驟，不擋外面的步驟", async (t) => {
+// A 組員 cannot use Agent. A skill can start a helper (context: fork).
+test("技能開的幫手：它的步驟不等叫它的那一步；它裡面失敗的步驟，不擋外面的步驟", async (t) => {
   const inside: FakeStep[][] = [[{ tool: FILL, how: "fails" }, { tool: SUBMIT }], [{ tool: FIND }]];
   const w = await atWork(t, [[{ tool: "Skill", inside }, { tool: "Read" }]]);
   await w.go();
@@ -110,8 +110,7 @@ test("「停」和選單的「全部停止」以後，等待中的和後面的�
 test("關卡連不上：步驟不做", async (t) => {
   const w = await atWork(t, [[{ tool: FIND }]], { gateGone: true });
   await w.go();
-  await w.until(() => w.lines().some((line) => line.promptOver));
-  // The 組長 could not even start the 組員.
+  await w.over();
   assert.ok(!w.lines().some((line) => line.ran));
 });
 
@@ -128,44 +127,45 @@ test("關卡太久沒有回答：步驟不做，後面的也不做，聽寫結�
 });
 
 test("關卡看不懂或不認識來的人：回應錯誤，Claude Code 就擋住步驟", async (t) => {
-  const gate = new ToolGateHook(() => { throw new Error("no core"); });
-  assert.throws(() => gate.agentOptions.claudeOptions(), /工具關卡沒有啟動/);
+  const gate = new ToolGateHook(() => { throw new Error("no core"); }, async () => {});
+  assert.throws(() => gate.agentOptions.claudeOptions("m1"), /工具關卡沒有啟動/);
   await gate.start();
   t.after(() => gate.close());
-  const { PreToolUse } = gate.agentOptions.claudeOptions().settings.hooks;
+  const { PreToolUse } = gate.agentOptions.claudeOptions("m1").settings.hooks;
   const [{ url, headers }] = PreToolUse[0].hooks;
-  const post = async (body: string, auth: Record<string, string> = headers) => (await fetch(url, { method: "POST", headers: auth, body })).status;
+  const post = async (body: string, auth: Record<string, string> = headers, to = url) => (await fetch(to, { method: "POST", headers: auth, body })).status;
   const step = JSON.stringify({ hook_event_name: "PreToolUse", tool_use_id: "a", tool_name: FIND });
   assert.equal(await post(step, {}), 401);
   assert.equal(await post(step), 500);
   assert.equal(await post("not JSON"), 500);
+  assert.equal(await post(step, headers, url.replace("/m1", "/m4")), 404);
 });
 
-test("停用 desktop_batch，每一個 hook 失敗時都要擋", async (t) => {
+test("停用 desktop_batch 和 Agent，每一個 hook 失敗時都要擋", async (t) => {
   const w = await atWork(t, []);
   const { options } = w.lines().find((line) => line.method === "session/new").params._meta.claudeCode;
-  assert.deepEqual(options.disallowedTools, ["mcp__agent-desktop__desktop_batch"]);
+  assert.deepEqual(options.disallowedTools, ["mcp__agent-desktop__desktop_batch", "Agent"]);
   assert.deepEqual(Object.keys(options.settings.hooks), ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PostToolBatch"]);
   for (const [{ hooks }] of Object.values(options.settings.hooks) as { hooks: { onFailure: string }[] }[][]) assert.deepEqual(hooks.map((h) => h.onFailure), ["block"]);
 });
 
 test("夥伴核心可以再擋一種步驟：說出原因，只擋那一個", async () => {
-  const gate = plainGate({ refuse: (tool, by) => (tool === "Bash" && by === "" ? "組長不做" : null) });
-  assert.equal(await gate.mayRun("1", "Bash"), "組長不做");
+  const gate = plainGate({ refuse: (tool, by) => (tool === "Bash" && by === "m2" ? "不行" : null) });
+  assert.equal(await gate.mayRun("1", "Bash", "m2"), "不行");
   assert.equal(await gate.mayRun("2", "Bash", "m1"), null);
 });
 
 test("放行過的步驟做完或失敗時，告訴夥伴核心一次；被擋的不說", async () => {
   const over: string[] = [];
   const gate = plainGate({ refuse: (tool) => (tool === "Bash" ? "不行" : null), over: (tool, by, ok) => over.push(`${tool} ${by} ${ok}`) });
-  await gate.mayRun("1", "Agent");
+  await gate.mayRun("1", "Edit", "m3");
   gate.ended("1", false);
   gate.ended("1", false);
   await gate.mayRun("2", "Read", "m1");
   gate.ended("2", true);
   await gate.mayRun("3", "Bash", "m2");
   gate.ended("3", false);
-  assert.deepEqual(over, ["Agent  false", "Read m1 true"]);
+  assert.deepEqual(over, ["Edit m3 false", "Read m1 true"]);
 });
 
 test("登記只給那個組員、那一類；dropConsent 以後就擋", async () => {
@@ -181,9 +181,31 @@ test("登記只給那個組員、那一類；dropConsent 以後就擋", async ()
   assert.equal(await remove("4", "m1"), TEXT.needsConsent(["delete"]));
 });
 
-test("說話沒有做成時，同一批後面才第一次來問的 SendMessage 還是擋住", async () => {
+test("那一輪結束以後：舊的步驟不會跑進下一輪，停過的組員也能再做事；別的組員不受影響", async () => {
   const gate = plainGate();
-  gate.seen("say");
-  gate.ended("say", false);
-  assert.equal(await gate.mayRun("tell", "SendMessage", "", { to: "m1" }), TEXT.earlierStepFailed);
+  assert.equal(await gate.mayRun("other", "Read", "m2"), null);
+  assert.equal(await gate.mayRun("old", "Read", "m1"), null);
+  gate.stop("m1");
+  assert.equal(gate.stopSignal("old")!.aborted, true);
+  assert.equal(await gate.mayRun("next", "Read", "m1"), TEXT.stepsStopped);
+  gate.turnOver("m1");
+  assert.equal(gate.busy("m1"), false);
+  // Its tool can come to the 夥伴 only now.
+  assert.equal(gate.stopSignal("old")!.aborted, true);
+  gate.ended("old", false);
+  assert.equal(await gate.mayRun("old", "Read", "m1"), TEXT.stepTooLate);
+  assert.equal(await gate.mayRun("new", "Read", "m1"), null);
+  gate.batchOver(["old"], "m1");
+  assert.equal(gate.busy("m1"), true);
+  assert.equal(gate.busy("m2"), true);
+});
+
+test("幫手用它的組員的同意；組員停掉時，幫手的步驟也停", async () => {
+  const gate = plainGate();
+  gate.registerConsent("m1", ["delete"]);
+  assert.equal(await gate.mayRun("1", "Bash", "m1", { command: "rm a" }, "helper"), null);
+  assert.equal(await gate.mayRun("2", "Read", "m1"), null);
+  gate.stop("m1");
+  assert.equal(gate.stopSignal("1")!.aborted, true);
+  assert.equal(await gate.mayRun("3", "Read", "m1", {}, "helper"), TEXT.stepsStopped);
 });

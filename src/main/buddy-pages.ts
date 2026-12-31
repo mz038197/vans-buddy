@@ -9,9 +9,9 @@ import { defineTool, type BuddyTool } from "./buddy-mcp";
 import { untilStopped, type DesktopCommand, type WindowInfo } from "./desktop-types";
 
 export const PAGE_REASON = {
-  noChrome: (reason: string) => `專用 Chrome 打不開：${reason}不要用別的方法開網頁，停下來告訴組長。`,
+  noChrome: (reason: string) => `專用 Chrome 打不開：${reason}不要用別的方法開網頁，用 say（done，failed: true）告訴老師。`,
   noWindow: "找不到專用 Chrome 的視窗。",
-  notInFront: (reason: string) => `網頁開著，但沒辦法拉到最前面：${reason}再用 show_page 試一次；還是不行時，告訴組長。`,
+  notInFront: (reason: string) => `網頁開著，但沒辦法拉到最前面：${reason}再用 show_page 試一次；還是不行時，用 say（done，failed: true）告訴老師。`,
   notLoaded: (url: string) => `網頁打不開：${url}。網址可能不對，或網路不通。`,
   noPages: "專用 Chrome 沒有開著的網頁。",
   noTab: (tab: string, pages: string) => `沒有分頁 ${tab}。現在開著：\n${pages}`,
