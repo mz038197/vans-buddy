@@ -587,6 +587,45 @@ test("權限開關關掉時，只是讀取視窗的那一步同意後馬上做�
   }
 });
 
+test("權限開關關掉時，老師同意按網頁的視窗：別的組員換過網頁，所以先擋下；再顯示、再讀視窗都不再問老師，問的是刪除就要同意", async () => {
+  const [SHOW, STATUS, ACCEPT] = ["mcp__vans__show_page", "mcp__agent-browser__agent_browser_dialog_status", "mcp__agent-browser__agent_browser_dialog_accept"];
+  const w = await working(2, [...ONE_THING, ...answer(9000, "可以")]);
+  const asks = async (message: string) => {
+    await w.does("m1", STATUS);
+    w.buddy.toolGate.learn(STATUS, "m1", JSON.stringify({ response: { data: { hasDialog: true, message } } }));
+  };
+  await w.does("m1", SHOW);
+  await asks("要套用嗎？");
+  const accept = w.step("m1", ACCEPT);
+  await w.pass();
+  assert.equal(accept.result, null);
+  const result = w.buddy.permissionRequest(permission(ACCEPT), "m1");
+  await w.does("m2", SHOW);
+  w.buddy.memberChanged("m2", false);
+  w.buddy.say(question("要套用嗎？", "m1"));
+  await w.to(13_000);
+  assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionLater("m1"));
+  assert.equal(await result, "no");
+  await accept.end(false);
+  const refused = async () => {
+    const one = w.step("m1", ACCEPT);
+    await w.pass();
+    await one.end(false);
+    return one.result;
+  };
+  assert.equal(await refused(), TEXT.showPageFirst);
+  assert.equal(await w.buddy.permissionRequest(permission(SHOW), "m1"), "yes");
+  await w.does("m1", SHOW);
+  w.buddy.toolGate.learn(SHOW, "m1");
+  assert.equal(await refused(), TEXT.readPageDialog);
+  assert.equal(await w.buddy.permissionRequest(permission(STATUS), "m1"), "yes");
+  await asks("確定刪除？");
+  assert.equal(await refused(), TEXT.needsConsent(["delete"]));
+  await asks("要套用嗎？");
+  await w.does("m1", ACCEPT);
+  assert.equal(await w.buddy.permissionRequest(permission(ACCEPT), "m1"), "yes");
+});
+
 // ---- 「停」 with several at work ----
 
 test("「停」停掉用畫面的那一件，其他的繼續；老師聽到停了哪一件、哪些還在做，畫面讓給下一個", async (t) => {
@@ -758,9 +797,9 @@ test("Claude Code 先報那一步失敗，才說組員停掉了：畫面也等 3
 test("老師同意以後直接做的那一步，停的時候也等 3 秒；還在等權限的那一步不用等", async () => {
   for (const agreed of [true, false]) {
     const w = await working(2, [...ONE_THING, ...answer(9000, "可以")]);
-    w.step("m1", "mcp__vans__open_url");
+    w.step("m1", "mcp__vans__open_page");
     await w.pass();
-    void w.buddy.permissionRequest(permission("mcp__vans__open_url"), "m1");
+    void w.buddy.permissionRequest(permission("mcp__vans__open_page"), "m1");
     w.buddy.say(question("要打開網頁嗎？", "m1"));
     await w.to(13_000);
     if (agreed) assert.equal(w.buddy.answerPermission(1, true), TEXT.permissionAnswered(true));

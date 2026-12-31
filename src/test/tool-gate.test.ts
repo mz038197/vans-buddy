@@ -7,8 +7,8 @@ import { aMoment, atWork, plainGate } from "./fake-gate";
 import { TEXT } from "../core/text";
 import { audio } from "./fakes";
 
-const FILL = "mcp__claude-in-chrome__form_input";
-const SUBMIT = "mcp__claude-in-chrome__computer";
+const FILL = "mcp__agent-desktop__desktop_set_value";
+const SUBMIT = "mcp__agent-desktop__desktop_press";
 const CLICK = "mcp__agent-desktop__desktop_click";
 const FIND = "mcp__vans__find_files";
 
@@ -62,7 +62,7 @@ test("subagent 的步驟不等叫它的那一步；它裡面失敗的步驟，�
 });
 
 test("聽寫時：不用畫面的步驟照做，用畫面的步驟等；貼上以後才繼續", async (t) => {
-  for (const tool of [CLICK, "mcp__vans__show_buddy_tab", "mcp__vans__open_url"]) {
+  for (const tool of [CLICK, "mcp__vans__show_page", "mcp__vans__open_page"]) {
     const w = await atWork(t, [[{ tool: FIND }, { tool }]]);
     await w.pass(3500);
     w.buddy.wakeKeyDown();
@@ -141,10 +141,10 @@ test("關卡看不懂或不認識來的人：回應錯誤，Claude Code 就擋�
   assert.equal(await post("not JSON"), 500);
 });
 
-test("停用 browser_batch 和 desktop_batch，每一個 hook 失敗時都要擋", async (t) => {
+test("停用 desktop_batch，每一個 hook 失敗時都要擋", async (t) => {
   const w = await atWork(t, []);
   const { options } = w.lines().find((line) => line.method === "session/new").params._meta.claudeCode;
-  assert.deepEqual(options.disallowedTools, ["mcp__claude-in-chrome__browser_batch", "mcp__agent-desktop__desktop_batch"]);
+  assert.deepEqual(options.disallowedTools, ["mcp__agent-desktop__desktop_batch"]);
   assert.deepEqual(Object.keys(options.settings.hooks), ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PostToolBatch"]);
   for (const [{ hooks }] of Object.values(options.settings.hooks) as { hooks: { onFailure: string }[] }[][]) assert.deepEqual(hooks.map((h) => h.onFailure), ["block"]);
 });

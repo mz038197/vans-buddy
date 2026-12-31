@@ -266,7 +266,7 @@ test("組員的說明：不自己問老師，告訴組長；直接改原檔，�
     "要問老師，或被關卡擋下時，停下來告訴組長。不要自己問老師",
     "直接改原本的檔案",
     "會改掉一大半，或沒有把握時，自己先複製一份舊的，或先請組長問老師",
-    "## 網頁（Claude in Chrome）",
+    "## 網頁（專用 Chrome）",
   ]) assert.ok(MEMBER_RULES.includes(part), part);
   assert.doesNotMatch(MEMBER_RULES, /ask_teacher|旁白|先問老師|你是「夥伴」/);
 });

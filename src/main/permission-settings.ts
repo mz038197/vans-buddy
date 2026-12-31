@@ -5,13 +5,6 @@ import type { PermissionAsk } from "../core/permissions";
 import type { PermissionRequest } from "./acp";
 
 /**
- * The claude-agent-sdk option that turns on Claude in Chrome (the CLI flag `--chrome`). See ADR-0003.
- * Checked live on 2026-12-01 with claude-agent-acp 0.113.0: it gives the `mcp__claude-in-chrome__*` tools,
- * and an `ask` rule sends a permission request.
- */
-export const CHROME_OPTIONS = { extraArgs: { chrome: null } };
-
-/**
  * Write the `ask` rules to `<work>/.claude/settings.local.json`. Claude Code reads them at the next prompt.
  * Other content of the file stays. Write only inside the 夥伴 工作資料夾, never in the teacher's `~/.claude`.
  */

@@ -23,6 +23,7 @@ test("夥伴資料夾的路徑只從使用者目錄算出來，不碰磁碟", ()
     workspace: path.join(home, ".vansbuddy", "workspace"),
     electron: path.join(home, ".vansbuddy", "electron"),
     agentDesktop: path.join(home, ".vansbuddy", "agent-desktop"),
+    agentBrowser: path.join(home, ".vansbuddy", "agent-browser"),
   });
   assert.deepEqual(readdirSync(home), []);
 });

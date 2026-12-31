@@ -1,6 +1,6 @@
-// The real DeskSystem: Electron shell, Chrome and PowerShell on Windows. No automated tests (see the spec).
+// The real DeskSystem: Electron shell and PowerShell on Windows. No automated tests (see the spec).
 import { shell } from "electron";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,32 +13,13 @@ function programFolders(): string[] {
   return [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA].filter((d): d is string => !!d);
 }
 
-const KNOWN_EXES: Record<string, string> = {
-  "chrome.exe": path.join("Google", "Chrome", "Application", "chrome.exe"),
-};
+/** The Chrome of this computer, or null when it is not installed. */
+export function findChrome(): string | null {
+  return programFolders().map((dir) => path.join(dir, "Google", "Chrome", "Application", "chrome.exe")).find((file) => existsSync(file)) ?? null;
+}
 
 export const windowsDeskSystem: DeskSystem = {
-  openExternal: (url) => shell.openExternal(url),
   openPath: (file) => shell.openPath(file),
-  launch: async (exe, args) => {
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(exe, args, { detached: true, stdio: "ignore", windowsHide: false });
-      child.once("error", reject);
-      child.once("spawn", () => {
-        child.unref();
-        resolve();
-      });
-    });
-  },
-  findExe: (name) => {
-    const rel = KNOWN_EXES[name];
-    if (!rel) return null;
-    for (const dir of programFolders()) {
-      const full = path.join(dir, rel);
-      if (existsSync(full)) return full;
-    }
-    return null;
-  },
   powershell: (script) =>
     new Promise((resolve, reject) => {
       // -EncodedCommand (UTF-16LE base64) keeps Chinese text and quotes intact.

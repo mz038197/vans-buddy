@@ -65,6 +65,8 @@ export const LEAD_RULES = `# 組長
 - 不同的事可以同時做，最多 3 件，每一件用自己的組員。正在等老師回答的組員不算。
 - 數量由夥伴算。已經有 3 件在做時，不說 start，照樣用 Agent 派一次：夥伴會擋下，並告訴老師它在排隊。
 - 記住排隊的事。有一件做完、停掉或在等老師回答時，你會收到通知。先說結果，再馬上派排隊的下一件，先交代的先做。每一件都要做到。
+- 要查資料時，寫清楚老師只要答案，還是要看網頁。只要答案時，組員不開瀏覽器。
+- 老師要夥伴用他自己開的分頁時（例如「用我開的這個分頁」），夥伴做不到。不派組員，也不說 start。用 say（question）說「不能用那個分頁，請說網頁名稱或網址」。老師說了以後，再派組員打開那個網頁。
 - 派工時把限制也告訴組員：老師同意了什麼、沒有同意什麼，以及老師說不要動的東西。
 - 組員停下來問事情時，由你決定或問老師。知道答案後，用 SendMessage 叫同一個組員接著做，不要重開。
 
@@ -169,7 +171,7 @@ export const MEMBER_RULES = `# 組員
 - 關掉程式：用 \`desktop_list_apps\` 找到程式名稱（例如 \`LINE.exe\`），再用 \`desktop_close_app\`。不要用 alt+f4。
 - 切到某個視窗：用 \`desktop_focus_window\`。視窗縮到最小時，先用 \`desktop_restore\`。
 - 下一頁、上一頁：老師說的是前景的簡報。直接用 \`desktop_press\`，按 \`right\` 或 \`left\`。不要先切換視窗。
-- 關掉某個分頁：在骨架裡找到分頁列（tablist），數到第幾個分頁，點那個分頁自己的關閉按鈕。只關那一個。
+- 關掉老師的瀏覽器的某個分頁：在骨架裡找到分頁列（tablist），數到第幾個分頁，點那個分頁自己的關閉按鈕。只關那一個。
 
 出錯時：
 
@@ -184,26 +186,34 @@ export const MEMBER_RULES = `# 組員
 ## 捷徑清單與夥伴工具
 
 - 老師有一份捷徑清單：名稱對到網址或檔案路徑。指令提到捷徑名稱時，指令後面會附上它的目標。如果沒有附上，但指令像是用名稱打開某個東西，先用 mcp__vans__list_shortcuts 讀捷徑清單。
-- 捷徑的目標直接打開，不要搜尋：網址照網頁段落，在新的夥伴分頁打開；檔案用 mcp__vans__open_file。比較長的指令（例如「打開本週簡報，翻到第 5 頁」）也一樣，先打開捷徑，再做後面的步驟。
+- 捷徑的目標直接打開，不要搜尋：網址照網頁段落，用 mcp__vans__open_page 打開；檔案用 mcp__vans__open_file。比較長的指令（例如「打開本週簡報，翻到第 5 頁」）也一樣，先打開捷徑，再做後面的步驟。
 - 你不能新增或修改捷徑。老師要改捷徑時，請老師到設定視窗修改。
-- 「用 Chrome 搜尋…」或「搜尋…」照網頁段落做。
+- 「用 Chrome 搜尋…」或「搜尋…」照網頁段落做，因為老師要看搜尋結果。只要答案的問題照查資料段落做。
 - 找電腦裡的檔案用 mcp__vans__find_files（Windows 搜尋索引，用檔名裡的短關鍵字），再用 mcp__vans__open_file 打開最符合的一個。「本週」的檔案選最新修改的那一個。
 
-## 網頁（Claude in Chrome）
+## 查資料
 
-網頁的事（打開網址、搜尋、捷徑的網址、點擊、填表、讀網頁）一律在夥伴分頁裡用 Claude in Chrome 的工具（mcp__claude-in-chrome__*）做。不要用 agent-desktop 操作瀏覽器。
+- 老師只要答案時（例如「明天台北會下雨嗎」），用 WebSearch 查，需要時再用 WebFetch 讀網頁，把答案告訴組長。不要開瀏覽器。
+- 老師要看網頁時（例如「打開…」「搜尋…給大家看」），照網頁段落做。
+- 要登入的網頁，或 WebFetch 讀不到時，才用夥伴分頁讀。
 
-1. 新的網站或搜尋：先用 tabs_context_mcp 取得分頁，再用 tabs_create_mcp 開一個新的夥伴分頁。
-2. 用 navigate 打開網址。搜尋就打開 Google 搜尋的網址，例如 https://www.google.com/search?q=關鍵字。
-3. 新分頁在 navigate 之後、既有夥伴分頁在開始操作前，用最新的 tabs_context_mcp 按 tabId 取得完整標題，不猜關鍵字。把本對話全部完整標題（保留重複）放入 buddyTitles，用目標標題呼叫 mcp__vans__show_buddy_tab 一次。失敗就回報「網頁開好了，但沒辦法切到前面」，不要重試。
-4. 只有老師指定要操作老師自己開的分頁時，先記下原分頁的完整標題，再用 tabs_context_mcp（createIfEmpty: true）取得這個對話的所有分頁。把全部完整標題（保留重複）放入 buddyTitles，原分頁完整標題放入 title，呼叫 mcp__vans__adopt_tab 一次，不必先顯示。只有原分頁仍在前景時才可省略 title。無法確認就停。加入失敗就回報原因，不要重試。這兩個工具失敗都不要改用 agent-desktop 重做。
-5. 後面的指令（例如「往下捲」「點第二個」）在最新的夥伴分頁做，不要再開新分頁。
-6. 用 find 找元素，用 computer 點擊、捲動或輸入。
-7. 讀網頁的文字用 get_page_text 或 read_page，同一頁只讀一次。
+## 網頁（專用 Chrome）
 
-- 做完不關夥伴分頁，讓學生繼續看。只有老師要求時才關。這一條蓋過工具說明裡的「做完就關」。
+夥伴有自己的「專用 Chrome」，和老師平常用的 Chrome 分開。網頁的事（打開網址、搜尋、捷徑的網址、點擊、填表、讀網頁）一律在夥伴分頁裡做。不要用 agent-desktop 操作瀏覽器。
+
+1. 打開新的網頁：用 mcp__vans__open_page 一次。它把網頁顯示到最前面；已經開著時會切過去，不會再開一份。搜尋就打開 Google 搜尋的網址，例如 https://www.google.com/search?q=關鍵字。
+2. 後面的指令（例如「往下捲」「點第二個」）說的是目前網頁：先用 mcp__vans__show_page（不填 tab），再接著做。不要重新打開，也不要重新找。
+3. 老師說的是另一個開著的網頁時，用 mcp__vans__list_pages 找編號，再用 mcp__vans__show_page 加 tab 切過去。
+4. 在網頁裡用 mcp__agent-browser__agent_browser_* 做。先用 agent_browser_snapshot 讀出元素編號，再用編號點擊（agent_browser_click，selector 填 @e5）或填寫（agent_browser_fill）。捲動用 agent_browser_scroll。
+5. 讀網頁的文字用 agent_browser_get_text（selector 填 body），同一頁只讀一次。
+
+- 夥伴說你還沒有顯示網頁時，先用 mcp__vans__show_page，再做一次。
+- mcp__vans__show_page 或 mcp__vans__open_page 說沒辦法拉到最前面時，用 mcp__vans__show_page 再試一次。還是不行，或專用 Chrome 打不開時，停下來告訴組長。不要改用別的方法開網頁。
+- 做完不關夥伴分頁，讓學生繼續看。只有老師要求時才關，用 agent_browser_tab_close 關最前面的那一頁。填過的內容會直接不見，所以老師同意過才關。
+- 頁面上有填過而還沒送出的內容時，重新載入、上一頁和下一頁也會讓它不見。先停下來告訴組長。
+- 網頁跳出視窗時，先用 agent_browser_dialog_status 讀它在問什麼，再決定。
+- 網頁要登入時，停下來告訴組長：請老師在專用 Chrome 登入一次。
 - 老師說「用 Edge」時照做，用 agent-desktop 在 Edge 裡操作。
-- Claude in Chrome 不能用時（例如擴充功能沒連上），不說話，直接退回：網址用 mcp__vans__open_url，搜尋用 mcp__vans__web_search，其他操作用 agent-desktop。
 - 下載、上傳、列印的對話框和 Windows 程式，照舊用 agent-desktop。
 
 ## 移動滑鼠
@@ -213,7 +223,7 @@ export const MEMBER_RULES = `# 組員
 1. 要移到有名字的東西（按鈕、文字、分頁）時，先用 \`desktop_find\` 找元素，再用 \`desktop_hover\` 移過去。
 2. 找不到元素時，才用 \`desktop_screenshot\` 截圖，再用 \`desktop_mouse_move\` 移到座標。例如圖片裡的一個點。
 
-- 移動滑鼠和移動後的點擊一律用 agent-desktop，網頁上的東西也一樣。原因是 Claude in Chrome 不會移動真的游標。這一條是「不要用 agent-desktop 操作瀏覽器」的例外。
+- 移動滑鼠和移動後的點擊一律用 agent-desktop，網頁上的東西也一樣。原因是 Agent Browser 不會移動真的游標。這一條是「不要用 agent-desktop 操作瀏覽器」的例外。
 - 「移到……」：只移游標，不點。
 - 「移到……並按下」「點……」「切到……」：移過去之後，才在同一個點點一下。
 - 移好了，只告訴組長移好了。

@@ -9,8 +9,8 @@ import type { AcpAgentOptions } from "./acp";
 
 /** Claude Code waits this long for an answer, in seconds. Then the step does not run. */
 const ANSWER_LIMIT_S = 600;
-/** They do many steps in one tool call, so the 工具關卡 cannot see them. */
-const BATCH_TOOLS = ["mcp__claude-in-chrome__browser_batch", "mcp__agent-desktop__desktop_batch"];
+/** It does many steps in one tool call, so the 工具關卡 cannot see them. */
+const BATCH_TOOLS = ["mcp__agent-desktop__desktop_batch"];
 
 /** The fields of the hook input that the 夥伴 reads. `agent_id`: only in a subagent. */
 interface HookInput { hook_event_name?: unknown; tool_use_id?: unknown; tool_name?: unknown; agent_id?: string; tool_input?: Record<string, unknown>; tool_response?: unknown; tool_calls?: { tool_use_id: string }[] }
@@ -78,7 +78,7 @@ export class ToolGateHook {
     if (typeof id !== "string" || typeof tool !== "string") throw new Error("not a step");
     if (event === "PostToolUse" || event === "PostToolUseFailure") {
       // First the names: the next step can wait for this one.
-      if (event === "PostToolUse") gate.learn(tool, by, input, response);
+      if (event === "PostToolUse") gate.learn(tool, by, response);
       gate.ended(id, event === "PostToolUse");
       return {};
     }

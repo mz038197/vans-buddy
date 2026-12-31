@@ -113,7 +113,7 @@ test("每次啟動都是新的 session", async (t) => {
   assert.notEqual(a.agent.sessionId, b.agent.sessionId);
 });
 
-test("每個新的 session（啟動和開新對話）都通知 onSession，夥伴用它給夥伴的分頁群組取新名稱", async (t) => {
+test("每個新的 session（啟動和開新對話）都通知 onSession，夥伴用它忘記舊對話的網頁編號", async (t) => {
   const ids: string[] = [];
   const { agent } = makeAgent("ok", { onSession: (id) => ids.push(id) });
   t.after(() => agent.close());
