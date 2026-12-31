@@ -1,5 +1,5 @@
 // The AI 窗 tool of the 夥伴 MCP (VC-55): move the real cursor to the input of an AI 窗 in Orca, and click it when asked.
-// It runs fixed agent-desktop steps through the agent-desktop command port, as the 夥伴分頁 tools do (buddy-tab.ts).
+// It runs fixed agent-desktop steps through the agent-desktop command port, as buddy-pages.ts does.
 // Tests give a fake Orca (src/test/fake-orca.ts). The real port is AgentDesktop.command.
 import { z } from "zod";
 import { defineTool, type BuddyTool } from "./buddy-mcp";

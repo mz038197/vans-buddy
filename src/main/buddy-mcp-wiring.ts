@@ -1,5 +1,5 @@
 // Wires the 夥伴 MCP and the 捷徑清單 to the settings JSON and the settings window.
-// main.ts passes the tools that reach the teacher as `moreTools`.
+// main.ts passes the tools that reach the teacher as `moreTools`, and the 專用 Chrome as `openPage`.
 import { app, ipcMain } from "electron";
 import { commandNote } from "../core/command-note";
 import type { BuddyLanguage } from "../core/language";
@@ -9,9 +9,9 @@ import { windowsDeskSystem } from "./desk-system";
 import { deskTools } from "./desk-tools";
 import type { SettingsStore } from "./settings";
 
-export async function wireBuddyMcp(settings: SettingsStore, moreTools: BuddyTool[], stopSignal?: StopSignal): Promise<BuddyMcp> {
+export async function wireBuddyMcp(settings: SettingsStore, moreTools: BuddyTool[], openPage: (file: string, stopped?: AbortSignal) => Promise<unknown>, stopSignal?: StopSignal): Promise<BuddyMcp> {
   const shortcuts = () => settings.load().shortcuts;
-  const mcp = await startBuddyMcp([...deskTools(createDeskActions(windowsDeskSystem, shortcuts)), ...moreTools], stopSignal);
+  const mcp = await startBuddyMcp([...deskTools(createDeskActions(windowsDeskSystem, shortcuts, openPage)), ...moreTools], stopSignal);
   app.on("will-quit", () => void mcp.close());
 
   // Only the settings window writes the 捷徑清單. No MCP tool does.

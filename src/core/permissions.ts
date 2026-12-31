@@ -10,9 +10,9 @@ export interface PermissionSwitches {
   files: boolean;
   /** 操作畫面: agent-desktop. */
   desktop: boolean;
-  /** 瀏覽器: Claude in Chrome and the 夥伴分頁 tools. */
+  /** 瀏覽器: the pages in the 專用 Chrome (Agent Browser). */
   browser: boolean;
-  /** 上網: web search, read web pages, open a web address. */
+  /** 上網: web search and read web pages, without a browser. */
   web: boolean;
 }
 
@@ -47,11 +47,11 @@ export const SWITCH_RULES: Record<PermissionSwitch, string[]> = {
   files: ["Edit", "Write", "NotebookEdit"],
   // go_to_ai_window of the 夥伴 MCP moves the real cursor and clicks (VC-55), so it counts as 操作畫面 too.
   desktop: ["mcp__agent-desktop", "mcp__vans__go_to_ai_window"],
-  // The 夥伴分頁 tools of the 夥伴 MCP drive Chrome too (ADR-0004), so they count as 瀏覽器, not as 操作畫面.
-  browser: ["mcp__claude-in-chrome", "mcp__vans__show_buddy_tab", "mcp__vans__adopt_tab"],
-  // The 夥伴 MCP tools that reach the web count as 上網. open_file and find_files stay outside every switch:
+  // The page tools of the 夥伴 MCP drive Chrome too (ADR-0013), so they count as 瀏覽器, not as 操作畫面.
+  browser: ["mcp__agent-browser", ...["open_page", "show_page", "list_pages"].map((tool) => `mcp__vans__${tool}`)],
+  // open_file and find_files stay outside every switch:
   // they only open or find a file on this computer, and none of the five switches in spec #9 covers that.
-  web: ["WebSearch", "WebFetch", "mcp__vans__web_search", "mcp__vans__open_url"],
+  web: ["WebSearch", "WebFetch"],
 };
 
 /** The rules for the switches that are off. All on gives no rules. */

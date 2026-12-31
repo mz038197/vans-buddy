@@ -9,12 +9,14 @@ import type { CallBuddyPorts, Clock, MicrophoneEvents } from "../core/ports";
 import { AcpAgent, type AcpAgentOptions, type McpServer } from "./acp";
 import { loggedAgent } from "./logged-agent";
 import { DESKTOP_DISALLOWED_TOOLS } from "./agent-desktop";
+import { AgentBrowser, BROWSER_DISALLOWED_TOOLS, findAgentBrowser } from "./agent-browser";
+import { BuddyPages, buddyPageTools } from "./buddy-pages";
+import { findChrome } from "./desk-system";
 import { wireAgentDesktop } from "./agent-desktop-ipc";
 import { aiWindowTools } from "./ai-window";
 import { wireCalls } from "./call-page";
 import { monthlyUsageText } from "./live-usage";
 import { commandContext, wireBuddyMcp } from "./buddy-mcp-wiring";
-import { buddyGroupName, buddyTabTools } from "./buddy-tab";
 import { wireEarphoneKey } from "./earphone-key-ipc";
 import { BUDDY_SIZE, previewBounds } from "./preview-bounds";
 import { BUDDY_WINDOW_STYLE } from "./look";
@@ -22,7 +24,6 @@ import { wireLook } from "./look-ipc";
 import { askRulesFile, wirePermissions } from "./permission-ipc";
 import { wireHeardWords } from "./heard-words-ipc";
 import { wireLanguage } from "./language-ipc";
-import { CHROME_OPTIONS } from "./permission-settings";
 import { ApiKeyStore, SettingsStore } from "./settings";
 import { teamTools } from "./teacher-tools";
 import { teamAgentOptions } from "./team-session";
@@ -85,26 +86,29 @@ function start() {
   // The 夥伴 MCP runs in this process. Claude Code gets it at every session/new.
   let vans: McpServer | null = null;
   // The tools of the 組長 reach the 夥伴核心. Claude Code calls them only after buddy.start(), so `buddy` exists then.
-  // The 夥伴分頁 tools, show_buddy_tab (VC-13) and adopt_tab (VC-14), run fixed agent-desktop steps through the
-  // agent-desktop command port. adopt_tab takes its time limit from the clock. Each 對話 gets its own 夥伴 tab group
-  // name, 「夥伴 時:分」 from the time its ACP session started (ADR-0004).
-  let groupName = buddyGroupName(clock.now());
-  const tabTools = buddyTabTools(desktop.command, clock, () => groupName);
+  // The pages of the 夥伴 are in its 專用 Chrome (ADR 0013). It stays open when the 夥伴 ends, so nothing closes it here.
+  const browser = new AgentBrowser({ exe: findAgentBrowser(), chrome: findChrome(), home: folder.agentBrowser });
+  try {
+    browser.prepare();
+  } catch (err) {
+    log(`Agent Browser not prepared: ${(err as Error).message}`);
+  }
+  const pages = new BuddyPages(browser.command, browser.facts, desktop.command);
   // The AI 窗 tool, go_to_ai_window (VC-55), moves the real cursor to an AI 窗 in Orca through the same command port.
   const team = () => buddy;
-  const mcpReady = wireBuddyMcp(settings, [...teamTools(team), ...tabTools, ...aiWindowTools(desktop.command)], (call) => team().toolGate.stopSignal(call))
+  const mcpReady = wireBuddyMcp(settings, [...teamTools(team), ...buddyPageTools(pages), ...aiWindowTools(desktop.command)], (file, stopped) => pages.openFile(file, stopped), (call) => team().toolGate.stopSignal(call))
     .then((mcp) => void (vans = mcp.entry()))
     .catch((err) => console.error("夥伴 MCP did not start:", err));
   const toolGate = new ToolGateHook(() => team().toolGate);
   const gateReady = toolGate.start().catch((err) => console.error("工具關卡 did not start:", err));
   app.on("will-quit", () => toolGate.close());
-  // agent-desktop (#5) and the 夥伴 MCP (#6) both reach every ACP session.
+  // agent-desktop (#5), Agent Browser (VC-792) and the 夥伴 MCP (#6) reach every ACP session.
   // 權限開關 (#9): a permission request goes to the 夥伴核心, and the 組長 asks the teacher.
   const agent = createAgent(
     folder.workspace,
     settings,
-    () => [...desktop.mcpServers(), ...(vans ? [vans] : [])],
-    () => void (groupName = buddyGroupName(clock.now())),
+    () => [...desktop.mcpServers(), ...browser.mcpServers(), ...(vans ? [vans] : [])],
+    () => pages.newConversation(),
     teamAgentOptions(team, toolGate.agentOptions, log),
   );
   app.on("will-quit", () => agent.close());
@@ -239,10 +243,9 @@ function createAgent(
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
     cwd: workDir,
     mcpServers,
-    // CHROME_OPTIONS turns on Claude in Chrome (the 瀏覽器 switch).
     claudeOptions: () => {
       const { disallowedTools = [], ...more } = core.claudeOptions?.() ?? {};
-      return { disallowedTools: [...DESKTOP_DISALLOWED_TOOLS, ...(disallowedTools as string[])], ...CHROME_OPTIONS, ...more };
+      return { disallowedTools: [...DESKTOP_DISALLOWED_TOOLS, ...BROWSER_DISALLOWED_TOOLS, ...(disallowedTools as string[])], ...more };
     },
     onSession,
     promptContext: commandContext(settings),

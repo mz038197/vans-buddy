@@ -59,7 +59,7 @@ test("組長沒有說結果時，指令紀錄照樣寫完成或失敗", async ()
 
 test("組長照樣不能自己上網、開程式或用畫面，可以讀捷徑清單", async () => {
   const w = await reading();
-  for (const tool of ["mcp__vans__open_url", "mcp__vans__web_search", "mcp__agent-desktop__desktop_launch", "Read"]) {
+  for (const tool of ["mcp__vans__open_page", "mcp__agent-browser__agent_browser_click", "WebSearch", "WebFetch", "mcp__agent-desktop__desktop_launch", "Read"]) {
     const step = ask(w, tool, "", tool);
     await w.pass();
     assert.equal(step.result, TEXT.onlyMembersWork, tool);

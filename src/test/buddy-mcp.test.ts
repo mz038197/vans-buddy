@@ -10,8 +10,6 @@ import type { Shortcut } from "../main/settings";
 function fakeDesk(shortcuts: Shortcut[] = []) {
   const done: string[] = [];
   const desk: DeskActions = {
-    openUrl: async (url) => void done.push(`openUrl ${url}`),
-    webSearch: async (query) => void done.push(`webSearch ${query}`),
     findFiles: async (query) => (done.push(`findFiles ${query}`), ["C:\\Users\\T\\Desktop\\本週簡報.pptx"]),
     openFile: async (file) => void done.push(`openFile ${file}`),
     shortcuts: () => shortcuts,
@@ -30,33 +28,29 @@ async function connect(mcp: BuddyMcp, token = mcp.token) {
 
 const text = (r: any) => r.content.map((c: any) => c.text).join("");
 
-test("夥伴 MCP 在同一個程序裡提供五個工具，而且都不會延後載入", async (t) => {
+test("夥伴 MCP 在同一個程序裡提供三個桌面工具，而且都不會延後載入", async (t) => {
   const mcp = await startBuddyMcp(deskTools(fakeDesk().desk));
   t.after(() => mcp.close());
   const client = await connect(mcp);
   t.after(() => client.close());
 
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((x) => x.name).sort(), ["find_files", "list_shortcuts", "open_file", "open_url", "web_search"]);
+  assert.deepEqual(tools.map((x) => x.name).sort(), ["find_files", "list_shortcuts", "open_file"]);
   for (const tool of tools) assert.equal(tool._meta?.["anthropic/alwaysLoad"], true, tool.name);
 });
 
-test("工具呼叫在夥伴程序裡執行：開網址、用 Chrome 搜尋、找檔案再打開", async (t) => {
+test("工具呼叫在夥伴程序裡執行：找檔案再打開", async (t) => {
   const { desk, done } = fakeDesk();
   const mcp = await startBuddyMcp(deskTools(desk));
   t.after(() => mcp.close());
   const client = await connect(mcp);
   t.after(() => client.close());
 
-  await client.callTool({ name: "open_url", arguments: { url: "https://example.edu/course" } });
-  await client.callTool({ name: "web_search", arguments: { query: "卷積神經網路" } });
   const found = await client.callTool({ name: "find_files", arguments: { query: "本週 簡報" } });
   assert.match(text(found), /本週簡報\.pptx/);
   await client.callTool({ name: "open_file", arguments: { path: "C:\\Users\\T\\Desktop\\本週簡報.pptx" } });
 
   assert.deepEqual(done, [
-    "openUrl https://example.edu/course",
-    "webSearch 卷積神經網路",
     "findFiles 本週 簡報",
     "openFile C:\\Users\\T\\Desktop\\本週簡報.pptx",
   ]);
@@ -105,7 +99,7 @@ test("動作失敗時，Claude Code 收到錯誤訊息，不會讓夥伴 MCP 停
   const failed = await client.callTool({ name: "open_file", arguments: { path: "X.pptx" } });
   assert.equal(failed.isError, true);
   assert.match(text(failed), /找不到檔案/);
-  const ok = await client.callTool({ name: "open_url", arguments: { url: "https://example.edu" } });
+  const ok = await client.callTool({ name: "list_shortcuts", arguments: {} });
   assert.notEqual(ok.isError, true);
 });
 

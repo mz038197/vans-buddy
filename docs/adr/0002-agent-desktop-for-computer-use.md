@@ -6,4 +6,4 @@
 
 - 讀取一個 Chrome 視窗大約要 1.8 秒，資料有 4.8 萬個字元，所以組員的規則要求先讀骨架（`--skeleton`），再只讀需要的區域（`--root`）。
 - 第一版的網頁操作也走 agent-desktop。如果太慢或不準，再加入 agent-browser（DOM 層）。
-- 後來另外保留 Claude in Chrome 給網頁操作，見 ADR-0003。
+- 現在網頁用 Agent Browser 操作，見 ADR-0013。用 agent-desktop 的例外：老師說「用 Edge」時、要移動滑鼠時（ADR-0004）、關掉老師瀏覽器的分頁，以及下載、上傳和列印的對話框。

@@ -1,7 +1,6 @@
 // The 夥伴's own text: fixed sentences, error messages, menus and the settings window. It is always 繁體中文:
 // the 夥伴語言 changes only 聽寫 and what Claude Code says in a 指令 (GLOSSARY).
-// Not here: the 夥伴 tab group name 「夥伴 時:分」 and the zh-TW Chrome text (buddy-tab.ts); the words that the
-// teacher says (結尾口令, 固定規則); the text for Claude Code.
+// Not here: the words that the teacher says (結尾口令, 固定規則); the text for Claude Code.
 
 import type { PermissionSwitch } from "./permissions";
 import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
@@ -36,7 +35,7 @@ export const TEXT = {
     commands: "執行指令（Bash、PowerShell）",
     files: "修改檔案",
     desktop: "操作畫面（agent-desktop）",
-    browser: "瀏覽器（Claude in Chrome、顯示夥伴分頁、加入夥伴分頁）",
+    browser: "瀏覽器（夥伴的專用 Chrome）",
     web: "上網（網路搜尋、讀取網頁）",
   } satisfies Record<PermissionSwitch, string>,
   /** The 確認點 question when a switched-off 權限開關 is needed. */
@@ -212,9 +211,15 @@ export const TEXT = {
   membersFull: "夥伴擋住這一步：已經有 3 件事在做，所以這件事先排隊。夥伴會告訴老師它在排隊，你不用說。記住它，有一件做完、停掉或在等老師回答時，再派一次。",
   /** For the 前台. */
   thingWaits: (thing: string) => `${thing ? `「${thing}」` : "這件事"}等前面的事做完再做。`,
-  readFirst: "夥伴擋住這一步，所以沒有做：你離開過畫面，或老師剛回答，視窗的內容可能變了。先用 desktop_snapshot、desktop_find 或 desktop_screenshot 重新讀取視窗，再做一次。內容和老師同意的不一樣時，不要做，停下來告訴組長。",
+  readFirst: "夥伴擋住這一步，所以沒有做：你離開過畫面，或老師剛回答，視窗的內容可能變了。先用 desktop_snapshot、desktop_find 或 desktop_screenshot 重新讀取視窗（夥伴分頁用 agent_browser_snapshot），再做一次。內容和老師同意的不一樣時，不要做，停下來告訴組長。",
   readMessageFirst: "夥伴擋住這一步，所以沒有做：老師又說了話，組長剛剛傳了新的訊息給你，你還沒有看到。先看那則訊息，再決定這一步還要不要做；還要做的話，再呼叫一次。",
   lookFirst: "夥伴擋住這一步，所以沒有做：你在同一批裡才重新讀取視窗，還沒有看到結果。先看讀取的結果。內容和老師同意的一樣時，再做一次；不一樣時，不要做，停下來告訴組長。",
+  // The steps in the 專用 Chrome (ADR 0013).
+  showPageFirst: "夥伴擋住這一步，所以沒有做：你還沒有把要操作的網頁顯示到最前面，或你離開過畫面。先用 show_page（目前網頁不用填 tab）或 open_page，再做一次。",
+  readPageElement: "夥伴擋住這一步，所以沒有做：夥伴不知道這是什麼元素。先用 agent_browser_snapshot 讀網頁，再用裡面的編號點，例如 @e5。不要用 CSS selector 點。",
+  readPageDialog: "夥伴擋住這一步，所以沒有做：先用 agent_browser_dialog_status 讀網頁跳出的視窗在問什麼。",
+  pageToolNotUsed: "夥伴擋住這一步：夥伴不用這個工具。打開和切換網頁用 open_page、show_page 和 list_pages。",
+  pageFieldNotUsed: (fields: string[], allowed: string[]) => `夥伴擋住這一步，所以沒有做：不要填 ${fields.join("、")}。${allowed.length ? `只能填 ${allowed.join("、")}` : "這個工具什麼都不用填"}。`,
   waitedTooLong: "夥伴擋住這一步，所以沒有做：它等了 9 分鐘還沒有輪到，因為別的事還在做。不是做不到。再呼叫一次同一步，繼續等。不要換別的方法做。",
   memberCannotSpeak: "夥伴擋住這一步：組員不能對老師說話。做完或要問老師時，停下來告訴組長。",
   memberCannotPermit: "夥伴擋住這一步：組員不能回答權限請求。等組長問老師。",
@@ -265,6 +270,10 @@ export const TEXT = {
   agentDesktopCannotStart: (message: string) => `agent-desktop 無法啟動：${message}`,
   agentDesktopError: (message: string) => `agent-desktop 出錯：${message}`,
   agentDesktopNoAnswer: (code: number | null) => `agent-desktop 沒有回應（代碼 ${code}）`,
+  noAgentBrowser: "找不到 agent-browser 程式，請重新安裝夥伴（npm install）。",
+  noChrome: "這台電腦找不到 Chrome，請先安裝。",
+  agentBrowserError: (reason: string) => `agent-browser 出錯：${reason || "沒有回應"}。`,
+  tookTooLong: "等太久了",
   noApiKey: "沒有 API Key。請在設定輸入 Classroom API Key，或設定環境變數 VCR_API_KEY。",
   routerTimeout: (seconds: number) => `router 逾時：${seconds} 秒沒有回應`,
   routerStatus: (status: number, body: string) => `router 回應 ${status}：${body}`,
