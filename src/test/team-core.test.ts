@@ -100,7 +100,7 @@ test("buddy.log 記哪個組員的哪一步，還有每一輪、插話和停；�
   await agent.steer("m2", "小明的成績", "zh-TW");
   agent.cancel("m3");
   assert.deepEqual(steps, ["m1 open_file mcp__vans__open_file"]);
-  for (const part of ["m1 step open_file", "agent.prompt m1", "agent.steer m2", "agent.cancel m3"]) assert.ok(lines.some((line) => line.includes(part)), part);
+  for (const part of ["m1 step mcp__vans__open_file", "agent.prompt m1", "agent.steer m2", "agent.cancel m3"]) assert.ok(lines.some((line) => line.includes(part)), part);
   assert.doesNotMatch(lines.join("\n"), /小明/);
 });
 
