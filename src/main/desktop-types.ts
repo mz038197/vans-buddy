@@ -1,4 +1,4 @@
-// The shared types of the agent-desktop command port. The 夥伴分頁 tools (buddy-tab.ts), the AI 窗 tool (ai-window.ts)
+// The shared types of the agent-desktop command port. The page tools (buddy-pages.ts), the AI 窗 tool (ai-window.ts)
 // and their fakes use them. The real port is AgentDesktop.command (agent-desktop.ts).
 
 /**

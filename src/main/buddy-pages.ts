@@ -7,7 +7,6 @@ import { z } from "zod";
 import type { BrowserCommand, ChromeFacts } from "./agent-browser";
 import { defineTool, type BuddyTool } from "./buddy-mcp";
 import { untilStopped, type DesktopCommand, type WindowInfo } from "./desktop-types";
-import { CHROME_TEXT } from "./buddy-tab";
 
 export const PAGE_REASON = {
   noChrome: (reason: string) => `專用 Chrome 打不開：${reason}不要用別的方法開網頁，停下來告訴組長。`,
@@ -18,8 +17,6 @@ export const PAGE_REASON = {
   noTab: (tab: string, pages: string) => `沒有分頁 ${tab}。現在開著：\n${pages}`,
   openedBefore: (page: string) =>
     `這個網址以前開過，那個分頁後來換了網址：\n${page}\n老師要的就是它時，用 show_page 切過去。真的要再開一份時，用 open_page 加 again: true。`,
-  teacherPage: (title: string) =>
-    `目前網頁是老師自己開的分頁「${title}」，用 Claude in Chrome 操作它。老師要的是夥伴分頁時，用 list_pages 找編號，再用 show_page 加 tab。`,
   notWeb: (url: string) => `這不是 http 或 https 網址：${url}`,
 } as const;
 
@@ -32,6 +29,7 @@ interface Tab {
   active: boolean;
 }
 
+const CHROME_APP = "chrome.exe";
 /** The window can come a moment after Chrome starts. */
 const WINDOW_TRIES = 15;
 const WINDOW_WAIT_MS = 100;
@@ -53,8 +51,6 @@ const line = ({ tabId, title, url }: Tab) => `${tabId}「${title}」${url}`;
 const reasonOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export class BuddyPages {
-  /** The title of the 目前網頁 when it is a tab of the teacher. Else the 目前網頁 is the active tab of Agent Browser. */
-  private teacherTab: string | null = null;
   /** By targetId: the addresses that the 夥伴 opened there, and where the tab was after that. */
   private readonly opened = new Map<string, { asked: Set<string>; landed: string }>();
   /** By the address of a file on this computer: when it was changed last, as the 夥伴 showed it. */
@@ -66,18 +62,7 @@ export class BuddyPages {
 
   /** 開新對話. The pages stay open. */
   newConversation(): void {
-    this.teacherTab = null;
     this.told.clear();
-  }
-
-  /** The teacher said 「用我開的這個分頁」, and the 夥伴 works in it now. */
-  usesTeacherTab(title: string): void {
-    this.teacherTab = title;
-  }
-
-  /** The process of the 專用 Chrome, or null when it is not open. */
-  async chromePid(): Promise<number | null> {
-    return (await this.running()) ? (await this.facts()).pid : null;
   }
 
   /** Open a page in front, or show it when it is open already. `again`: open it one more time. */
@@ -98,7 +83,6 @@ export class BuddyPages {
     this.told.set(tabId, targetId);
     // Before the next steps: they can fail, and the page is open then too.
     this.opened.set(targetId, { asked: new Set([samePage(url)]), landed: "" });
-    this.teacherTab = null;
     // Chrome starts with an empty tab.
     for (const tab of tabs) if (EMPTY.test(tab.url)) await this.browser(["tab", "close", tab.tabId]).catch(() => {});
     await this.toFront(stopped);
@@ -127,7 +111,6 @@ export class BuddyPages {
 
   /** Show a page of the 夥伴. Without `tab`: the 目前網頁. */
   async show(tab?: string, stopped?: AbortSignal): Promise<string> {
-    if (!tab && this.teacherTab !== null) throw new Error(PAGE_REASON.teacherPage(this.teacherTab));
     const tabs = (await this.running()) ? await this.tabs() : [];
     if (!tabs.length) throw new Error(PAGE_REASON.noPages);
     const known = tab && this.told.get(tab);
@@ -137,10 +120,9 @@ export class BuddyPages {
   }
 
   async list(): Promise<string> {
-    const teacher = this.teacherTab === null ? "" : `\n目前網頁是老師自己開的分頁「${this.teacherTab}」。`;
     const tabs = (await this.running()) ? await this.named(await this.tabs()) : [];
-    if (!tabs.length) return PAGE_REASON.noPages + teacher;
-    return tabs.map((tab) => line(tab) + (tab.active && this.teacherTab === null ? "（目前網頁）" : "")).join("\n") + teacher;
+    if (!tabs.length) return PAGE_REASON.noPages;
+    return tabs.map((tab) => line(tab) + (tab.active ? "（目前網頁）" : "")).join("\n");
   }
 
   /** Asks without a start of Chrome. */
@@ -167,7 +149,6 @@ export class BuddyPages {
     const asks = tab.active && ((await this.browser(["dialog", "status"])) as { hasDialog?: boolean }).hasDialog === true;
     const page = asks ? (await this.named([tab]))[0]! : ((await this.browser(["tab", tab.targetId])) as Tab);
     this.told.set(page.tabId, tab.targetId);
-    this.teacherTab = null;
     await this.toFront(stopped);
     return `已顯示 ${line(page)}`;
   }
@@ -180,7 +161,7 @@ export class BuddyPages {
       let windows: WindowInfo[] = [];
       for (let i = 0; i < WINDOW_TRIES && !windows.length; i++) {
         if (i) await new Promise((resolve) => setTimeout(resolve, WINDOW_WAIT_MS));
-        windows = (((await desktop(["list-windows", "--app", CHROME_TEXT.app])) ?? []) as WindowInfo[]).filter((win) => win.pid === pid);
+        windows = (((await desktop(["list-windows", "--app", CHROME_APP])) ?? []) as WindowInfo[]).filter((win) => win.pid === pid);
       }
       // list-windows gives the top window first.
       const win = windows.find((one) => one.is_focused) ?? windows.find((one) => !one.minimized) ?? windows[0];

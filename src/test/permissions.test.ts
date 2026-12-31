@@ -11,8 +11,8 @@ test("權限開關：關掉「上網」後，也擋住網路搜尋和讀取網�
   assert.ok(!rules.some((r) => r.includes("open_file") || r.includes("find_files")));
 });
 
-test("權限開關：「瀏覽器」管專用 Chrome 和老師自己開的分頁；「操作畫面」也管移到 AI 窗，因為它移動真的游標", () => {
-  for (const rule of ["mcp__agent-browser", "mcp__claude-in-chrome", "mcp__vans__open_page", "mcp__vans__show_page", "mcp__vans__list_pages", "mcp__vans__adopt_tab"]) assert.ok(without("browser").includes(rule), rule);
+test("權限開關：「瀏覽器」管專用 Chrome；「操作畫面」也管移到 AI 窗，因為它移動真的游標", () => {
+  for (const rule of ["mcp__agent-browser", "mcp__vans__open_page", "mcp__vans__show_page", "mcp__vans__list_pages"]) assert.ok(without("browser").includes(rule), rule);
   assert.ok(without("desktop").includes("mcp__vans__go_to_ai_window"));
 });
 

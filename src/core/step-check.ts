@@ -40,15 +40,14 @@ const GMAIL_SENDS = /^mcp__.*gmail_+(?:send_message|send_email|reply|forward)$/i
 const GMAIL_DELETES = /^mcp__.*gmail_+(?:trash|delete)_(?:message|thread)$/i;
 
 const SHELLS = new Set(["Bash", "PowerShell", "Monitor"]);
-const CLICKS = new Set(["left_click", "double_click", "triple_click"]);
-const isClick = (tool: string, { action }: StepInput) =>
-  /^mcp__agent-desktop__desktop_(?:click|double_click|triple_click)$/.test(tool) || tool === `${PAGE}click` || (tool === "mcp__claude-in-chrome__computer" && CLICKS.has(text(action)));
+const isClick = (tool: string) =>
+  /^mcp__agent-desktop__desktop_(?:click|double_click|triple_click)$/.test(tool) || tool === `${PAGE}click`;
 
 /** The keys that the step presses. Agent Browser names them 「Control+w」. */
 function keysOf(tool: string, input: StepInput): string {
   if (tool === "mcp__agent-desktop__desktop_press") return text(input.combo);
   if (tool === `${PAGE}press`) return text(input.key).replace(/control/gi, "ctrl").replace(/meta|command/gi, "cmd");
-  return tool === "mcp__claude-in-chrome__computer" && input.action === "key" ? text(input.text) : "";
+  return "";
 }
 
 /** All the kinds that the step shows. `name`: the name of the element that it points at, or the words of the dialog that it accepts, when they are known. */
@@ -64,8 +63,6 @@ export function seenActions(tool: string, input: StepInput, name?: string): Conf
   if (tool === `${PAGE}tab_close`) return ["close"];
   if (tool === `${PAGE}dialog_accept`) return DIALOG_WORDS.flatMap(([action, words]) => (words.test(name ?? "") ? [action] : []));
   if (keysOf(tool, input).toLowerCase().split(/\s+/).some((key) => CLOSE_KEYS.has(key))) return ["close"];
-  // It throws away what the teacher wrote in the page.
-  if (tool === "mcp__claude-in-chrome__navigate" && input.force === true) return ["close"];
-  if (name === undefined || !isClick(tool, input)) return [];
+  if (name === undefined || !isClick(tool)) return [];
   return BUTTONS.flatMap(([action, names]) => (names.has(buttonName(name)) ? [action] : []));
 }

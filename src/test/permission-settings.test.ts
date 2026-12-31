@@ -51,20 +51,19 @@ test("ACP 權限請求：工具名稱取自 _meta.claudeCode.toolName，標題�
   const options = [{ optionId: "allow-once", name: "Yes", kind: "allow_once" as const }];
   const ask = permissionAsk({
     sessionId: "s1",
-    toolCall: { toolCallId: "t1", title: "claude-in-chrome: tabs_context_mcp", _meta: { claudeCode: { toolName: "mcp__claude-in-chrome__tabs_context_mcp" } } },
+    toolCall: { toolCallId: "t1", title: "agent-browser: agent_browser_click", _meta: { claudeCode: { toolName: "mcp__agent-browser__agent_browser_click" } } },
     options,
   });
-  assert.deepEqual(ask, { tool: "mcp__claude-in-chrome__tabs_context_mcp", title: "claude-in-chrome: tabs_context_mcp", options });
+  assert.deepEqual(ask, { tool: "mcp__agent-browser__agent_browser_click", title: "agent-browser: agent_browser_click", options });
   assert.equal(permissionAsk({ sessionId: "s1", toolCall: { toolCallId: "t2" }, options: [] }).tool, undefined);
 });
 
-test("設定視窗有五個權限開關，包含瀏覽器（Claude in Chrome 透過 ACP 可以用）", () => {
+test("設定視窗有五個權限開關，包含瀏覽器", () => {
   assert.deepEqual(PERMISSION_SWITCHES.map((s) => s.name), ["commands", "files", "desktop", "browser", "web"]);
 });
 
-test("設定視窗的「瀏覽器」開關也說出它管專用 Chrome 和 Claude in Chrome", () => {
+test("設定視窗的「瀏覽器」開關說出它管專用 Chrome", () => {
   const browser = PERMISSION_SWITCHES.find((s) => s.name === "browser")!;
   assert.match(browser.label, /^瀏覽器/);
-  assert.match(browser.label, /Claude in Chrome/);
   assert.match(browser.label, /專用 Chrome/);
 });

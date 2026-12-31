@@ -22,13 +22,13 @@ const COMMAND_LIMIT_MS = 20_000;
 const FACTS_LIMIT_MS = 3000;
 
 /**
- * Agent Browser tools that Claude Code does not get. Only the 夥伴 opens and switches pages, so that no page opens two times and the class sees it.
- * The others run scripts or saved tasks, which the 工具關卡 cannot read.
+ * Browser tools that Claude Code does not get. Claude in Chrome: the pages are only in the 專用 Chrome, but Claude Code can have it on by default. Only the 夥伴 opens and switches pages, so that no page opens two times and the class sees it.
+ * The other tools of Agent Browser here run scripts or saved tasks, which the 工具關卡 cannot read.
  */
-export const BROWSER_DISALLOWED_TOOLS = [
+export const BROWSER_DISALLOWED_TOOLS = ["mcp__claude-in-chrome", ...[
   "tools_profiles", "open", "read", "eval", "close", "tab_new", "tab_list", "tab_switch",
   "flow_list", "flow_run", "flow_steps", "flow_save",
-].map((tool) => `mcp__${BROWSER_SERVER}__agent_browser_${tool}`);
+].map((tool) => `mcp__${BROWSER_SERVER}__agent_browser_${tool}`)];
 
 export interface AgentBrowserOptions {
   /** The Agent Browser program, or null when it is not installed. */

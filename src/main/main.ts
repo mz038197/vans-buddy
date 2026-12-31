@@ -17,7 +17,6 @@ import { aiWindowTools } from "./ai-window";
 import { wireCalls } from "./call-page";
 import { monthlyUsageText } from "./live-usage";
 import { commandContext, wireBuddyMcp } from "./buddy-mcp-wiring";
-import { buddyGroupName, buddyTabTools } from "./buddy-tab";
 import { wireEarphoneKey } from "./earphone-key-ipc";
 import { BUDDY_SIZE, previewBounds } from "./preview-bounds";
 import { BUDDY_WINDOW_STYLE } from "./look";
@@ -25,7 +24,6 @@ import { wireLook } from "./look-ipc";
 import { askRulesFile, wirePermissions } from "./permission-ipc";
 import { wireHeardWords } from "./heard-words-ipc";
 import { wireLanguage } from "./language-ipc";
-import { CHROME_OPTIONS } from "./permission-settings";
 import { ApiKeyStore, SettingsStore } from "./settings";
 import { teamTools } from "./teacher-tools";
 import { teamAgentOptions } from "./team-session";
@@ -96,13 +94,9 @@ function start() {
     log(`Agent Browser not prepared: ${(err as Error).message}`);
   }
   const pages = new BuddyPages(browser.command, browser.facts, desktop.command);
-  // adopt_tab (VC-14) works in the Chrome of the teacher: fixed agent-desktop steps through the agent-desktop command port.
-  // It takes its time limit from the clock. Each 對話 gets its own 夥伴 tab group name, 「夥伴 時:分」 from the time its ACP session started (ADR-0004).
-  let groupName = buddyGroupName(clock.now());
-  const tabTools = buddyTabTools(desktop.command, clock, () => groupName, pages);
   // The AI 窗 tool, go_to_ai_window (VC-55), moves the real cursor to an AI 窗 in Orca through the same command port.
   const team = () => buddy;
-  const mcpReady = wireBuddyMcp(settings, [...teamTools(team), ...buddyPageTools(pages), ...tabTools, ...aiWindowTools(desktop.command)], (file, stopped) => pages.openFile(file, stopped), (call) => team().toolGate.stopSignal(call))
+  const mcpReady = wireBuddyMcp(settings, [...teamTools(team), ...buddyPageTools(pages), ...aiWindowTools(desktop.command)], (file, stopped) => pages.openFile(file, stopped), (call) => team().toolGate.stopSignal(call))
     .then((mcp) => void (vans = mcp.entry()))
     .catch((err) => console.error("夥伴 MCP did not start:", err));
   const toolGate = new ToolGateHook(() => team().toolGate);
@@ -114,10 +108,7 @@ function start() {
     folder.workspace,
     settings,
     () => [...desktop.mcpServers(), ...browser.mcpServers(), ...(vans ? [vans] : [])],
-    () => {
-      groupName = buddyGroupName(clock.now());
-      pages.newConversation();
-    },
+    () => pages.newConversation(),
     teamAgentOptions(team, toolGate.agentOptions, log),
   );
   app.on("will-quit", () => agent.close());
@@ -252,10 +243,9 @@ function createAgent(
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
     cwd: workDir,
     mcpServers,
-    // CHROME_OPTIONS turns on Claude in Chrome (the 瀏覽器 switch).
     claudeOptions: () => {
       const { disallowedTools = [], ...more } = core.claudeOptions?.() ?? {};
-      return { disallowedTools: [...DESKTOP_DISALLOWED_TOOLS, ...BROWSER_DISALLOWED_TOOLS, ...(disallowedTools as string[])], ...CHROME_OPTIONS, ...more };
+      return { disallowedTools: [...DESKTOP_DISALLOWED_TOOLS, ...BROWSER_DISALLOWED_TOOLS, ...(disallowedTools as string[])], ...more };
     },
     onSession,
     promptContext: commandContext(settings),

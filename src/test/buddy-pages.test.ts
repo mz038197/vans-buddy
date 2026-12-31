@@ -133,24 +133,10 @@ test("清單有真正的標題和目前網頁；專用 Chrome 沒開時不會打
   const w = setup();
   assert.equal(await w.pages.list(), PAGE_REASON.noPages);
   await assert.rejects(w.pages.show(), { message: PAGE_REASON.noPages });
-  assert.equal(await w.pages.chromePid(), null);
   assert.ok(!w.log.includes("tab list"));
   await w.pages.open("https://a.example/");
   w.moves("https://a.example/", "真的標題");
   assert.equal(await w.pages.list(), "t2「真的標題」https://a.example/（目前網頁）");
-  assert.equal(await w.pages.chromePid(), PID);
-});
-
-test("老師指定他自己開的分頁以後，目前網頁是那一頁；打開或指定夥伴分頁，或開新對話，就換回來", async () => {
-  const w = setup();
-  await w.pages.open("https://a.example/");
-  for (const back of [() => w.pages.show("t2"), () => w.pages.open("https://a.example/"), async () => w.pages.newConversation()]) {
-    w.pages.usesTeacherTab("成績");
-    await assert.rejects(w.pages.show(), { message: PAGE_REASON.teacherPage("成績") });
-    assert.match(await w.pages.list(), /老師自己開的分頁「成績」/);
-    await back();
-    await w.pages.show();
-  }
 });
 
 test("拉不到最前面：說網頁開著，再顯示一次就好，不會再開；縮到最小時先還原", async () => {

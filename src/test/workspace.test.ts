@@ -68,15 +68,10 @@ test("組員的規則：網頁開在專用 Chrome，後面的指令接著用目�
   assert.match(section, /再試一次.*還是不行.*告訴組長.*不要改用別的方法/);
   assert.match(section, /用 Edge.*agent-desktop/);
   assert.match(section, /下載.*上傳.*列印.*對話框.*Windows 程式.*agent-desktop/);
-  assert.doesNotMatch(section, /mcp__claude-in-chrome__/);
 });
 
-test("組員的規則：只有老師指定他自己開的分頁時，才用 Claude in Chrome；只加入一次，不手動重做", () => {
-  const section = rulesSection("## 老師自己開的分頁");
-  assert.match(section, /用我開的這個分頁.*mcp__claude-in-chrome__/);
-  assert.match(section, /tabs_context_mcp[\s\S]*title.*url.*buddyTabs.*mcp__vans__adopt_tab 一次.*失敗.*不要重試/);
-  assert.doesNotMatch(section, /將分頁加入群組|刪除群組|從群組中移除/);
-  assert.equal(MEMBER_RULES.split("mcp__claude-in-chrome__").length, 2, "in no other section");
+test("老師要夥伴用他自己開的分頁時：組長說不能用，問網頁名稱或網址，不派組員", () => {
+  assert.match(LEAD_RULES, /用我開的這個分頁.*做不到.*不派組員.*say（question）.*不能用那個分頁，請說網頁名稱或網址.*老師說了以後.*打開那個網頁/);
 });
 
 test("組員的規則：老師只要答案時用 WebSearch 和 WebFetch，不開瀏覽器；要看網頁時才開", () => {
@@ -87,7 +82,7 @@ test("組員的規則：老師只要答案時用 WebSearch 和 WebFetch，不開
 });
 
 test("規則裡沒有刪掉的工具", () => {
-  assert.doesNotMatch(LEAD_RULES + MEMBER_RULES, /show_buddy_tab|open_url|web_search/);
+  assert.doesNotMatch(LEAD_RULES + MEMBER_RULES, /show_buddy_tab|adopt_tab|open_url|web_search|claude-in-chrome|Claude in Chrome/);
 });
 
 test("組員的規則：移到或切到 AI 窗時用 mcp__vans__go_to_ai_window，不用 desktop_find", () => {
@@ -105,7 +100,7 @@ test("組員的規則：移動滑鼠到有名字的東西，先用 desktop_find 
 test("組員的規則：移動滑鼠和移動後的點擊用 agent-desktop，網頁上的東西也一樣", () => {
   const section = rulesSection("## 移動滑鼠");
   assert.match(section, /移動滑鼠和移動後的點擊.*agent-desktop.*網頁上的東西也一樣/);
-  assert.match(section, /Claude in Chrome 不會移動真的游標/);
+  assert.match(section, /Agent Browser 不會移動真的游標/);
 });
 
 test("組員的規則：「移到……」只移游標；「移到……並按下」「點……」「切到……」才點一下", () => {

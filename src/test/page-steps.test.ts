@@ -31,7 +31,7 @@ function work() {
     let blocked: string | null | undefined;
     void gate.mayRun(call, name, by, input).then((answer) => (blocked = answer));
     await flush();
-    if (blocked === null) gate.learn(name, by, input, result);
+    if (blocked === null) gate.learn(name, by, result);
     if (blocked !== undefined) {
       gate.ended(call, blocked === null);
       gate.batchOver([call], by);

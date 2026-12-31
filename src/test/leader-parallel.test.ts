@@ -592,7 +592,7 @@ test("權限開關關掉時，老師同意按網頁的視窗：別的組員換�
   const w = await working(2, [...ONE_THING, ...answer(9000, "可以")]);
   const asks = async (message: string) => {
     await w.does("m1", STATUS);
-    w.buddy.toolGate.learn(STATUS, "m1", {}, JSON.stringify({ response: { data: { hasDialog: true, message } } }));
+    w.buddy.toolGate.learn(STATUS, "m1", JSON.stringify({ response: { data: { hasDialog: true, message } } }));
   };
   await w.does("m1", SHOW);
   await asks("要套用嗎？");

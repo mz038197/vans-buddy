@@ -1,7 +1,6 @@
 // The 夥伴's own text: fixed sentences, error messages, menus and the settings window. It is always 繁體中文:
 // the 夥伴語言 changes only 聽寫 and what Claude Code says in a 指令 (GLOSSARY).
-// Not here: the 夥伴 tab group name 「夥伴 時:分」 and the zh-TW Chrome text (buddy-tab.ts); the words that the
-// teacher says (結尾口令, 固定規則); the text for Claude Code.
+// Not here: the words that the teacher says (結尾口令, 固定規則); the text for Claude Code.
 
 import type { PermissionSwitch } from "./permissions";
 import { DEFAULT_LANGUAGE, type BuddyLanguage } from "./language";
@@ -36,7 +35,7 @@ export const TEXT = {
     commands: "執行指令（Bash、PowerShell）",
     files: "修改檔案",
     desktop: "操作畫面（agent-desktop）",
-    browser: "瀏覽器（夥伴的專用 Chrome、Claude in Chrome）",
+    browser: "瀏覽器（夥伴的專用 Chrome）",
     web: "上網（網路搜尋、讀取網頁）",
   } satisfies Record<PermissionSwitch, string>,
   /** The 確認點 question when a switched-off 權限開關 is needed. */

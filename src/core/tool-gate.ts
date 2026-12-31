@@ -58,13 +58,8 @@ const LOST_MS = 5000;
 /** A step can wait long. The gate answers before the hook of Claude Code gives up (ANSWER_LIMIT_S), so both know the same. */
 const WAIT_LIMIT_MS = 9 * 60_000;
 
-/** These bring a window to the front, or work in the page that is there. They are outside the 權限開關 「操作畫面」. */
-const FRONT_TOOLS = new Set([
-  ...["adopt_tab", "open_file"].map((tool) => `mcp__vans__${tool}`),
-  // They can open a new Chrome window.
-  ...["tabs_context_mcp", "tabs_create_mcp"].map((tool) => `mcp__claude-in-chrome__${tool}`),
-]);
-export const usesScreen = (tool: string) => switchForTool(tool) === "desktop" || FRONT_TOOLS.has(tool) || showsPage(tool) || inPage(tool);
+/** open_file and the page tools are outside the 權限開關 「操作畫面」, but they bring a window to the front or work in it. */
+export const usesScreen = (tool: string) => switchForTool(tool) === "desktop" || tool === "mcp__vans__open_file" || showsPage(tool) || inPage(tool);
 /** Only the 組長 reads the answer of the teacher, so no subagent can register a 同意. */
 const REGISTER_CONSENT = "mcp__vans__register_consent";
 /** ACP does not show these calls in time, or not at all (claude-agent-acp 0.113.0). So the gate can hear of one for the first time when it asks. */
@@ -108,8 +103,8 @@ export class ToolGate {
   }
 
   /** A step gave a result. The gate reads the names of the elements in it. */
-  learn(tool: string, by = "", input: StepInput = {}, response?: unknown): void {
-    this.names.learn(by, tool, input, response);
+  learn(tool: string, by = "", response?: unknown): void {
+    this.names.learn(by, tool, response);
   }
 
   /** The teacher agreed: `agent` may do these kinds of steps, until dropConsent() or turnOver(). `agent`: as the hooks name it. */

@@ -7,8 +7,8 @@ import { aMoment, atWork, plainGate } from "./fake-gate";
 import { TEXT } from "../core/text";
 import { audio } from "./fakes";
 
-const FILL = "mcp__claude-in-chrome__form_input";
-const SUBMIT = "mcp__claude-in-chrome__computer";
+const FILL = "mcp__agent-desktop__desktop_set_value";
+const SUBMIT = "mcp__agent-desktop__desktop_press";
 const CLICK = "mcp__agent-desktop__desktop_click";
 const FIND = "mcp__vans__find_files";
 
@@ -141,10 +141,10 @@ test("關卡看不懂或不認識來的人：回應錯誤，Claude Code 就擋�
   assert.equal(await post("not JSON"), 500);
 });
 
-test("停用 browser_batch 和 desktop_batch，每一個 hook 失敗時都要擋", async (t) => {
+test("停用 desktop_batch，每一個 hook 失敗時都要擋", async (t) => {
   const w = await atWork(t, []);
   const { options } = w.lines().find((line) => line.method === "session/new").params._meta.claudeCode;
-  assert.deepEqual(options.disallowedTools, ["mcp__claude-in-chrome__browser_batch", "mcp__agent-desktop__desktop_batch"]);
+  assert.deepEqual(options.disallowedTools, ["mcp__agent-desktop__desktop_batch"]);
   assert.deepEqual(Object.keys(options.settings.hooks), ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PostToolBatch"]);
   for (const [{ hooks }] of Object.values(options.settings.hooks) as { hooks: { onFailure: string }[] }[][]) assert.deepEqual(hooks.map((h) => h.onFailure), ["block"]);
 });
