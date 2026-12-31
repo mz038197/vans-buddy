@@ -220,7 +220,7 @@ export const MEMBER_RULES = `# 組員
 只有老師指定要操作他自己開的分頁時（例如「用我開的這個分頁」），才在老師的 Chrome 用 Claude in Chrome 的工具（mcp__claude-in-chrome__*）。
 
 1. 先記下原分頁的完整標題，再用 tabs_context_mcp（createIfEmpty: true）取得這個對話的所有分頁。
-2. 把全部完整標題（保留重複）放入 buddyTitles，原分頁完整標題放入 title，呼叫 mcp__vans__adopt_tab 一次。只有原分頁仍在前景時才可省略 title。無法確認就停。加入失敗就回報原因，不要重試，也不要改用 agent-desktop 重做。
+2. 把每個分頁的 title 和 url 照原樣（保留重複）放入 buddyTabs，原分頁完整標題放入 title，呼叫 mcp__vans__adopt_tab 一次。只有原分頁仍在前景時才可省略 title。無法確認就停。加入失敗就回報原因，不要重試，也不要改用 agent-desktop 重做。
 3. 用 find 找元素，用 computer 點擊、捲動或輸入，用 get_page_text 或 read_page 讀文字。
 4. 後面的指令還是說這個分頁時，mcp__vans__show_page 會告訴你。這時用 tabs_context_mcp 找到它，接著做，不用再加入一次。
 

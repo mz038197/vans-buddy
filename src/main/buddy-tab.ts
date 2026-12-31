@@ -11,6 +11,8 @@ export const CHROME_TEXT = {
   app: "chrome.exe",
   /** The note that Chrome adds to the name of a tab in a group, for example ` - 屬於「✅Claude」群組`. */
   groupNote: /\s*-\s*屬於「([^」]*)」群組$/,
+  /** The name of an empty tab. */
+  emptyTab: "新分頁",
   /** The item of the tab context menu that opens the group submenu. Only a tab in no group has it. */
   addToGroup: "將分頁加入群組",
   /**
@@ -99,6 +101,11 @@ async function findTabs(command: DesktopCommand, windowId: string, text?: string
 
 /** The tab title without Chrome's group note. */
 export const tabTitle = (name: string) => name.replace(CHROME_TEXT.groupNote, "");
+
+/** The address of an empty tab. Claude in Chrome gives its title as 「New Tab」 on zh-TW Chrome too. */
+const EMPTY_TAB = /^chrome:\/\/(?:newtab|new-tab-page)\/?$/;
+/** The title that Chrome shows for a tab of tabs_context_mcp. Only the address tells an empty tab: a web page can have any title. */
+const titleInChrome = ({ title, url }: { title: string; url: string }) => (EMPTY_TAB.test(url) ? CHROME_TEXT.emptyTab : title);
 
 /** The group in the name of a tab, or "" when the tab is in no group. */
 const groupOf = (name: string) => CHROME_TEXT.groupNote.exec(name)?.[1] ?? "";
@@ -437,7 +444,7 @@ export async function adoptTab(
 
 /** `groupName` gives the 夥伴 tab group name of the current 對話 (buddyGroupName of the session start). `pages`: the 專用 Chrome, which is not the teacher's. */
 export function buddyTabTools(command: DesktopCommand, clock: Clock, groupName: () => string, pages: { chromePid(): Promise<number | null>; usesTeacherTab(title: string): void }): BuddyTool[] {
-  const buddyTitles = z.array(z.string().min(1)).min(1).describe("All full tab titles from this conversation's tabs_context_mcp, including duplicates.");
+  const buddyTabs = z.array(z.object({ title: z.string(), url: z.string() })).min(1).describe("The title and url of every tab from this conversation's tabs_context_mcp, exactly as given, including duplicates.");
   return [
     defineTool({
       name: "adopt_tab",
@@ -445,11 +452,11 @@ export function buddyTabTools(command: DesktopCommand, clock: Clock, groupName: 
         "Use the latest tabs_context_mcp list. Stop on failure. Never retry.",
       inputSchema: {
         title: z.string().min(1).optional().describe("Exact teacher tab title. Omit only if the original tab is still selected in front."),
-        buddyTitles,
+        buddyTabs,
       },
-      run: async ({ title, buddyTitles }, { stopped }) => {
+      run: async ({ title, buddyTabs }, { stopped }) => {
         try {
-          const tab = await adoptTab(command, clock, groupName(), buddyTitles, title, () => pages.chromePid(), undefined, undefined, stopped);
+          const tab = await adoptTab(command, clock, groupName(), buddyTabs.map(titleInChrome), title, () => pages.chromePid(), undefined, undefined, stopped);
           pages.usesTeacherTab(tab.title);
           return tab.already ? `「${tab.title}」已經在群組裡，可以操作了。` : `已把「${tab.title}」加入群組，可以操作了。`;
         } catch (err) {

@@ -17,8 +17,13 @@ const noPages = { chromePid: async () => null, usesTeacherTab: () => {} };
 function adopt(command: DesktopCommand, clock = new FakeClock(), pages: Parameters<typeof buddyTabTools>[3] = noPages) {
   const tool = buddyTabTools(command, clock, () => SESSION, pages).find((t) => t.name === "adopt_tab");
   assert.ok(tool, "adopt_tab exists");
-  return async (title?: string, buddyTitles = ["新分頁"]) => tool.run({ title, buddyTitles }, { signal: new AbortController().signal });
+  return async (title?: string, buddyTabs = [BLANK]) => tool.run({ title, buddyTabs }, { signal: new AbortController().signal });
 }
+
+/** The empty tab of a new group, as tabs_context_mcp gives it (real Chrome, 2026-12-31). Its title is English, but zh-TW Chrome shows 「新分頁」. */
+const BLANK = { title: "New Tab", url: "chrome://newtab/" };
+/** A tab with a web page, as tabs_context_mcp gives it. */
+const web = (title: string) => ({ title, url: "https://example.com/" });
 
 /** A 夥伴分頁 of this 對話: the 夥伴 tab group is in its window. */
 const BUDDY = inGroup("新分頁", LIVE);
@@ -30,10 +35,36 @@ async function settle() {
 
 test("加入夥伴分頁：用本對話完整分頁清單確認 Claude 群組，再改名並加入原先選取的分頁", async () => {
   const d = fakeChrome([{ id: "w", tabs: ["Gmail", inGroup("舊的", "✅Claude"), inGroup("清單", "⌛Claude")] }]);
-  await adopt(d.command)("Gmail", ["清單"]);
+  await adopt(d.command)("Gmail", [web("清單")]);
   assert.deepEqual(d.tabs("w"), [inGroup("Gmail", SESSION), inGroup("舊的", "✅Claude"), inGroup("清單", SESSION)]);
   assert.equal(d.clipboard(), "老師的文字");
   assert.deepEqual(d.pageKeys, []);
+});
+
+for (const url of ["chrome://newtab/", "chrome://new-tab-page/"]) {
+  test(`加入夥伴分頁：新對話的群組只有空白分頁時，用網址 ${url} 認出它，不管擴充功能給的標題`, async () => {
+    for (const title of ["New Tab", "新分頁", ""]) {
+      const d = fakeChrome([{ id: "w", tabs: ["Notion", "维基百科，自由的百科全书", inGroup("新分頁", "Claude")], selected: 1 }], { focused: "w" });
+      const reply = await adopt(d.command)("维基百科，自由的百科全书", [{ title, url }]);
+      assert.match(reply, /已把「维基百科，自由的百科全书」加入群組/);
+      assert.deepEqual(d.tabs("w"), ["Notion", inGroup("维基百科，自由的百科全书", SESSION), inGroup("新分頁", SESSION)]);
+      assert.equal(d.clipboard(), "老師的文字");
+      assert.deepEqual(d.pageKeys, []);
+    }
+  });
+}
+
+test("加入夥伴分頁：同一個對話再加入一頁時，空白分頁和先前加入的分頁都認得，不再改名", async () => {
+  const d = fakeChrome([{ id: "w", tabs: ["Gmail", inGroup("Wiki", LIVE), BUDDY] }]);
+  await adopt(d.command)("Gmail", [web("Wiki"), BLANK]);
+  assert.equal(d.tabs("w")[0], inGroup("Gmail", LIVE));
+  assert.ok(!d.log.some((line) => line.startsWith("clipboard-set")));
+});
+
+test("加入夥伴分頁：網頁的標題剛好是「New Tab」時，不當成空白分頁", async () => {
+  const d = fakeChrome([{ id: "w", tabs: ["Gmail", inGroup("新分頁", "Claude")] }]);
+  await assert.rejects(adopt(d.command)("Gmail", [web("New Tab")]), { message: REASON.noLiveGroup(SESSION) + "不要重試。" });
+  assert.ok(!d.log.some((line) => line.startsWith("mouse-click")));
 });
 
 test("加入夥伴分頁：改名中止時還原剪貼簿，不再送出改名", async () => {
@@ -45,7 +76,7 @@ test("加入夥伴分頁：改名中止時還原剪貼簿，不再送出改名",
     return result;
   };
   const tool = buddyTabTools(command, new FakeClock(), () => SESSION, noPages).find((t) => t.name === "adopt_tab")!;
-  await assert.rejects(async () => tool.run({ title: "Gmail", buddyTitles: ["Wiki"] }, { signal: stop.signal, stopped: stop.signal }));
+  await assert.rejects(async () => tool.run({ title: "Gmail", buddyTabs: [web("Wiki")] }, { signal: stop.signal, stopped: stop.signal }));
   await settle();
   assert.equal(d.clipboard(), "老師的文字");
   assert.equal(d.editorOpen(), false);
@@ -55,7 +86,7 @@ test("加入夥伴分頁：改名中止時還原剪貼簿，不再送出改名",
 test("加入夥伴分頁：不接受名稱只有末尾相同的老師群組或缺少分頁的清單", async () => {
   for (const tabs of [[inGroup("Wiki", "★Claude")], [inGroup("Wiki", "Claude"), inGroup("Mail", "Claude")]]) {
     const d = fakeChrome([{ id: "w", tabs: ["Gmail", ...tabs] }]);
-    await assert.rejects(adopt(d.command)("Gmail", ["Wiki"]), /無法確認.*不要重試/);
+    await assert.rejects(adopt(d.command)("Gmail", [web("Wiki")]), /無法確認.*不要重試/);
     assert.ok(!d.log.some((line) => line.startsWith("mouse-click")));
   }
 });
@@ -109,7 +140,7 @@ test("加入夥伴分頁：分頁在背後的視窗時，先把那個視窗拉�
 
 test("加入夥伴分頁：分頁已經在這個對話的夥伴分頁群組裡時（不管狀態符號），馬上成功，不按右鍵", async () => {
   const d = fakeChrome([{ id: "w-1", tabs: [inGroup("法國鬥牛犬 - 维基百科", "✅夥伴 14:05")] }]);
-  const reply = await adopt(d.command)("法國鬥牛犬 - 维基百科", ["法國鬥牛犬 - 维基百科"]);
+  const reply = await adopt(d.command)("法國鬥牛犬 - 维基百科", [web("法國鬥牛犬 - 维基百科")]);
   assert.match(reply, /「法國鬥牛犬 - 维基百科」已經在群組裡/);
   assert.ok(!d.log.some((c) => c.startsWith("mouse-click")));
 });
@@ -292,7 +323,7 @@ test("加入夥伴分頁：做到一半組員被停掉時，不再做後面的�
     return result;
   };
   const tool = buddyTabTools(command, new FakeClock(), () => SESSION, noPages).find((t) => t.name === "adopt_tab")!;
-  await assert.rejects(async () => tool.run({ buddyTitles: ["新分頁"] }, { signal: new AbortController().signal, stopped: stop.signal }));
+  await assert.rejects(async () => tool.run({ buddyTabs: [BLANK] }, { signal: new AbortController().signal, stopped: stop.signal }));
   await settle();
   assert.deepEqual(d.tabs("w-1"), ["Example Domain", BUDDY]);
   assert.equal(d.menuOpen(), false);
@@ -304,7 +335,7 @@ test("加入夥伴分頁：專用 Chrome 也開著時，不找它的分頁；按
     { id: "w-1", tabs: ["Gmail", inGroup("清單", "Claude")] },
   ]);
   const titles: string[] = [];
-  await adopt(d.command, undefined, { chromePid: async () => 77, usesTeacherTab: (title) => void titles.push(title) })("Gmail", ["清單"]);
+  await adopt(d.command, undefined, { chromePid: async () => 77, usesTeacherTab: (title) => void titles.push(title) })("Gmail", [web("清單")]);
   assert.deepEqual(d.tabs("w-1"), [inGroup("Gmail", SESSION), inGroup("清單", SESSION)]);
   assert.deepEqual(d.tabs("w-buddy"), ["Gmail"]);
   assert.deepEqual(titles, ["Gmail"], "it is the 目前網頁 now");

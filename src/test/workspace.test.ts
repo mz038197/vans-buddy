@@ -74,7 +74,7 @@ test("組員的規則：網頁開在專用 Chrome，後面的指令接著用目�
 test("組員的規則：只有老師指定他自己開的分頁時，才用 Claude in Chrome；只加入一次，不手動重做", () => {
   const section = rulesSection("## 老師自己開的分頁");
   assert.match(section, /用我開的這個分頁.*mcp__claude-in-chrome__/);
-  assert.match(section, /buddyTitles.*mcp__vans__adopt_tab 一次.*失敗.*不要重試/);
+  assert.match(section, /tabs_context_mcp[\s\S]*title.*url.*buddyTabs.*mcp__vans__adopt_tab 一次.*失敗.*不要重試/);
   assert.doesNotMatch(section, /將分頁加入群組|刪除群組|從群組中移除/);
   assert.equal(MEMBER_RULES.split("mcp__claude-in-chrome__").length, 2, "in no other section");
 });
