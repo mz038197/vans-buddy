@@ -90,13 +90,12 @@ export class TeamMessages {
     this.check();
   }
 
-  /** The 夥伴 does this sentence itself. Its 派工 has nothing for the 大腦. What had a reason before it still goes, and does not wait longer for it. */
+  /** The 夥伴 does this sentence itself. Its 派工 has nothing for the 大腦. What had a reason before it still goes. With a 派工 it does not wait longer for this sentence; without one, the 2 seconds start again. */
   take(id: string, sentence: TeacherSentence): void {
     this.undecided.delete(id);
     this.leftOut.push(sentence);
     this.dispatches = this.dispatches.filter((one) => one.id !== id);
     this.wordsAt = Math.min(this.wordsAt, sentence.startMs);
-    this.teacherAt = Math.min(this.teacherAt, sentence.startMs);
     // A decided 派工 without new words was for a sentence that went out before. An undecided one can still get its words.
     if (!this.unsent().some(isTeacher)) {
       const gone = this.dispatches.filter((one) => !this.undecided.has(one.id));

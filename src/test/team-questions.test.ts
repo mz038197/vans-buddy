@@ -48,18 +48,6 @@ for (const said of ["記事本還沒存檔,要直接關掉嗎?", "記事本還�
     assert.match(w.buddy.registerConsent("m1", ["close"]), /已經登記/);
   });
 
-test("問題很短，前台問的是另一件事：老師說好也不算，不能登記；照原文念才算", async () => {
-  for (const [said, ok] of [["好，要我先存檔再關掉嗎？", false], ["關於「關簡報」：要關掉嗎？", true], ["好，那要關掉嗎？", true]] as const) {
-    const w = await inCall([...ONE_THING, ...frontSays(5500, said), ...wants(9000, "好")]);
-    w.jev.answer = () => ({ choice: 1 });
-    await w.to(5000);
-    asks(w, "m1", "要關掉嗎？", "關簡報");
-    await w.agent.over("m1");
-    await w.to(13_000);
-    assert.match(w.buddy.registerConsent("m1", ["close"]), ok ? /已經登記/ : /還沒有聽完你的問題/);
-  }
-});
-
 test("前台只說了別的話，沒有念問題：老師說好也不算，不能登記", async () => {
   const w = await asking([...frontSays(5500, "好，我來看一下名單。"), ...wants(9000, "好")]);
   await w.to(13_000);

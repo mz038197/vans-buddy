@@ -95,13 +95,6 @@ test("沒有派工時只等老師停 2 秒：前台一直在說話也不會更�
   assert.deepEqual(w.agent.cancelled, ["m1"]);
 });
 
-test("說完「先不要弄了」馬上說「下一頁」：前一句不會因為「下一頁」多等", async () => {
-  const w = await inCall([...ONE_THING, ...teacherSays(6000, ["先不要弄了"], { lateMs: 200 }), ...teacherSays(7600, ["下一頁"], { lateMs: 200 }), ...delegation(8400)]);
-  w.jev.answer = () => ({ choice: "要停" });
-  await w.to(9900);
-  assert.deepEqual(w.agent.cancelled, ["m1"]);
-});
-
 test("這句話已經開了一件新的事：另一個組員再轉成新的事時，沒有第三個組員做", async () => {
   const w = await inCall([...ONE_THING, ...wants(6000, "你找的時候另外一個幫我畫小狗")]);
   w.jev.answer = () => ({ choice: 1, mentioned: [1], isNew: 0.9 });
