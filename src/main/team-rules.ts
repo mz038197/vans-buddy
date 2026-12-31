@@ -265,6 +265,9 @@ export const teamSession = () => ({
       member: {
         description: "組員：在背景做組長交代的一件事",
         prompt: MEMBER_RULES,
+        // Faster than the model of the 組長, which stays the one of the Claude Code settings (VC-791).
+        model: "claude-sonnet-5-6",
+        effort: "low",
         background: true,
         disallowedTools: ["Agent", "mcp__vans__say", "mcp__vans__register_consent", "mcp__vans__answer_permission", "mcp__vans__stop_member", "mcp__vans__stop_video", "mcp__vans__send_video", "mcp__vans__resize_preview", "mcp__vans__hang_up"],
       },
