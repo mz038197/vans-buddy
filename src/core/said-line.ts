@@ -1,12 +1,11 @@
-// The words of the teacher on their way to a 組員 (ADR 0014). One sentence at a time, in the order in which the teacher said them:
+// The words of the teacher on their way to a 組員 (ADR 0014). One text at a time, in the order in which the teacher said them:
 // with things in the 登記表, Jev chooses which one a sentence is about. Nothing here judges words.
 import { decide, jevAnswers, jevRequest, type Decision, type JevPort } from "./jev";
 import type { Clock } from "./ports";
 import type { Thing, Things } from "./things";
 
-/** One sentence. `startMs`: when the teacher said it, in its 通話. */
-/** `ordered`: it came with a later sentence that has the 派工. So the 派工 can be for this one too. */
-export interface Sentence { readonly words: string; readonly startMs: number; readonly delegation?: string; readonly ordered?: boolean }
+/** One sentence, or some that the teacher said in one breath. `startMs`: when the teacher began, in its 通話. */
+export interface Sentence { readonly words: string; readonly startMs: number; readonly delegation?: string }
 
 /** What to do, with the things of the moment when Jev got the 登記表. `null`: Jev did not answer. */
 export type Choice<S> =
@@ -18,6 +17,8 @@ export type Choice<S> =
 
 /** `again`: the same sentence came before without its 派工, and what a sentence without one may do is done. */
 export interface SaidLineEvents<S> {
+  /** The sentence that Jev gets for this one: maybe with words before it that still wait. */
+  joined(sentence: S): S;
   /** The choice for this sentence without Jev, or undefined. */
   known(sentence: S): Choice<S> | undefined;
   onChoice(sentence: S, choice: Choice<S>, again: boolean): void;
@@ -55,12 +56,12 @@ export class SaidLine<S extends Sentence> {
   private async run() {
     this.running = true;
     for (let one = this.line[0]; one; one = this.line[0]) {
-      const { sentence } = one;
       // It can still get its 派工.
-      if (sentence.delegation === undefined && !(sentence.ordered ? this.things.all : this.things.live).length) {
+      if (one.sentence.delegation === undefined && !this.things.live.length) {
         this.line.shift();
         continue;
       }
+      const sentence = this.events.joined(one.sentence);
       const before = this.answers.find(({ words, startMs }) => words === sentence.words && startMs === sentence.startMs);
       const choice = this.events.known(sentence) ?? (before ? before.choice : await this.choose(sentence.words));
       if (!before) this.answers = [...this.answers.slice(1 - ANSWERS_KEPT), { words: sentence.words, startMs: sentence.startMs, choice }];

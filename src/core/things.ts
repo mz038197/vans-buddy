@@ -18,6 +18,8 @@ export interface Thing<Source> {
   member: MemberId | null;
   /** The newest words of the teacher for it. What the 前台 says about the thing belongs to them. */
   source: Source;
+  /** The words that started it. */
+  readonly first: Source;
   readonly record: CommandRecord;
   /** The kind of the last step, in plain words. */
   step: string;

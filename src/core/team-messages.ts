@@ -1,14 +1,14 @@
 // Which words of a 通話 go on to the 大腦, and when (ADR 0014). A lecture goes nowhere while the 大腦 has nothing to do: only a 派工 or the
-// late rest of a sentence sends words. While it has something, each sentence goes to Jev, because it can be a stop.
+// late rest of a sentence sends words. While it has something, all that the teacher says goes to Jev, because it can be a stop.
 import { HANG_UP, NEW_CONVERSATION, NEXT_PAGE, PREVIOUS_PAGE, STOP, STOP_ALL } from "./fixed-phrases";
 import type { Clock } from "./ports";
 import { NEW_SENTENCE_MS, type Line, type TeacherSentence, type Transcript } from "./transcript";
 
-/** `dispatch`: the 前台 gave a 派工. `heard`: one sentence without a 派工. Its 派工 can still come. `rest`: the late rest of a sentence that went out with its 派工. */
+/** `dispatch`: the 前台 gave a 派工. `heard`: sentences without a 派工. It can still come. `rest`: the late rest of a sentence that went out with its 派工. */
 export type MessageReason = "dispatch" | "heard" | "rest";
 export interface TeamMessage {
   reason: MessageReason;
-  /** The words that no message had yet, oldest first. With "heard" only that sentence, and the next message has it again. */
+  /** The words that no message had yet, oldest first. With "heard" only those that Jev did not get yet, and the next message has them again. */
   lines: Line[];
   /** The 派工. Only with "dispatch". */
   delegation?: string;
@@ -24,6 +24,8 @@ const WINDOW_MS = 120_000;
 const SETTLE_MS = 600;
 /** But a 派工 waits at most this long. */
 const LIMIT_MS = 2000;
+/** Without a 派工: send when the teacher said nothing for this time, because a teacher who thinks makes pauses (VC-812). An estimate. */
+const PAUSE_MS = 2000;
 /** A 派工 comes at most this long after the last word that it is for (VC-329). */
 const SOON_MS = 1400;
 
@@ -35,6 +37,8 @@ export class TeamMessages {
   private timer: unknown = null;
   /** When the last words of anybody arrived. */
   private wordsAt = -Infinity;
+  /** When the last words of the teacher arrived. */
+  private teacherAt = -Infinity;
   /** The messages have all pieces of the 逐字稿 until this one. */
   private sentPieces = 0;
   /** Words before this time go nowhere: 「全部停」 came after them. */
@@ -68,8 +72,9 @@ export class TeamMessages {
   ) {}
 
   /** New words are in the 逐字稿. */
-  heard(): void {
+  heard(who: Line["who"]): void {
     this.wordsAt = this.now();
+    if (who === "teacher") this.teacherAt = this.wordsAt;
     this.check();
   }
 
@@ -85,7 +90,7 @@ export class TeamMessages {
     this.check();
   }
 
-  /** The 夥伴 does this sentence itself. Its 派工 has nothing for the 大腦. What had a reason before it still goes, and does not wait longer for it. */
+  /** The 夥伴 does this sentence itself. Its 派工 has nothing for the 大腦. What had a reason before it still goes. With a 派工 it does not wait longer for this sentence; without one, the 2 seconds start again. */
   take(id: string, sentence: TeacherSentence): void {
     this.undecided.delete(id);
     this.leftOut.push(sentence);
@@ -146,6 +151,16 @@ export class TeamMessages {
     return waiting;
   }
 
+  /** How long the teacher said nothing. */
+  get quietMs(): number {
+    return this.now() - this.teacherAt;
+  }
+
+  /** What has a reason to go out goes now, but not while the 夥伴 maybe does it itself. */
+  sendNow(): void {
+    if (!this.undecided.size) this.check(true);
+  }
+
   /** The 通話 is over. What has a reason to go out goes now, because nothing comes after it. */
   close(): void {
     this.check(true);
@@ -166,11 +181,9 @@ export class TeamMessages {
     const wait = next.at - this.now();
     if (wait > 0 && !atOnce) return void (this.timer = this.clock.setTimeout(() => this.check(), wait));
     if (next.reason === "heard") {
-      for (const line of this.unheard(lines)) {
-        this.heardAt.set(line.startMs, line.text);
-        this.events.onMessage({ reason: "heard", lines: [line] });
-      }
-      return;
+      const heard = this.unheard(lines);
+      for (const line of heard) this.heardAt.set(line.startMs, line.text);
+      return this.events.onMessage({ reason: "heard", lines: heard });
     }
     const dispatch = this.dispatches.pop();
     this.replaceAll(this.dispatches);
@@ -243,7 +256,7 @@ export class TeamMessages {
     }
     if (!first) return null;
     if (first.startMs - this.sentEndMs < NEW_SENTENCE_MS) return { reason: "rest", at: this.wordsAt + SETTLE_MS };
-    return this.unheard(lines).length ? { reason: "heard", at: this.wordsAt + SETTLE_MS } : null;
+    return this.unheard(lines).length ? { reason: "heard", at: this.teacherAt + PAUSE_MS } : null;
   }
 }
 

@@ -70,6 +70,8 @@ const NEW_THING = "老師這句話有沒有要夥伴做一件登記表裡沒有�
 const ALL = "老師這句話是不是要夥伴把手上的事全部都停掉？只是叫夥伴停下來或等一下，沒有說「全部」「都」這一類的話時，不算。";
 
 const short = (text: string) => [...text].slice(0, WORDS_LIMIT).join("");
+/** Several sentences can be one text, and a stop is often the last one. */
+const newest = (text: string) => [...text].slice(-WORDS_LIMIT).join("");
 const valueOf = ({ name }: JevRow, i: number) => `第${i + 1}件：${short(name)}`;
 const yesNo = (instructions: string) => ({ type: "noul", instructions });
 
@@ -87,7 +89,7 @@ export function jevRequest(table: readonly JevRow[], said: string): object {
   const values = table.map(valueOf);
   return {
     model: JEV_MODEL,
-    state: { 登記表: rows, 老師剛說的話: short(said) },
+    state: { 登記表: rows, 老師剛說的話: newest(said) },
     questions: {
       which: {
         type: "choice",

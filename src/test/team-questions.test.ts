@@ -27,13 +27,31 @@ test("老師聽完問題以後說好：組員收到原話，登記以後才刪�
   const w = await asking([...reads(5500, "刪名單", QUESTION), ...wants(9000, "好")]);
   await w.to(13_000);
   const text = w.agent.of("m1").at(-1)!;
-  assert.match(text, /老師：好\n（夥伴：老師在你的問題念完以後說的，可能是回答。你自己判斷。）/);
+  assert.match(text, /老師：好\n（夥伴：老師在你的問題念完以後說的，可能是回答。.*你自己判斷。）/);
   assert.match((await deletes(w))!, /會刪除，而老師還沒有同意/);
   assert.match(registers(w), /已經登記：你可以刪除/);
   assert.equal(await deletes(w), null);
   await w.agent.over("m1");
   await w.pass(100);
   assert.match(registers(w), /你還沒有問老師/);
+});
+
+for (const said of ["記事本還沒存檔,要直接關掉嗎?", "記事本還沒有存檔喔,要直接關掉嗎?", "那個,記事本還沒存檔,要不要直接關掉?"])
+  test(`前台沒有念名稱，或換一點說法（${said}）：之後的回答照樣算，也能登記`, async () => {
+    const w = await inCall([...ONE_THING, ...frontSays(5500, said), ...wants(9500, "對啊 直接關掉")]);
+    w.jev.answer = () => ({ choice: 1 });
+    await w.to(5000);
+    asks(w, "m1", "記事本還沒存檔，要直接關掉嗎？", "關記事本");
+    await w.agent.over("m1");
+    await w.to(14_000);
+    assert.match(w.agent.of("m1").at(-1)!, /可能是回答/);
+    assert.match(w.buddy.registerConsent("m1", ["close"]), /已經登記/);
+  });
+
+test("前台只說了別的話，沒有念問題：老師說好也不算，不能登記", async () => {
+  const w = await asking([...frontSays(5500, "好，我來看一下名單。"), ...wants(9000, "好")]);
+  await w.to(13_000);
+  assert.match(registers(w), /還沒有聽完你的問題/);
 });
 
 test("沒有問、還沒念完、念完以後老師還沒說話：都不能登記", async () => {

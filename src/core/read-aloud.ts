@@ -1,7 +1,7 @@
 // Did the 前台 read a text aloud? No event tells this, so the 夥伴 compares the words of the 逐字稿 (VC-337).
 import { wordsOf } from "./transcript";
 
-/** It needs almost all words of the text with the name of its 指令, and most words of the `core` without the name. */
+/** It needs almost all words of the text. When the text has the name of its 指令, also most words of the `core` without the name. */
 const TEXT_SHARE = 0.8;
 const CORE_SHARE = 0.7;
 /** A reading came to the end only when it has one of the last words. */
@@ -10,9 +10,9 @@ const LAST_WORDS = 3;
 const WORDS_IN_A_ROW = 4;
 
 /** Is `said` the text? */
-export const isReading = (core: string, text: string, said: string): boolean => shareIn(text, said) >= TEXT_SHARE && shareIn(core, said) >= CORE_SHARE;
+export const isReading = (text: string, said: string): boolean => shareIn(text, said) >= TEXT_SHARE;
 /** The same as isReading for other words or another language: English needs fewer words than Chinese has characters. */
-export const isLongEnough = (core: string, _text: string, said: string): boolean => wordsOf(said).length * 2 >= wordsOf(core).length;
+export const isLongEnough = (text: string, said: string): boolean => wordsOf(said).length * 2 >= wordsOf(text).length;
 
 /** The place in `said` (from wordsOf) of the first word where the text is read to its end, or null. */
 export function readingEnd(core: string, text: string, said: string[]): number | null {

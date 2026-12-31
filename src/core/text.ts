@@ -124,7 +124,7 @@ export const TEXT = {
   moreWords: "（夥伴：這句話和你現在的事有關。）",
   moreForDone: (thing: string) => `（夥伴：這句話和你剛做完的「${thing}」有關。）`,
   restOfWords: "（夥伴：這是上一句晚到的後半，接在上一句後面，當成同一句話。）",
-  maybeAnswer: "（夥伴：老師在你的問題念完以後說的，可能是回答。你自己判斷。）",
+  maybeAnswer: "（夥伴：老師在你的問題念完以後說的，可能是回答。接成的一句，前半可能是念完以前說的，那一段不算同意。你自己判斷。）",
   notHeardQuestion: "（夥伴：老師說這句話時，還沒有聽完你的問題，所以它不是回答。）",
   withoutJev: "（夥伴：這次不知道這句話是哪一件事，所以先給你。看【現在】判斷：是別人的事就用 pass_on 轉過去，是新的事就自己做。）",
   yourThingStopped: (thing: string) => `【你前面那件「${thing}」老師停掉了。不要再做它。做完的步驟沒有復原。】`,
