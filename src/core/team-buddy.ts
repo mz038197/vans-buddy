@@ -50,7 +50,7 @@ const JOINED_BEFORE = 2;
  * In a real 通話, the words after a pause of 2.2 seconds came 2.5 seconds after the ones before it.
  */
 const STOP_QUIET_MS = 3000;
-/** So long after the first such answer, Jev gets the words one last time. */
+/** So long after the first such answer, the wait is over. When the teacher said more, Jev usually gets all the words one last time. */
 const STOP_LIMIT_MS = 6000;
 /** This many late characters are only the end of a stop: 「先不要弄」「了」. An estimate. */
 const STOP_END = 2;
@@ -216,11 +216,13 @@ export class TeamBuddy implements BuddyCore {
     this.toolGate = new ToolGate(clock, {
       working: (by) => !this.renewing && this.members.atWork(by as MemberId),
       dictating: () => this.dictation,
-      waits: (by, tool) => {
+      waits: (by, tool, agreed) => {
         const member = by as MemberId;
         if (this.members.hasNews(member)) return TEXT.readMessageFirst;
+        // Maybe the teacher wants a stop, and nobody can undo such a step.
+        if (this.held && (agreed || tool === REGISTER_CONSENT)) return true;
         // The words that wait for Jev can be 「不要」.
-        if (tool === REGISTER_CONSENT && (this.held || this.line.waits() || this.talk?.connected?.messages.waiting)) return true;
+        if (tool === REGISTER_CONSENT && (this.line.waits() || this.talk?.connected?.messages.waiting)) return true;
         return this.lastWordsWait(member) || this.talk?.connected?.messages.maybeNo === true;
       },
       screen: this.screen,
@@ -414,12 +416,13 @@ export class TeamBuddy implements BuddyCore {
     if (held?.said.talk !== said.talk) return said;
     this.ports.clock.clearTimeout(held.timer);
     held.joining = true;
-    const { words, startMs, before, also } = held.said;
+    const { words, startMs, before, also, delegation } = held.said;
     // It is the same sentence again, or its late rest.
     if (said.startMs <= startMs) return said;
-    // Its 派工 was not for the words after it.
-    this.nothingFor(held.said);
-    const all: Said = { ...said, words: `${words} ${said.words}`, startMs, before, also };
+    // Its 派工 is for the words after it only when it was for something new, too.
+    const kept = held.choice.isNew && said.delegation === undefined;
+    if (!kept) this.nothingFor(held.said);
+    const all: Said = { ...said, words: `${words} ${said.words}`, startMs, before, also, ...(kept && { delegation }) };
     if (this.lastSaid === said) this.lastSaid = all;
     if (this.lastHeard === said) this.lastHeard = all;
     return all;
@@ -459,7 +462,7 @@ export class TeamBuddy implements BuddyCore {
   private carryOut(said: Said, choice: Choice<Said>, again: boolean, one: Thing | null = null) {
     const dispatched = said.delegation !== undefined;
     if (choice === null) {
-      if (dispatched) this.withoutJev(said);
+      if (dispatched && !this.hasBegun(said)) this.withoutJev(said);
     } else if (choice.act === "ask") {
       if (dispatched) this.askWhich(said);
     } else if (choice.act !== "not" && !this.isEndOfStop(said, choice)) {
@@ -467,12 +470,17 @@ export class TeamBuddy implements BuddyCore {
         if (choice.act === "give") for (const thing of choice.things) this.give(said, thing);
         else this.stopChosen(said, choice, one);
       }
-      if (choice.isNew && dispatched) this.begin(said);
+      if (choice.isNew && dispatched && !this.hasBegun(said)) this.begin(said);
       this.which = null;
     }
     if (said.things.length || choice?.act === "stop") said.talk.usedUntilMs = Math.max(said.talk.usedUntilMs, said.endMs);
     if (dispatched && !said.things.length) this.nothingFor(said);
     this.changed();
+  }
+
+  /** Another thing than `but` started with these words. A 派工 for them can come late. */
+  private hasBegun({ talk, startMs }: Said, but?: Thing): boolean {
+    return this.things.all.some((one) => one !== but && one.first.talk === talk && one.first.startMs === startMs);
   }
 
   /** The sentence that stopped something comes again, with only its last characters new, such as 「了」. It must do nothing more, except stop all. */
@@ -882,7 +890,7 @@ export class TeamBuddy implements BuddyCore {
     if (target) {
       said.things.push(target);
       this.deliver(said, target, to as MemberId, this.hintFor(said, target, to as MemberId), member);
-    } else if (!this.things.all.some((one) => one !== thing && one.first.talk === said.talk && one.first.startMs === said.startMs)) this.begin(said); // Else another 組員 has the new thing of these words already.
+    } else if (!this.hasBegun(said, thing)) this.begin(said);
     this.changed();
     return TEXT.passedOn;
   }

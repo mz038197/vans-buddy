@@ -24,8 +24,8 @@ export interface ToolGateState {
   begins(by: string): void;
   /** A step that could run is over. */
   over(tool: string, by: string, ok: boolean): void;
-  /** true: this step of `by` must not run yet. A text: it must not run at all, and why. The gate asks it again while the step waits. */
-  waits(by: string, tool: string): boolean | string;
+  /** true: this step of `by` must not run yet. A text: it must not run at all, and why. `agreed`: it needs a 同意, and has it. The gate asks it again while the step waits. */
+  waits(by: string, tool: string, agreed: boolean): boolean | string;
   /** Only one 組員 at a time uses the 畫面. */
   screen: ScreenTurn;
 }
@@ -59,6 +59,8 @@ type Lane = Step[];
 const LOST_MS = 5000;
 /** A step can wait long. The gate answers before the hook of Claude Code gives up (ANSWER_LIMIT_S), so both know the same. */
 const WAIT_LIMIT_MS = 9 * 60_000;
+/** The result for a step that needs a 同意 and has it. */
+const AGREED = "consent";
 
 /** open_file and the page tools are outside the 權限開關 「操作畫面」, but they bring a window to the front or work in it. */
 export const usesScreen = (tool: string) => switchForTool(tool) === "desktop" || tool === "mcp__vans__open_file" || showsPage(tool) || inPage(tool);
@@ -222,7 +224,7 @@ export class ToolGate {
     // All earlier results are here. A step can still wait after this, and the 同意 can go in that time. So this comes again each time.
     const { blocked, result } = this.permit(step, request);
     if (blocked === null) {
-      const waits = this.state.waits(request.by, request.tool);
+      const waits = this.state.waits(request.by, request.tool, result === AGREED);
       if (typeof waits === "string") return waits;
       if (waits || (onScreen && this.state.dictating())) return "wait";
       const turn = onScreen ? screen.ask(request.by, request.tool) : null;
@@ -244,7 +246,7 @@ export class ToolGate {
     const actions = seenActions(tool, input, name);
     const missing = this.consents.missing(by, actions);
     if (missing.length) return { blocked: TEXT.needsConsent(missing), result: "no consent" };
-    return { blocked: null, result: actions.length ? "consent" : "runs" };
+    return { blocked: null, result: actions.length ? AGREED : "runs" };
   }
 
   private answer(step: Step, blocked: string | null) {

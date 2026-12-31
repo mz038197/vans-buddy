@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { delegation, teacherSays } from "./fake-call";
-import { inCall, ONE_THING, reads, wants } from "./fake-team";
+import { DELETE, inCall, ONE_THING, reads, wants } from "./fake-team";
 
 type Work = Awaited<ReturnType<typeof inCall>>;
 const asked = (w: Work) => w.jev.asked.map((one) => one.老師剛說的話);
@@ -126,3 +126,40 @@ test("「等一下喔」有派工，後面的新事比自己的派工先送出�
   assert.deepEqual(w.agent.cancelled, []);
   assert.deepEqual(w.agent.letters.map(({ member }) => member), ["m1", "m2"]);
 });
+
+for (const [what, joined] of [["Jev 還是選「要停」", { choice: "要停", isNew: 0.9 }], ["Jev 改選「新的事」", NEW], ["Jev 沒有回答", null]] as const)
+  test(`「先停下來改查天氣」以後又說「嗯」，${what}：新的事會開始，派工晚到也只做一次`, async () => {
+    const w = await inCall([...ONE_THING, ...teacherSays(6000, ["先停下來改查天氣"], LATE), ...delegation(7500), ...teacherSays(9400, ["嗯"], LATE), ...delegation(13_500)]);
+    w.jev.answer = (said) => {
+      if (said !== "先停下來改查天氣 嗯") return { choice: "要停", isNew: 0.9 };
+      if (joined) return joined;
+      throw new Error("no network");
+    };
+    await w.to(13_300);
+    assert.equal(w.agent.letters.length, 2);
+    await w.to(20_000);
+    assert.deepEqual(w.agent.cancelled, joined === NEW ? [] : ["m1"]);
+    assert.deepEqual(w.agent.letters.slice(1).map(({ text }) => /^老師：(.*)$/m.exec(text)![1]), ["先停下來改查天氣 嗯"]);
+  });
+
+for (const stops of [true, false])
+  test(`老師同意刪除以後，等著看是不是要停：先不刪；${stops ? "真的要停就不刪" : "不是要停才刪"}`, async () => {
+    const question = "要刪掉舊名單嗎？";
+    const w = await inCall([...ONE_THING, ...reads(5000, "刪名單", question), ...wants(9000, "好"), ...teacherSays(15_000, ["等一下喔"], LATE), ...delegation(16_000), ...(stops ? [] : [...teacherSays(17_800, ["刪掉吧"], LATE), ...delegation(18_700)])]);
+    w.jev.answer = (said) => ({ choice: said === "等一下喔" ? "要停" : 1 });
+    await w.to(4900);
+    w.buddy.say("m1", { kind: "question", text: question, thing: "刪名單" });
+    await w.agent.over("m1");
+    await w.to(13_000);
+    assert.match(w.buddy.registerConsent("m1", ["delete"]), /已經登記/);
+    await w.to(17_000);
+    const other = await w.step("m1", "Read");
+    assert.equal(other.answer, null);
+    await other.over();
+    const one = await w.step("m1", DELETE.tool, DELETE.input);
+    assert.equal(one.answer, undefined);
+    await w.to(25_000);
+    if (stops) assert.match(one.answer!, /老師停掉了/);
+    else assert.notEqual(one.answer, undefined);
+    assert.deepEqual(w.agent.cancelled, stops ? ["m1"] : []);
+  });
