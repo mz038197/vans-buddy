@@ -101,3 +101,28 @@ test("接起來再問時 Jev 沒有回答：照前一次的「要停」停", asy
   await w.to(20_000);
   assert.deepEqual(w.agent.cancelled, ["m2"]);
 });
+
+test("叫停以後不停地講課，Jev 每次要 0.8 秒：還是在 6 秒多就停，不會一直再問", async () => {
+  const talks = Array.from({ length: 60 }, (_, i) => teacherSays(11_500 + i * 400, ["植物"], { ...LATE, blanks: false })).flat();
+  const w = await inCall([...TWO, ...teacherSays(10_000, ["先不要弄了"], LATE), ...delegation(11_100), ...talks]);
+  w.jev.answer = (said) => new Promise((done) => w.clock.setTimeout(() => done(said.includes("先不要弄了") ? { choice: "要停" } : NEW), 800));
+  await w.to(20_500);
+  assert.deepEqual(w.agent.cancelled, ["m2"]);
+});
+
+test("等的時候換另一件用畫面：停的還是老師說的時候會停的那一件", async () => {
+  const w = await inCall([...TWO, ...teacherSays(10_000, ["先不要弄了"], LATE), ...delegation(11_100)]);
+  w.jev.answer = (said) => (said === "先不要弄了" ? { choice: "要停" } : NEW);
+  await w.to(12_500);
+  assert.equal((await w.step("m1", "mcp__agent-desktop__desktop_press", { combo: "right" })).answer, null);
+  await w.to(16_000);
+  assert.deepEqual(w.agent.cancelled, ["m2"]);
+});
+
+test("「等一下喔」有派工，後面的新事比自己的派工先送出：只有一個組員做", async () => {
+  const w = await inCall([...ONE_THING, ...teacherSays(6000, ["等一下喔"], LATE), ...delegation(6900), ...teacherSays(8600, ["幫我查天氣"], LATE), ...delegation(11_900)]);
+  w.jev.answer = (said) => (said === "等一下喔" ? { choice: "要停" } : NEW);
+  await w.to(18_000);
+  assert.deepEqual(w.agent.cancelled, []);
+  assert.deepEqual(w.agent.letters.map(({ member }) => member), ["m1", "m2"]);
+});
