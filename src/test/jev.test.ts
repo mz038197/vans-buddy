@@ -38,6 +38,14 @@ test("講到兩件以上，或一件加新的事：每一件都收到", () => {
   assert.deepEqual(decided("新的事", { mentioned: [0.8, 0], isNew: 0.9 }), { act: "give", rows: [0], isNew: true });
 });
 
+test("講到登記表的一件事時，「還有新的事」要 0.8 才算；沒有講到時 0.5 就算", () => {
+  // The numbers of 「把植物的那個網頁關掉」 for the thing 「搜尋玫瑰」: it went to two 組員, and both asked the teacher.
+  assert.deepEqual(decided(WEATHER, { p: 0.74, mentioned: [0.93, 0], isNew: 0.68 }), { act: "give", rows: [0], isNew: false });
+  assert.deepEqual(decided(WEATHER, { mentioned: [0.93, 0], isNew: 0.8 }), { act: "give", rows: [0], isNew: true });
+  assert.deepEqual(decided("要停", { mentioned: [0.9, 0], isNew: 0.68 }), { act: "stop", rows: [0], all: false, isNew: false });
+  assert.deepEqual(decided("要停", { isNew: 0.5 }), { act: "stop", rows: [], all: false, isNew: true });
+});
+
 test("要停：有講到的那一件、全部，或再加新的事", () => {
   assert.deepEqual(decided("要停", { mentioned: [0, 0.9] }), { act: "stop", rows: [1], all: false, isNew: false });
   assert.deepEqual(decided("要停", { mentioned: [0.9, 0.9], all: 0.9 }), { act: "stop", rows: [], all: true, isNew: false });

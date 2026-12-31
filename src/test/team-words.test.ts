@@ -195,6 +195,16 @@ test("前台安靜地收到每件事做到哪裡；隱私模式不寫名稱", as
   assert.match(w.calls.started[0]!.told.at(-1)!, /現在的事：\n1\. 正在讀檔案（做了 3 步）/);
 });
 
+test("「把植物的那個網頁關掉」：Jev 有點覺得也是新的事時，只給做過植物的組員，老師只被問一次", async () => {
+  const w = await inCall([...ONE_THING, ...wants(6000, "把植物的那個網頁關掉")]);
+  w.jev.answer = () => ({ choice: 1, mentioned: [1], isNew: 0.6 });
+  await w.to(4000);
+  says(w.buddy, "m1", "done", "打開了", "搜尋玫瑰");
+  await w.agent.over("m1");
+  await w.to(10_000);
+  assert.deepEqual(w.agent.letters.map(({ member }) => member), ["m1", "m1"]);
+});
+
 test("兩句連著交代、只有一個派工：兩件都做；中間的講課不做", async () => {
   const w = await inCall([...ONE_THING, ...teacherSays(6000, ["放音樂"]), ...teacherSays(7600, ["植物需要陽光"]), ...teacherSays(9600, ["查明天的天氣"]), ...delegation(11_000, "b")]);
   w.jev.answer = (said) => ({ choice: said === "植物需要陽光" ? "不是對夥伴說的" : "新的事" });

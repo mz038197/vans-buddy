@@ -46,6 +46,11 @@ export const JEV_MODEL = "openrouter@typesafe/jev-1.16";
 const SURE = 0.5;
 /** An answer to a yes-no question is yes from this number on. */
 const YES = 0.5;
+/**
+ * When the sentence speaks of a known thing, a new thing is yes only from this number on. In the exam, a second order had 0.95 or more.
+ * 「把植物的那個網頁關掉」 had up to 0.68, when the name of its thing did not have 「植物」.
+ */
+const YES_TOO = 0.8;
 /** 200 is an estimate. */
 const WORDS_LIMIT = 200;
 
@@ -114,7 +119,7 @@ export function decide(table: readonly JevRow[], answers: JevAnswers): Decision 
   const { choice, probabilities } = answers.which;
   const sure = probabilities[choice]! >= SURE;
   const rows = table.flatMap((_, i) => (answers.mentioned[i]! >= YES ? [i] : []));
-  const isNew = answers.newThing >= YES;
+  const isNew = answers.newThing >= (rows.length ? YES_TOO : YES);
   if (choice === VALUE.not && sure) return { act: "not" };
   if (choice === VALUE.stop && answers.all >= YES) return { act: "stop", rows: [], all: true, isNew };
   // Each 組員 reads its own part, also a stop.
