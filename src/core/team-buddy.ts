@@ -446,6 +446,8 @@ export class TeamBuddy implements BuddyCore {
     this.held = null;
     // The thing is over by itself: the next one must not stop in its place.
     const gone = !choice.all && !choice.things.length && one !== null && !this.things.live.includes(one);
+    // Maybe the teacher meant the others.
+    if (gone) this.agreedNoMore();
     this.carryOut(said, gone ? (choice.isNew ? { act: "give", things: [], isNew: true } : { act: "not" }) : choice, false, one);
     this.toolGate.check();
   }

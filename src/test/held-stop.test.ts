@@ -163,3 +163,22 @@ for (const stops of [true, false])
     else assert.notEqual(one.answer, undefined);
     assert.deepEqual(w.agent.cancelled, stops ? ["m1"] : []);
   });
+
+test("等的時候該停的那件自己做完了：另一件已經同意的刪除也不做，要再問", async () => {
+  const question = "要刪掉舊名單嗎？";
+  const w = await inCall([...TWO, ...reads(9000, "刪名單", question), ...wants(13_000, "好"), ...teacherSays(18_000, ["先不要弄了"], LATE), ...delegation(19_100)]);
+  w.jev.answer = (said) => (said === "先不要弄了" ? { choice: "要停" } : said === "好" ? { choice: 1 } : NEW);
+  await w.to(8900);
+  w.buddy.say("m1", { kind: "question", text: question, thing: "刪名單" });
+  await w.agent.over("m1");
+  await w.to(17_000);
+  assert.match(w.buddy.registerConsent("m1", ["delete"]), /已經登記/);
+  await w.to(20_500);
+  const one = await w.step("m1", DELETE.tool, DELETE.input);
+  assert.equal(one.answer, undefined);
+  w.buddy.say("m2", { kind: "done", text: "會下雨", thing: "查天氣" });
+  await w.agent.over("m2");
+  await w.to(25_000);
+  assert.deepEqual(w.agent.cancelled, []);
+  assert.match(one.answer!, /會刪除，而老師還沒有同意/);
+});
